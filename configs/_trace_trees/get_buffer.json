@@ -35,13 +35,10 @@
     "local_endpoint",
     "slice_count",
     "engine",
-    "read_urma_min_us",
-    "read_urma_avg_us",
     "read_ab_valid",
     "read_transfer_count",
     "query_retry_count",
-    "memcpy_us",
-    "memread_total_us"
+    "memcpy_us"
   ],
   "stages": [
     {
@@ -85,66 +82,37 @@
       "field": "read_us",
       "label": "read",
       "chart": true,
-      "views": {
-        "classic": {
-          "label": "classic",
-          "children": [
-            {
-              "field": "read_submit_us"
-            },
-            {
-              "field": "read_queue_us"
-            },
-            {
-              "field": "read_urma_us"
-            },
-            {
-              "field": "read_teardown_us"
-            }
-          ]
+      "children": [
+        {
+          "field": "admit_us"
         },
-        "tent": {
-          "label": "tent",
-          "children": [
-            {
-              "field": "admit_us"
-            },
-            {
-              "field": "queue_prep_us"
-            },
-            {
-              "field": "wire_span_us"
-            },
-            {
-              "field": "propagate_us"
-            }
-          ]
+        {
+          "field": "queue_prep_us"
         },
-        "ab": {
-          "label": "A/B",
-          "children": [
-            {
-              "field": "read_a_us"
-            },
-            {
-              "field": "read_transfer_window_us"
-            },
-            {
-              "field": "read_b_us"
-            }
-          ]
+        {
+          "field": "wire_span_us"
+        },
+        {
+          "field": "propagate_us"
+        },
+        {
+          "field": "read_a_us"
+        },
+        {
+          "field": "read_transfer_window_us"
+        },
+        {
+          "field": "read_b_us"
         }
-      }
+      ]
     }
   ],
   "invariants": [
     "total_us ≈ query_total_us + select_us + buf_alloc_us + read_us",
     "query_total_us ≈ query_route_us + query_rpc_us + query_retry_us + glue",
     "select_us = local_endpoints_us + select_replica_us",
-    "memread_total_us ≡ read_us (classic, 同值两报)",
-    "read_us(classic) ≈ read_submit_us + read_queue_us + read_urma_us + read_teardown_us",
-    "read_us(tent) ≈ admit_us + queue_prep_us + wire_span_us + propagate_us",
-    "read_us(A/B) ≈ read_a_us + read_transfer_window_us + read_b_us",
-    "read_urma_min/avg_us 为分布辅助字段，不参与加和"
+    "read_us ≈ admit_us + queue_prep_us + wire_span_us + propagate_us",
+    "read_us(A/B 探针) ≈ read_a_us + read_transfer_window_us + read_b_us",
+    "read_a/read_b/read_transfer_window 仅在 transfer-trace 探针开启时有值（关闭时 -1 哨兵）"
   ]
 }

@@ -342,8 +342,8 @@ p999/p9999），位置在生成图表时即确定，不随所选 pod/node/实例
 - C11.V6 顶部总控只有 读写/op；**对象树与阶段树位于分级时延曲线控台**（不在顶部独立条）
 - C11.I2 切换读写组时重置 op 选择与阶段/对象选择（对象按组作用域过滤）
 - C11.B1 写/读分组曾只作用于部分子图（慢点追踪未跟随）
-- C11.V8 SDK 元信息行展示 **engine 分布**（`engine classic×N / tent×M`；reduce 必须合并 per-op `engine` 计数，否则合并阶段丢失）
-- C11.V7 **统一 `breakdown[op]` 行匹配（树驱动）**（docs/yh/log-reference.md §14；树 = configs/_trace_trees/<op>.json）：行匹配按 op 树注册表（marker → op）；字段名 = 日志原生名（`query_total_us`/`buf_alloc_us`，不再归一改名）；旧 `get_breakdown` 行按 legacy 别名**单向**映射（`query_us → query_total_us`、`alloc_us → buf_alloc_us`；旧 op 名 get/get_batch 归一到 get_buffer）；未知 op 归「其它」组并计 `meta.unknown_ops`（字段探测仅兜底）；remove/batchRemove 薄行归「其它」；树 meta_fields（slice_count/*_min_us 等）不进时延字段统计；TENT+TCP 四相位诚实零值按 engine 标注（不误判 classic）
+- C11.V8 SDK 元信息行展示 **engine 分布**（`engine tent×N`；历史产物可能含 classic×M 混跑计数；reduce 必须合并 per-op `engine` 计数，否则合并阶段丢失）
+- C11.V7 **统一 `breakdown[op]` 行匹配（树驱动）**（docs/yh/log-reference.md §14；树 = configs/_trace_trees/<op>.json）：行匹配按 op 树注册表（marker → op）；字段名 = 日志原生名（`query_total_us`/`buf_alloc_us`，不再归一改名）；旧 `get_breakdown` 行按 legacy 别名**单向**映射（`query_us → query_total_us`、`alloc_us → buf_alloc_us`；旧 op 名 get/get_batch 归一到 get_buffer）；未知 op 归「其它」组并计 `meta.unknown_ops`（字段探测仅兜底）；remove/batchRemove 薄行归「其它」；树 meta_fields（slice_count/bytes 等）不进时延字段统计；TENT+TCP 四相位诚实零值按 engine 标注（不误判引擎）
 - C11.V9 **树 = 单一事实源 `configs/_trace_trees/<op>.json`（schema mp-trace-tree/1）**：12 棵树（全部为源码真实发射点；`batch_upsert_from` 无 `breakdown` 发射点已删；「get」非独立树，`breakdown[get]` 经 legacy_ops 归一）；`scripts/trace_trees.py` 唯一读取入口，目录缺失或校验失败一律 TreeError 硬失败（不静默回退）；extends 仅单层（put_from/upsert_from 继承）；`stage_rows_of` 扁平行 `[field,level,parent,view]`（L1 父 = total_us；residual 由 loader 统一追加为渲染行、不进 chart L1 元组）；树随脚本平铺下发至 pod/节点（configmap 键无子目录，loader 以 `_schema.json` 标记识别平铺布局，源仓库布局优先）
 ### C12 SDK 全链路 · 对象树
 
@@ -387,16 +387,16 @@ p999/p9999），位置在生成图表时即确定，不随所选 pod/node/实例
 - C14.B1 tooltip 落回原始毫秒时间戳（无 formatter）
 - C14.B2 三重维度无收敛 → 曲线灾难（阶段×对象×指标全开）
 - C14.B3 阶段曲线对象树在角色行/节点禁用状态间的历史漂移
-- C14.V11 阶段树按 op 分割：单一事实源 `configs/_trace_trees/<op>.json`，report.py build 时 import trace_trees 并向页面嵌 `TRACE_TREES`（行 = `[field,level,parent,view]`），渲染 JS 对具体 op 零知识、只遍历通用行（不再有 TREAD/TWRITE 常量）；get_buffer = query_total/select/buf_alloc/read，batch 读含 `prep_us`；put 不列 query/finalize、upsert 不列 put_start/put_end/revoke（恒 0 不列，失败 revoke 嵌于 finalize）；batch_put/batch_put_into 薄行 = prep/write 两段；query 带 `query_route/rpc/retry` 三段下钻；读树含 classic 传输段四字段
-- C14.V12 **views 并列分解与 switch 引擎切换段**：同一父节点的多套分解互不加和（get_buffer.read_us 的 classic 四段 / tent 四相位 / A-B 分段；get_into.read_us 的 offload 三段），L2 子行带徽标（classic/tent/A-B/offload）；put 族传输段为 switch（按行内 engine 切换 L1 形状：classic `memwrite_*` ↔ tent 四相位，case 名作为 view 并列展开、缺字段的行自然为空，混跑残差按出现的 L1 计算）——分级时延块图 / 阶段树 / 慢点展开三处同款标识
-- C14.V13 **逐层加和 = 100%（含残差）**：块图/慢点展开每层都补「父 − 子项和」残差；views 按 view 分组各自成行、各自补本组残差（互不加和）；L2/视图残差由「父均值 − 本组子项均值」现算（map 只有 L1+全局残差通道），根行仍用全局残差（含分位数）；单请求只渲染真实 engine 的非零视图组；子项和超父项时按比例压缩并注记
+- C14.V11 阶段树按 op 分割：单一事实源 `configs/_trace_trees/<op>.json`，report.py build 时 import trace_trees 并向页面嵌 `TRACE_TREES`（行 = `[field,level,parent]`，确定性 schema、无 switch/views 分支），渲染 JS 对具体 op 零知识、只遍历通用行（不再有 TREAD/TWRITE 常量）；get_buffer = query_total/select/buf_alloc/read，read 下为 TENT 四相位 + A/B 三段 L2；batch 读含 `prep_us`；put 不列 query/finalize、upsert 不列 put_start/put_end/revoke（恒 0 不列，失败 revoke 嵌于 finalize）；batch_put/batch_put_into 薄行 = prep/write 两段；query 带 `query_route/rpc/retry` 三段下钻
+- C14.V12 **确定性 L2 子段（无视图/switch 分支）**：read_us 下 TENT 四相位（admit/queue_prep/wire_span/propagate）与 A/B 三段（read_a/read_transfer_window/read_b）平铺；get_into.read_us 下 offload 四段平铺；put 族传输段四相位为普通 L1。分级时延块图 / 阶段树 / 慢点展开统一按 `[field,level,parent]` 遍历，无徽标/分组标题
+- C14.V13 **逐层加和 = 100%（含残差）**：块图/慢点展开每层都补「父 − 子项和」残差；树为确定性 schema（每个父只有一组子项），故每层（含残差）恰等于父项 100%；L2 残差由「父均值 − 子项均值」现算（map 只有 L1+全局残差通道），根行仍用全局残差（含分位数）；子项和超父项时按比例压缩并注记
 ### C15 SDK 全链路 · 慢点追踪（trace）
 
 - C15.V1 标题「慢点追踪（trace）」；柱按端到端时延**降序**排列，轴标签=时延值（可读出聚集簇）
 - C15.V2 柱高=端到端时延，自下而上=一级阶段（含残差）；**每阶段不同颜色**
 - C15.V3 表格 Top-N（当前 100，参数化）；**表格跟随当前写/读组，与图取同一组 Top-K 集合（行数与柱数 1:1）**；行点击展开该请求阶段构成的块图：**无 total 行**、单行压缩、横向滚动
 - C15.V4 tooltip：时刻 + op + 端到端 + 节点/实例 + 各阶段分项
-- C15.V5 说明文字：采样门控 / memwrite 副本口径 / -1 哨兵 / slice 仅计数
+- C15.V5 说明文字：采样门控 / 四相位副本口径 / -1 哨兵 / slice 仅计数
 - C15.I1 图例点击 = **solo**：点某阶段只保留它；再点同一图例恢复全部；点其它图例切换 solo 对象
 - C15.D1 **每组各自 Top-N**：reduce 先按写/读组过滤慢请求，再组内按 total_us 降序截断 K=100（跨节点跨 op 合并；图/表同集；根级全局榜不保留）
 - C15.B1 图例 solo 依赖事件回传状态会误判（点击已 solo 项被当成「全隐」）；用自身 solo 状态机 + 防重入锁

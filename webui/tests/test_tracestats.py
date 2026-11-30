@@ -6,8 +6,9 @@ TE/TENT 双引擎；阶段树来自 configs/_trace_trees/<op>.json，字段名 =
 - 读：breakdown[get_buffer]（原生字段 query_total_us/buf_alloc_us，不再归一改名）、
   get_into、batch_get、batch_get_into（query 三段下钻 / prep_us L1；旧 get_breakdown
   行按 legacy 别名单向映射 query_us→query_total_us、alloc_us→buf_alloc_us）
-- 写：put 家族 breakdown[op]：engine[classic] memwrite_* / engine[tent] 四相位；
-  batch_put / batch_put_into 薄行（prep/write 两段）；TENT+TCP 诚实零值
+- 写：put 家族 breakdown[op]：engine[tent] 四相位（admit/queue_prep/
+  wire_span/propagate）；batch_put / batch_put_into 薄行（prep/write 两段）；
+  TENT+TCP 诚实零值
 - remove / batchRemove 薄行归「其它」组（remove_rpc_us 仍入字段统计）
 - slice / slice_stats 明细行仅计数；方向 read/write；阶段树加和/残差；
   -1 哨兵；失败早退字段为 0；engine 分布；未知 op 计数 meta.unknown_ops
@@ -97,6 +98,17 @@ TENT_UPSERT = (GLOG + "trace_id[18446744073] breakdown[upsert] "
                "propagate_us[4] slice_count[2] bytes[131072] put_end_us[0] "
                "finalize_us[60] cache_invalidate_us[2] revoke_us[0] "
                "total_us[458]")
+
+# TENT put 主行（put 独有 put_start/put_end；四相位加和 = 397，残差 0）
+TENT_PUT = (GLOG + "trace_id[18446744073] breakdown[put] "
+            "key[bench/obj_000123] status[ok] size[1048576] replicas[2] "
+            "start_time[2026-11-25 10:23:43.110220] prep_total_us[54] "
+            "prep_buf_alloc_us[9] prep_memcpy_us[42] prep_split_us[3] "
+            "checksum_us[31] prepare_us[4] query_us[0] put_start_us[58] "
+            "engine[tent] admit_us[10] queue_prep_us[90] wire_span_us[80] "
+            "propagate_us[4] slice_count[2] bytes[1048576] put_end_us[66] "
+            "finalize_us[0] cache_invalidate_us[0] revoke_us[0] "
+            "total_us[397]")
 
 SLICE_LINES = (
     GLOG + "trace_id[18446744073] breakdown[upsert.slice] key[bench/obj] "
@@ -195,9 +207,6 @@ def test_write_ops_and_failure_early_exit(tmp_path):
     put = ops["put"]
     assert put["count"] == 3 and put["ok"] == 2 and put["fail"] == 1
     assert put["status"]["TRANSFER_FAIL"] == 1
-    # -1 sentinel: counted as neg, excluded from min/max/sum
-    # （memwrite_urma_min_us 属树 meta_fields：不进 fields 统计，仅计 neg 兜底见下）
-    assert "memwrite_urma_min_us" not in put["fields"]
     # failure early-exit fields are 0, not negative
     assert put["fields"]["put_end_us"]["neg"] == 0
     # upsert: query_us is the UpsertStart RPC, put_start always 0
@@ -264,10 +273,8 @@ READ_UNIFIED = (
     "query_total_us[57] query_route_us[5] query_rpc_us[50] "
     "query_retry_us[0] query_retry_count[0] select_us[18] "
     "local_endpoints_us[12] select_replica_us[6] buf_alloc_us[5] "
-    "engine[classic] memread_total_us[189] read_submit_us[8] "
-    "read_queue_us[14] read_urma_us[160] read_teardown_us[7] "
-    "slice_count[2] read_urma_min_us[148] read_urma_avg_us[150] "
-    "read_us[189] read_a_us[58] read_b_us[5] "
+    "engine[tent] admit_us[10] queue_prep_us[90] wire_span_us[60] "
+    "propagate_us[4] slice_count[2] read_us[189] read_a_us[58] read_b_us[5] "
     "read_transfer_window_us[126] read_ab_valid[1] "
     "read_transfer_count[1] memcpy_us[0] total_us[269]")
 
@@ -325,10 +332,10 @@ def test_unified_get_buffer_field_alias_and_tree(tmp_path):
     assert f["query_rpc_us"]["max"] == 50
     assert f["query_retry_us"]["max"] == 0
     assert f["read_a_us"]["max"] == 58 and f["read_transfer_window_us"]["max"] == 126
-    assert "read_urma_min_us" not in f         # 分布辅助字段按树 meta_fields 排除
+    assert "read_urma_min_us" not in f         # classic 辅助字段已不在树内
     assert "memread_total_us" not in f         # 同值两报字段不重复统计
     assert op["residual"]["n"] == 1 and op["residual"]["max"] == 0
-    assert op["engine"] == {"classic": 1}
+    assert op["engine"] == {"tent": 1}
 
 
 def test_get_into_query_drill_fields(tmp_path):
@@ -406,10 +413,10 @@ def test_minute_buckets_are_epoch_seconds(tmp_path):
 
 
 def test_top_entry_keeps_write_l2_fields(tmp_path):
-    st = ts.compute_trace_stats(_write(tmp_path, "w2.glog", [WRITE_OK]))
+    st = ts.compute_trace_stats(_write(tmp_path, "w2.glog", [TENT_PUT]))
     top = st["groups"]["write"]["ops"]["put"]["top"][0]["stages"]
     for k in ("prep_buf_alloc_us", "prep_memcpy_us", "prep_split_us",
-              "memwrite_urma_us", "memwrite_queue_us"):
+              "admit_us", "queue_prep_us", "wire_span_us", "propagate_us"):
         assert k in top, (k, top)
 
 

@@ -1394,7 +1394,7 @@
   {
    "id": "C11.V8",
    "module": "report",
-   "desc": "SDK 元信息行展示 **engine 分布**（`engine classic×N / tent×M`；reduce 必须合并 per-op `engine` 计数，否则合并阶段丢失）",
+   "desc": "SDK 元信息行展示 **engine 分布**（`engine tent×N`；历史产物可能含 classic×M 混跑计数；reduce 必须合并 per-op `engine` 计数，否则合并阶段丢失）",
    "req": "R-TRACE-14",
    "unit": [
     "test_trace_meta_shows_engine_distribution",
@@ -1405,7 +1405,7 @@
   {
    "id": "C11.V7",
    "module": "report",
-   "desc": "**统一 breakdown[op] 行匹配（树驱动）**（docs/yh/log-reference.md §14；树 = configs/_trace_trees/<op>.json，scripts/trace_trees.py 唯一读取入口）：行匹配按 op 树注册表（marker → op），字段名 = 日志原生名（query_total_us/buf_alloc_us，不再归一改名）；旧 get_breakdown 行按 legacy 别名**单向**映射（query_us → query_total_us、alloc_us → buf_alloc_us；get/get_batch 等旧 op 名归一到 get_buffer）；未知 op 归「其它」组并计 meta.unknown_ops（字段探测仅兜底）；remove/batchRemove 薄行归「其它」；树 meta_fields（slice_count/*_min_us 等）不进时延字段统计；TENT+TCP 四相位诚实零值按 engine 标注（不误判 classic）",
+   "desc": "**统一 breakdown[op] 行匹配（树驱动）**（docs/yh/log-reference.md §14；树 = configs/_trace_trees/<op>.json，scripts/trace_trees.py 唯一读取入口）：行匹配按 op 树注册表（marker → op），字段名 = 日志原生名（query_total_us/buf_alloc_us，不再归一改名）；旧 get_breakdown 行按 legacy 别名**单向**映射（query_us → query_total_us、alloc_us → buf_alloc_us；get/get_batch 等旧 op 名归一到 get_buffer）；未知 op 归「其它」组并计 meta.unknown_ops（字段探测仅兜底）；remove/batchRemove 薄行归「其它」；树 meta_fields（slice_count/bytes 等）不进时延字段统计；TENT+TCP 四相位诚实零值按 engine 标注（不误判引擎）",
    "req": "R-TRACE-14",
    "unit": [
     "test_unified_get_buffer_field_alias_and_tree",
@@ -1794,13 +1794,13 @@
   {
    "id": "C14.V11",
    "module": "report",
-   "desc": "阶段树按 op 分割：单一事实源 configs/_trace_trees/<op>.json，report.py build 时 import trace_trees 并向页面嵌 TRACE_TREES（行 = [field,level,parent,view]），渲染 JS 对具体 op 零知识、只遍历通用行（不再有 TREAD/TWRITE 常量）；get_buffer = query_total/select/buf_alloc/read，batch 读含 prep_us；put 不列 query/finalize、upsert 不列 put_start/put_end/revoke（恒 0 不列，失败 revoke 嵌于 finalize）；batch_put/batch_put_into 薄行 = prep/write 两段（batch_upsert_from 无发射点，树已删）；query 带 query_route/rpc/retry 三段下钻；读树含 classic 传输段四字段",
+   "desc": "阶段树按 op 分割：单一事实源 configs/_trace_trees/<op>.json，report.py build 时 import trace_trees 并向页面嵌 TRACE_TREES（行 = [field,level,parent]，确定性 schema、无 switch/views 分支），渲染 JS 对具体 op 零知识、只遍历通用行（不再有 TREAD/TWRITE 常量）；get_buffer = query_total/select/buf_alloc/read，read 下为 TENT 四相位 + A/B 三段 L2；batch 读含 prep_us；put 不列 query/finalize、upsert 不列 put_start/put_end/revoke（恒 0 不列，失败 revoke 嵌于 finalize）；batch_put/batch_put_into 薄行 = prep/write 两段（batch_upsert_from 无发射点，树已删）；query 带 query_route/rpc/retry 三段下钻",
    "req": "R-TRACE-14",
    "unit": [
     "test_trace_stage_tree_covers_unified_breakdown_fields",
     "test_batch_read_interfaces_prep_and_query_drill",
     "test_residual_per_op_tree",
-    "test_classic_read_transfer_segment_visible",
+    "test_read_transfer_segment_visible",
     "test_top_stages_follow_tree"
    ],
    "e2e": []
@@ -1848,7 +1848,7 @@
   {
    "id": "C15.V5",
    "module": "report",
-   "desc": "说明文字：采样门控 / memwrite 副本口径 / -1 哨兵 / slice 仅计数",
+   "desc": "说明文字：采样门控 / 四相位副本口径 / -1 哨兵 / slice 仅计数",
    "req": "R-TRACE-7",
    "unit": [],
    "e2e": []
@@ -7177,7 +7177,7 @@
   {
    "id": "E-427",
    "module": "report",
-   "desc": "E2E：每个 op 的 engine 分布非空（classic/tent 可见）",
+   "desc": "E2E：每个 op 的 engine 分布非空（tent 可见）",
    "req": "",
    "unit": [],
    "e2e": [
@@ -7351,7 +7351,7 @@
   {
    "id": "C11.V9",
    "module": "report",
-   "desc": "**树 = 单一事实源 configs/_trace_trees/<op>.json（schema mp-trace-tree/1）**：12 棵树（全部为源码真实发射点；batch_upsert_from 源码无 breakdown 发射点，已删除死树；「get」不是独立树，breakdown[get] 经 get_buffer.legacy_ops 归一）；目录缺失或校验失败（schema 版本 / 重复字段 / 引用父缺失 / views 子带 chart）一律 TreeError 硬失败，不静默回退；extends 仅支持单层（put_from/upsert_from 继承）；stage_rows_of 扁平行 L1 父 = total_us，residual 由 loader 统一追加为渲染行、不进 chart L1 元组（map 侧残差走独立通道）；树随脚本平铺下发至 pod/节点（benchmark _trace_tree_payload：configmap 键无子目录，loader 以 _schema.json 标记识别平铺布局，源仓库布局优先）；树字段与源码发射行逐项对账（upsert 的 revoke_us 恒 0 且嵌在 finalize span 内、不作 L1；读侧 batch/get_into 行无 engine/slice_count、不作 meta）",
+   "desc": "**树 = 单一事实源 configs/_trace_trees/<op>.json（schema mp-trace-tree/1）**：12 棵树（全部为源码真实发射点；batch_upsert_from 源码无 breakdown 发射点，已删除死树；「get」不是独立树，breakdown[get] 经 get_buffer.legacy_ops 归一）；树为**确定性 schema**（节点只有 field/label/chart/children；出现 switch/cases/views 等分支节点即 TreeError 硬失败），目录缺失或校验失败（schema 版本 / 重复字段 / 引用父缺失）一律 TreeError，不静默回退；extends 仅支持单层（put_from/upsert_from 继承）；stage_rows_of 扁平行 [field,level,parent]，L1 父 = total_us，residual 由 loader 统一追加为渲染行、不进 chart L1 元组（map 侧残差走独立通道）；树随脚本平铺下发至 pod/节点（benchmark _trace_tree_payload：configmap 键无子目录，loader 以 _schema.json 标记识别平铺布局，源仓库布局优先）；树字段与源码发射行逐项对账（upsert 的 revoke_us 恒 0 且嵌在 finalize span 内、不作 L1；读侧 batch/get_into 行无 engine/slice_count、不作 meta）",
    "req": "R-TRACE-14",
    "unit": [
     "test_all_trees_load_and_validate",
@@ -7372,11 +7372,11 @@
   {
    "id": "C14.V12",
    "module": "report",
-   "desc": "**views 并列分解与 switch 引擎切换段**：同一父节点的多套分解互不加和（get_buffer.read_us 的 classic 四段 / tent 四相位 / A-B 分段；get_into.read_us 的 offload 三段），L2 子行带徽标（classic/tent/A-B/offload）；put 族传输段为 switch（按行内 engine 切换 L1 形状：classic memwrite_* ↔ tent 四相位，case 名作为 view 并列展开、缺字段的行自然为空，混跑时残差按出现的 L1 计算）——分级时延块图 / 阶段树 / 慢点展开三处同款标识",
+   "desc": "**确定性 L2 子段（无视图/switch 分支）**：read_us 下 TENT 四相位（admit/queue_prep/wire_span/propagate）与 A/B 三段（read_a/read_transfer_window/read_b）平铺；get_into.read_us 下 offload 四段平铺；put 族传输段四相位为普通 L1。分级时延块图 / 阶段树 / 慢点展开统一按 [field,level,parent] 遍历，无徽标/分组标题",
    "req": "R-TRACE-14",
    "unit": [
-    "test_levels_view_children_badges",
-    "test_stage_tree_view_badges",
+    "test_levels_read_children",
+    "test_stage_tree_read_children",
     "test_trace_every_level_sums_to_100"
    ],
    "e2e": []
@@ -7384,7 +7384,7 @@
   {
    "id": "C14.V13",
    "module": "report",
-   "desc": "**逐层加和恒等式（含残差）= 父项 100%**：块图/慢点展开的每一层都按「父 − 子项之和」补残差行；views 并列分解按 view 分组各自成行、各自补本组残差（互不加和，避免 classic+tent+A/B 混加超 100%）。L2/视图残差由「父均值 − 本组子项均值」现算（map 侧只有 L1+全局残差通道），根行仍用全局残差通道（含分位数）。单请求展开只渲染真实 engine 的非零视图组；子项和超出父项时按比例压缩并注记。",
+   "desc": "**逐层加和恒等式（含残差）= 父项 100%**：块图/慢点展开的每一层都按「父 − 子项之和」补残差行；树为确定性 schema（每个父只有一组子项，无并列视图），故每层（含残差）恰等于父项 100%。L2 残差由「父均值 − 子项均值」现算（map 侧只有 L1+全局残差通道），根行仍用全局残差通道（含分位数）。子项和超出父项时按比例压缩并注记。",
    "req": "R-TRACE-14",
    "unit": [
     "test_trace_every_level_sums_to_100"

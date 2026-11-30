@@ -33,8 +33,7 @@ import logstats as ls   # noqa: E402  (histogram ladder + percentile shared)
 import trace_trees as tt  # noqa: E402  (per-op stage trees, single source)
 
 # 嵌入 JS 的树（单一事实源 configs/_trace_trees/*.json；渲染与 map 同源）：
-# {op: rows[[field,level,parent,view], ...]}；level 0=total 1=L1(chart) 2=L2，
-# view 空=主视图，否则为 views key（classic/tent/ab/...，并列分解互不加和）。
+# {op: rows[[field,level,parent], ...]}；level 0=total 1=L1(chart) 2=L2。
 _TRACE_TREES_EMBED = {}
 for _op, _rows in tt.stage_rows_of(tt.load_trace_trees()).items():
     _TRACE_TREES_EMBED[_op] = _rows
@@ -2449,8 +2448,6 @@ font-size:12px;font-weight:600;min-width:0;overflow:hidden;line-height:1.3}
 .lvl-blk.compressed .lvl-name,.lvl-blk.compressed .lvl-val{visibility:hidden}
 .lvl-name{font-weight:700;white-space:nowrap;overflow:hidden;
 text-overflow:ellipsis;min-width:0}
-/* views 徽标（classic/tent/A/B）：并列分解标识，纯文字不加容器 */
-.lvl-view{font-weight:500;opacity:.82;white-space:nowrap}
 .lvl-val{font-variant-numeric:tabular-nums;opacity:.85;white-space:nowrap;
 overflow:hidden;text-overflow:ellipsis;min-width:0}
 .lvl-children{align-self:start;overflow-x:auto;padding-top:5px}
@@ -2664,15 +2661,14 @@ _APP_JS = r"""
 const D = window.__MC_REPORT__ || {};
 const FULL = window.__MC_FULL__ || null;   // loaded from data.js when present
 /* 每 op 阶段树（来自 configs/_trace_trees/<op>.json，与 tracestats 同源）：
-   行 = [field, level, parent, view]；level 0=total 1=L1(chart) 2=L2；
-   view 空 = 主视图，否则为并列分解（classic/tent/ab/...，互不加和）。 */
+   行 = [field, level, parent]；level 0=total 1=L1(chart) 2=L2。 */
 const TRACE_TREES = __TRACE_TREES_JSON__;
 function tTreeOf(g,op){
   const rows=(TRACE_TREES[op]||null);
   if(rows) return rows;
   /* 未知 op（旧产物/未登记）：按组回退到任一同组树，保渲染不崩 */
   const fallback={read:'get_buffer',write:'put',other:'remove'}[g];
-  return TRACE_TREES[fallback]||[['total_us',0,'','']];
+  return TRACE_TREES[fallback]||[['total_us',0,'']];
 }
 function fmtDur(s){s=Math.max(0,Math.round(s));const h=Math.floor(s/3600),
 m=Math.floor(s%3600/60);return (h?h+'h':'')+(m?m+'m':'')+(s%60)+'s';}
@@ -5994,7 +5990,7 @@ function mount(){
 }
 /* ---------------- SDK 全链路（C++ trace）：分级时延 / 阶段曲线 / 阶段树 ---------------- */
 /* 树已上移到 TRACE_TREES（页面顶部，来自 configs/_trace_trees/<op>.json）：
-   渲染代码对具体 op 零知识，只遍历通用行 [field,level,parent,view]。 */
+   渲染代码对具体 op 零知识，只遍历通用行 [field,level,parent]。 */
 function traceSizes(){return Object.keys(S).filter(function(k){
   return S[k]&&S[k].trace;});}
 let tGroup='',tOp='',tChart=null;
@@ -6111,10 +6107,6 @@ function tObjPick(key){
 function tStageName(k){
   return k==='total_us'?'total':(k==='residual'?'残差':k);
 }
-/* views 徽标文案：树 view key → 展示名（classic/tent/A/B/offload） */
-function tViewLabel(v){
-  return v==='ab'?'A/B':(v||'');
-}
 function tStageKeys(){
   const cur=tPick(); if(!cur) return ['total_us'];
   const keys=['total_us'];
@@ -6161,21 +6153,8 @@ function tChildrenOf(key,cur){
   const kids=tTreeOf(cur.g,cur.op)
     .filter(function(x){return x[1]>0&&x[2]===key;})
     .map(function(x){return {key:x[0],
-      label:(x[0]==='residual'?'残差':x[0]), st:tStat(x[0],cur),
-      view:(x[3]||'')};});
+      label:(x[0]==='residual'?'残差':x[0]), st:tStat(x[0],cur)};});
   return kids;
-}
-/* 子节点按 view 分组：views 是同一父的多套并列分解，互不加和。
-   主视图（view=''）在前，其后按树序；每组的「残差 = 父 − 该组之和」，
-   保证每一行（含残差）都恰好等于父项的 100%。 */
-function tChildGroups(key,cur){
-  const kids=tChildrenOf(key,cur), order=[], by={};
-  kids.forEach(function(k){
-    const v=k.view||'';
-    if(!by[v]){by[v]=[];order.push(v);}
-    by[v].push(k);
-  });
-  return order.map(function(v){return {view:v,items:by[v]};});
 }
 function fmtUs(v){v=Number(v)||0;
   return v>=1000?(v/1000).toFixed(2)+' ms':v.toFixed(1)+' µs';}
@@ -6282,11 +6261,7 @@ function levelTip(b){
   else tip.push('点击聚焦：下一级在下一行展开，其余块横向压缩');
   return tip.join('\n');
 }
-/* 块：两行文字（名称 / 值 + 占父%），无任何边框；聚焦靠块的形态（更大）。
-   views 子块的名称行带徽标（classic/tent/A/B）：并列分解互不加和。 */
-function lvlViewLabelOf(x){
-  return (x&&x.view)?(' '+tViewLabel(x.view)):'';
-}
+/* 块：两行文字（名称 / 值 + 占父%），无任何边框；聚焦靠块的形态（更大）。 */
 function lvlBlock(b,cur,lit,depth){
   const blk=el('div','lvl-blk'+(b.focused?' focus':'')+
     (b.compressed?' compressed':''));
@@ -6294,8 +6269,6 @@ function lvlBlock(b,cur,lit,depth){
   blk.style.background=st.background; blk.style.color=st.color;
   const nm=el('div','lvl-name');
   nm.appendChild(el('span',null,b.x.label));
-  if(b.x&&b.x.view) nm.appendChild(el('span','lvl-view',
-    ' '+tViewLabel(b.x.view)));
   blk.appendChild(nm);
   blk.appendChild(el('div','lvl-val',
     fmtUs(b.x.v)+'  '+(b.pctTxt||(b.share*100).toFixed(1)+'%')));
@@ -6334,13 +6307,12 @@ function appendLevelRow(rowEl,items,parentStat,parentVal,cur,lit,depth){
   const metric=tLevelMetric;
   const vals=items.map(function(it){
     const v=tMetricOf(it.st,metric);
-    return {key:it.key,label:it.label,st:it.st,v:(v==null?0:v),has:v!=null,
-      view:(it.view||'')};
+    return {key:it.key,label:it.label,st:it.st,v:(v==null?0:v),has:v!=null};
   });
   const parentV=parentVal||0;
   /* 本行若自带树残差项（L1 行）：以「父 − 其余项之和」重算残差值，
      保证一行（含残差）恰好 = 父项 100%。树残差按逐请求计算后再平均，
-     与「平均后相减」在 switch 混跑（字段样本数不同）时会差 ~1%；
+     与「平均后相减」（字段样本数不同）时会差 ~1%；
      显示层以父均值为准，tooltip 仍保留残差通道的分位数。 */
   const hasResidual=vals.some(function(x){return x.key==='residual';});
   if(hasResidual&&parentV>0){
@@ -6376,8 +6348,8 @@ function appendLevelRow(rowEl,items,parentStat,parentVal,cur,lit,depth){
     const w=share*100*scale;
     const pctTxt=dispPct[i].toFixed(1)+'%';
     const valTxt=fmtUs(x.v)+'  '+pctTxt;
-    const minW=lvlBlockMinW(x.label+lvlViewLabelOf(x),valTxt);
-    const zeroW=lvlZeroW(x.label+lvlViewLabelOf(x),valTxt); /* 0% 块：文字宽（含 view 徽标）+ 标准 padding */
+    const minW=lvlBlockMinW(x.label,valTxt);
+    const zeroW=lvlZeroW(x.label,valTxt); /* 0% 块：文字宽 + 标准 padding */
     const focused=!!tFocus[x.key];
     let col;
     if(focused) col='minmax('+minW+'px, 9fr)';
@@ -6396,7 +6368,7 @@ function appendLevelRow(rowEl,items,parentStat,parentVal,cur,lit,depth){
     const resW=lvlBlockMinW('残差',fmtUs(rest)+'  '+pctTxt);
     cols.push(anyFocus?'minmax(0px, 0.4fr)'
       :'minmax('+resW+'px,'+(share*100).toFixed(3)+'fr)');
-    /* 根行（L1）残差走全局残差通道（含分位数）；L2/视图行残差由
+    /* 根行（L1）残差走全局残差通道（含分位数）；L2 行残差由
        「父均值 − 本组子项均值」现算（map 侧只有 L1+全局残差通道）。 */
     const rst=(depth<=1)?tStat('residual',cur)
       :{avg:rest,n:(parentStat&&parentStat.n)||null};
@@ -6408,23 +6380,15 @@ function appendLevelRow(rowEl,items,parentStat,parentVal,cur,lit,depth){
   blocks.forEach(function(b,i){
     rowEl.appendChild(lvlBlock(b,cur,lit,depth));
     if(b.residual) return;
-    const groups=tChildGroups(b.x.key,cur);
-    if(!groups.length) return;
+    const kids=tChildrenOf(b.x.key,cur);
+    if(!kids.length) return;
     if(!(b.focused||tExpandAll)) return;
     const holder=el('div','lvl-children');
     holder.style.gridColumn=(i+1);
     holder.style.gridRow='2';
-    groups.forEach(function(gp){
-      /* views 并列分解：每组一行，各自带本组残差（父 − 本组子项和）；
-         主视图不加标题，视图组用纯文字标题区分。 */
-      if(gp.view){
-        holder.appendChild(el('div','lvl-note',
-          '视图 '+tViewLabel(gp.view)));
-      }
-      const sub=el('div','lvl-row');
-      appendLevelRow(sub,gp.items,b.x.st,b.x.v,cur,lit,depth+1);
-      holder.appendChild(sub);
-    });
+    const sub=el('div','lvl-row');
+    appendLevelRow(sub,kids,b.x.st,b.x.v,cur,lit,depth+1);
+    holder.appendChild(sub);
     rowEl.appendChild(holder);
   });
   const notes=[];
@@ -7149,7 +7113,7 @@ function renderStageTree(cur){
   acts.appendChild(allb); acts.appendChild(clrb);
   box.appendChild(acts);
   const list=el('div','tree-list');
-  function stageRow(key,level,view){
+  function stageRow(key,level){
     const on=tStageSel.indexOf(key)>=0;
     const r=el('div','tree-row'+(on?' on':''));
     r.style.paddingLeft=(level*18)+'px';
@@ -7182,18 +7146,16 @@ function renderStageTree(cur){
     b.appendChild(el('span','tree-name',
       level===0?'total':tStageName(key)));
     r.appendChild(b);
-    /* views 子行带徽标（classic/tent/A/B）：同一父的并列分解互不加和 */
-    if(view) r.appendChild(el('span','tree-note',tViewLabel(view)));
     if(level===2) r.appendChild(el('span','tree-note','无时间桶'));
     return r;
   }
   tree.forEach(function(x){
     const level=x[1];
     if(level===2) return;             /* L2 随父行展开渲染 */
-    list.appendChild(stageRow(x[0],level,x[3]));
+    list.appendChild(stageRow(x[0],level));
     if(level===1&&tStageOpen[x[0]]){
       tree.filter(function(y){return y[1]===2&&y[2]===x[0];})
-        .forEach(function(y){list.appendChild(stageRow(y[0],2,y[3]));});
+        .forEach(function(y){list.appendChild(stageRow(y[0],2));});
     }
   });
   box.appendChild(list);
@@ -7213,7 +7175,7 @@ function renderTree(cur){
   const box=document.getElementById('ttree'); if(!box) return;
   box.innerHTML='';
   const tree=tTreeOf(cur.g,cur.op);
-  function addRow(key,level,st,label,view){
+  function addRow(key,level,st,label){
     const row=el('div','tnode'+(tSel===key?' sel':''));
     row.style.paddingLeft=(level*22)+'px';
     const hasKids=level===1&&tree.some(function(x){
@@ -7226,7 +7188,6 @@ function renderTree(cur){
     nm.title='点击在右侧查看该阶段的指标套件';
     nm.onclick=function(){tSel=key;renderTree(cur);renderTreeDetail(cur);};
     row.appendChild(nm);
-    if(view) row.appendChild(el('span','tree-note',tViewLabel(view)));
     const pk=(level===0)?'total_us':tParentKey(key,cur);
     const pm=tStat(pk,cur);
     const share=(pm&&pm.avg>0&&st&&st.avg!=null)?st.avg/pm.avg:0;
@@ -7244,10 +7205,10 @@ function renderTree(cur){
   addRow('total_us',0,tStat('total_us',cur),'total');
   tree.filter(function(x){return x[1]===1;}).forEach(function(it){
     addRow(it[0],1,tStat(it[0],cur),
-      it[0]==='residual'?'残差（total − 阶段和）':it[0],it[3]);
+      it[0]==='residual'?'残差（total − 阶段和）':it[0]);
     if(tExpand[it[0]]){
       tree.filter(function(x){return x[1]===2&&x[2]===it[0];})
-        .forEach(function(ch){addRow(ch[0],2,tStat(ch[0],cur),ch[0],ch[3]);});
+        .forEach(function(ch){addRow(ch[0],2,tStat(ch[0],cur),ch[0]);});
     }
   });
 }
@@ -7345,9 +7306,8 @@ function stageBreakdownRow(r,opts){
       const share=parentV>0?(it.v/parentV):0;
       const pctTxt=dispPct[i].toFixed(1)+'%';
       const valTxt=fmtUs(it.v)+'  '+pctTxt;
-      const vtag=lvlViewLabelOf(it);
-      const zeroW=lvlZeroW(it.label+vtag,valTxt);
-      const minW=lvlBlockMinW(it.label+vtag,valTxt);
+      const zeroW=lvlZeroW(it.label,valTxt);
+      const minW=lvlBlockMinW(it.label,valTxt);
       cols.push(it.v<=0?zeroW+'px'
         :'minmax('+minW+'px,'+Math.max(share*100,0.001).toFixed(3)+'fr)');
       const st=lvlStyle(share,it.key==='residual');
@@ -7355,8 +7315,6 @@ function stageBreakdownRow(r,opts){
       b.style.background=st.background; b.style.color=st.color;
       const nm=el('div','lvl-name');
       nm.appendChild(el('span',null,it.label));
-      if(it.view) nm.appendChild(el('span','lvl-view',
-        ' '+tViewLabel(it.view)));
       b.appendChild(nm);
       b.appendChild(el('div','lvl-val',
         fmtUs(it.v)+'  '+pctTxt));
@@ -7407,29 +7365,15 @@ function stageBreakdownRow(r,opts){
       const fv=c.v;
       const kids=tree.filter(function(x){
         return x[1]===2&&x[2]===c.key;}).map(function(x){
-          return {key:x[0],label:x[0],v:Number(stages[x[0]])||0,
-            view:(x[3]||'')};});
-      /* views 多套并列分解：按 view 分组各占一行，每行独立补残差
-         （父 − 本组之和），单行内（含残差）= 父项的 100%。
-         单请求只有实际 engine 那一组有值，全零视图组不渲染。 */
-      const groups=[], by={};
-      kids.forEach(function(k){
-        const v=k.view||'';
-        if(!by[v]){by[v]=[];groups.push(v);}
-        by[v].push(k);
-      });
-      groups.forEach(function(vk){
-        const gkids=by[vk];
-        const ks=gkids.reduce(function(a,b){return a+b.v;},0);
-        if(vk&&!gkids.some(function(k){return k.v>0;})) return;
-        const rowKids=gkids.slice();
-        if(Math.abs(fv-ks)>0.0001)
-          rowKids.push({key:'residual',label:'残差',v:fv-ks,view:vk});
-        wrap.appendChild(el('div','lvl-note',
-          '二级：'+c.key+(vk?'（'+tViewLabel(vk)+' 视图）':'')+
-          '（占端到端 '+(total>0?(fv/total*100).toFixed(1):'0.0')+'%）'));
-        wrap.appendChild(blockRow(rowKids,fv>0?fv:1,cur));
-      });
+          return {key:x[0],label:x[0],v:Number(stages[x[0]])||0};});
+      const ks=kids.reduce(function(a,b){return a+b.v;},0);
+      const rowKids=kids.slice();
+      if(Math.abs(fv-ks)>0.0001)
+        rowKids.push({key:'residual',label:'残差',v:fv-ks});
+      wrap.appendChild(el('div','lvl-note',
+        '二级：'+c.key+
+        '（占端到端 '+(total>0?(fv/total*100).toFixed(1):'0.0')+'%）'));
+      wrap.appendChild(blockRow(rowKids,fv>0?fv:1,cur));
     });
   }
   render();
@@ -8027,8 +7971,8 @@ _SEC_TRACE = """<div class="card" id="tracecard" style="display:none">
 <th class="n">size</th><th class="n">total (µs)</th><th>主要阶段</th>
 </tr></thead><tbody></tbody></table></div>
 <div class="note">说明：① 慢点表 Top-N（当前 100）按端到端时延降序；② 采样门控——主行仅在采样命中或失败时出现；③ put/upsert 的
-memwrite_* 与 slice 明细仅代表最后一个副本的传输（memwrite_total_us 为全部副本合计）；
-③ `-1` 表示该阶段拿不到时间戳（不参与时延统计）；④ slice 明细行 P1 仅计数。</div>
+四相位（admit/queue_prep/wire_span/propagate）与 slice 明细仅代表最后一个副本的传输；
+④ `-1` 表示该阶段拿不到时间戳（不参与时延统计）；⑤ slice 明细行 P1 仅计数。</div>
 </div>
 <pre class="term" style="display:none"></pre>
 """

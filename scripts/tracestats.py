@@ -20,13 +20,13 @@ SDK 把高频 trace 打到 glog（`<glog 前缀> trace_id[...] breakdown[op] k[v
   读 get_buffer（含旧 get_breakdown 兼容）: total ≈ query_total+select+buf_alloc+read
   读 get_into: total ≈ query+select+read（read 拆 offload 三段+overhead）
   读 batch_get / batch_get_into: total = query+prep+read（恒等）
-  写 put/put_from: prep+checksum+prepare+put_start+传输段+put_end+revoke
-  写 upsert/upsert_from: prep+checksum+prepare+query+传输段+finalize+cache_inval
+  写 put/put_from: prep+checksum+prepare+put_start+四相位+put_end+revoke
+  写 upsert/upsert_from: prep+checksum+prepare+query+四相位+finalize+cache_inval
        （失败路径的 revoke 嵌在 finalize span 内；revoke_us 恒 0 不作 L1）
-       传输段 classic=memwrite_total(四子段) / tent=四相位；engine 标注不参与门控
+       四相位 = admit/queue_prep/wire_span/propagate（TENT 引擎）
   写 batch_put / batch_put_into: 薄行 prep+write（恒等）
   remove / batchRemove：薄行 remove_rpc ≡ total，归「其它」组
-  辅助（不参与加和）: slice_count, replicas, bytes, engine 分布, *_urma_min/avg_us
+  辅助（不参与加和）: slice_count, replicas, bytes, engine 分布
 
 采样门控（报表需标注）：主行仅在采样命中或失败时出现；样本数 ≠ 请求总数。
 
@@ -590,8 +590,7 @@ def compute_trace_stats(path, node=None, pod=None, role=None, size=None,
 
             total = parsed.get("total_us")
             # 阶段分钟桶（图2）：L1 顶层 + residual（端到端减去 L1 之和）。
-            # L1 集合按当前行 op 的树取（switch 两侧并集；classic/tent 混跑时
-            # 缺失侧自然跳过，残差按「出现的 L1」计算）。
+            # L1 集合按当前行 op 的树取（确定性 schema，无并列视图）。
             if ep_pre is not None:
                 mkey = int(ep_pre) // FIELD_BASE_SECONDS * FIELD_BASE_SECONDS
                 tops = _CHART_FIELDS.get(bd, ((), ()))[0] if bd in TREES \

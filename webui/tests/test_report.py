@@ -552,42 +552,42 @@ def test_trace_stage_tree_covers_unified_breakdown_fields():
     """统一 breakdown[op]：树按 op 分割（单一事实源 configs/_trace_trees/*.json），
     嵌入 JS 的 TRACE_TREES 与 Python 侧 tracestats 用同一注册表。"""
     trees = rp._TRACE_TREES_EMBED
-    # 读树（get_buffer）：query/select/buf_alloc/read + query 三段下钻 + 三视图
+    # 读树（get_buffer）：query/select/buf_alloc/read + query 三段下钻 + read 子段
     rows = [tuple(r) for r in trees["get_buffer"]]
-    assert ("query_total_us", 1, "total_us", "") in rows
-    assert ("select_us", 1, "total_us", "") in rows
-    assert ("buf_alloc_us", 1, "total_us", "") in rows
-    assert ("read_us", 1, "total_us", "") in rows
+    assert ("query_total_us", 1, "total_us") in rows
+    assert ("select_us", 1, "total_us") in rows
+    assert ("buf_alloc_us", 1, "total_us") in rows
+    assert ("read_us", 1, "total_us") in rows
     for key in ("query_route_us", "query_rpc_us", "query_retry_us"):
-        assert (key, 2, "query_total_us", "") in rows, key
-    # read_us 的三个并列分解视图（classic/tent/ab）
-    assert ("read_submit_us", 2, "read_us", "classic") in rows
-    assert ("admit_us", 2, "read_us", "tent") in rows
-    assert ("read_a_us", 2, "read_us", "ab") in rows
-    # batch 读（prep_us L1）与 get_into（offload 视图）
-    assert ("prep_us", 1, "total_us", "") in [tuple(r) for r in trees["batch_get"]]
-    assert ("offload_rpc_us", 2, "read_us", "offload") in \
+        assert (key, 2, "query_total_us") in rows, key
+    # read_us 的确定性 L2：TENT 四相位 + A/B 三段（无并列视图/引擎分支）
+    for key in ("admit_us", "queue_prep_us", "wire_span_us", "propagate_us",
+                "read_a_us", "read_transfer_window_us", "read_b_us"):
+        assert (key, 2, "read_us") in rows, key
+    assert all(len(r) == 3 for r in rows)
+    # batch 读（prep_us L1）与 get_into（offload 子段）
+    assert ("prep_us", 1, "total_us") in [tuple(r) for r in trees["batch_get"]]
+    assert ("offload_rpc_us", 2, "read_us") in \
         [tuple(r) for r in trees["get_into"]]
     # 写树：put（put_start/put_end，无 query）与 upsert（query/finalize）分开；
-    # 传输段是 switch：classic 的 memwrite_* 与 tent 四相位并列、各带引擎徽标
+    # 传输段 = TENT 四相位（确定性 L1）
     prows = [tuple(r) for r in trees["put"]]
-    assert ("put_start_us", 1, "total_us", "") in prows
-    assert ("memwrite_total_us", 1, "total_us", "classic") in prows
-    assert ("memwrite_queue_us", 2, "memwrite_total_us", "classic") in prows
-    assert ("admit_us", 1, "total_us", "tent") in prows    # tent switch case
-    assert ("wire_span_us", 1, "total_us", "tent") in prows
+    assert ("put_start_us", 1, "total_us") in prows
+    assert ("admit_us", 1, "total_us") in prows
+    assert ("wire_span_us", 1, "total_us") in prows
     assert not any(r[0] == "query_us" for r in prows)  # put 不发射 query
+    assert not any(r[0] == "memwrite_total_us" for r in prows)
     urows = [tuple(r) for r in trees["upsert"]]
-    assert ("query_us", 1, "total_us", "") in urows
-    assert ("finalize_us", 1, "total_us", "") in urows
+    assert ("query_us", 1, "total_us") in urows
+    assert ("finalize_us", 1, "total_us") in urows
     assert not any(r[0] == "put_start_us" for r in urows)
     # batch_put 薄行：prep/write 两段（不再按 put 族并集解析）
     brows = [tuple(r) for r in trees["batch_put"]]
-    assert ("prep_us", 1, "total_us", "") in brows
-    assert ("write_us", 1, "total_us", "") in brows
+    assert ("prep_us", 1, "total_us") in brows
+    assert ("write_us", 1, "total_us") in brows
     assert len(brows) == 4  # total + prep + write + residual
     # remove 薄行归 other 组
-    assert ("remove_rpc_us", 1, "total_us", "") in [tuple(r) for r in trees["remove"]]
+    assert ("remove_rpc_us", 1, "total_us") in [tuple(r) for r in trees["remove"]]
     # 渲染 JS 引用嵌入树（不再有 TREAD/TWRITE 常量）
     js = rp._APP_JS
     assert "TRACE_TREES" in js and "TREAD" not in js and "TWRITE" not in js
@@ -605,10 +605,9 @@ def test_trace_every_level_sums_to_100(tmp_path):
             "query_total_us[57] query_route_us[5] query_rpc_us[50] "
             "query_retry_us[0] query_retry_count[0] "
             "select_us[18] local_endpoints_us[12] select_replica_us[6] "
-            "buf_alloc_us[5] engine[classic] memread_total_us[196] "
-            "read_submit_us[8] read_queue_us[14] read_urma_us[160] "
-            "read_teardown_us[14] slice_count[2] read_urma_min_us[148] "
-            "read_urma_avg_us[150] read_us[196] read_a_us[58] read_b_us[12] "
+            "buf_alloc_us[5] engine[tent] admit_us[10] queue_prep_us[90] "
+            "wire_span_us[60] propagate_us[4] slice_count[2] read_us[196] "
+            "read_a_us[58] read_b_us[12] "
             "read_transfer_window_us[126] read_ab_valid[1] "
             "read_transfer_count[1] memcpy_us[0] total_us[269]")
     glog.write_text(line + "\n" + line.replace("trace_id[1]", "trace_id[2]")
@@ -631,11 +630,14 @@ def test_trace_every_level_sums_to_100(tmp_path):
     txt = res.get("levels_focus_text") or ""
     # query 的 L2（route/rpc/retry + 残差）
     assert "query_rpc_us" in txt
-    # read_us 的三套并列分解各自成行，各自残差 100%
-    assert "视图 classic" in txt and "视图 tent" in txt and "视图 A/B" in txt
-    # 单请求分解：views 分组，真实 engine 组（classic）有值，全零 tent 组不渲染
+    # read_us 的确定性 L2（TENT 四相位 + A/B 三段）同屏，无视图分组标题
+    for k in ("admit_us", "queue_prep_us", "wire_span_us", "propagate_us",
+              "read_a_us", "read_transfer_window_us", "read_b_us"):
+        assert k in txt, k
+    assert "视图" not in txt
+    # 单请求分解：同一父只有一组子项
     tb = res.get("tbreak_text") or ""
-    assert "视图 classic" in tb or "read_submit_us" in tb
+    assert "admit_us" in tb or "read_a_us" in tb
     assert "残差" in tb
 
 
@@ -1574,28 +1576,26 @@ def test_levels_focus_expand_and_residual(tmp_path):
     assert "select_replica_us" in lv, lv[:400]
 
 
-def _trace_stats_views(tmp_path, name):
-    """get_buffer classic 行：read_us 同时有 classic 传输段与 A/B 分段
-    （views 并列分解素材）。"""
+def _trace_stats_read_children(tmp_path, name):
+    """get_buffer TENT 行：read_us 下有四相位 + A/B 三段（确定性 L2）。"""
     from tracestats import compute_trace_stats
     glog = ("I20261125 10:23:41.882310 1 te.cc:1] "
             "trace_id[1] breakdown[get_buffer] key[bench/o] status[ok] "
             "start_time[2026-11-25 10:23:41.882310] "
             "query_total_us[57] select_us[18] buf_alloc_us[5] read_us[196] "
-            "engine[classic] memread_total_us[196] read_submit_us[8] "
-            "read_queue_us[14] read_urma_us[160] read_teardown_us[14] "
-            "read_a_us[58] read_b_us[12] read_transfer_window_us[126] "
-            "slice_count[2] total_us[269]")
+            "engine[tent] admit_us[10] queue_prep_us[90] wire_span_us[60] "
+            "propagate_us[4] read_a_us[58] read_b_us[12] "
+            "read_transfer_window_us[126] slice_count[2] total_us[269]")
     p = tmp_path / name
     p.write_text(glog + "\n", encoding="utf-8")
     return compute_trace_stats(str(p), node="n1", size="8MB",
                                sample_rate=1.0)
 
 
-def test_levels_view_children_badges(tmp_path):
-    """分级时延块图：views 并列分解的 L2 子块带徽标（classic/A-B），
-    同一父的多套分解互不加和。"""
-    tr = _trace_stats_views(tmp_path, "v.glog")
+def test_levels_read_children(tmp_path):
+    """分级时延块图：read_us 的确定性 L2 子块（TENT 四相位 + A/B 三段）
+    同屏，无视图徽标/分组。"""
+    tr = _trace_stats_read_children(tmp_path, "v.glog")
     a = _stats(tmp_path, "a.reader", "reader")
     data = rp.reduce_scenario(rp.load([a]), {"config": "cfg"}, traces=[tr])
     res = _js_check(tmp_path, data, "--focus", "read_us")
@@ -1603,17 +1603,16 @@ def test_levels_view_children_badges(tmp_path):
         return
     assert res["errors"] == []
     lv = (res.get("focus_text") or "").replace("  ", " ")
-    # classic 传输段 + A/B 分段同屏，各带自己的视图徽标
-    assert "read_submit_us classic" in lv, lv[:400]
-    assert "read_a_us A/B" in lv, lv[:400]
-    # tent 子行也在（无数据 → 0 值块）但不出现在有效统计里
-    assert "admit_us tent" in lv, lv[:400]
+    for k in ("admit_us", "queue_prep_us", "wire_span_us", "propagate_us",
+              "read_a_us", "read_transfer_window_us", "read_b_us"):
+        assert k in lv, (k, lv[:400])
+    assert "classic" not in lv and "A/B" not in lv, lv[:400]
 
 
-def test_stage_tree_view_badges(tmp_path):
-    """阶段树（分级时延曲线控台）：read_us 展开后 views 子行带徽标
-    （classic / tent / A-B 并列分解，与块图同一标识）。"""
-    tr = _trace_stats_views(tmp_path, "v.glog")
+def test_stage_tree_read_children(tmp_path):
+    """阶段树（分级时延曲线控台）：read_us 展开后显示四相位 + A/B 子行，
+    不带引擎/视图徽标。"""
+    tr = _trace_stats_read_children(tmp_path, "v.glog")
     a = _stats(tmp_path, "a.reader", "reader")
     data = rp.reduce_scenario(rp.load([a]), {"config": "cfg"}, traces=[tr])
     res = _js_check(tmp_path, data, "--stage-tree-view", "read_us")
@@ -1621,10 +1620,11 @@ def test_stage_tree_view_badges(tmp_path):
         return
     assert res["errors"] == []
     note = res.get("stage_tree_view_text") or ""
-    assert "read_submit_us" in note and "classic" in note, note[:400]
-    assert "admit_us" in note and "tent" in note, note[:400]
-    assert "read_a_us" in note and "A/B" in note, note[:400]
-    assert note.count("无时间桶") >= 11   # 11 个 L2 子行均为禁用态
+    for k in ("admit_us", "queue_prep_us", "wire_span_us", "propagate_us",
+              "read_a_us", "read_transfer_window_us", "read_b_us"):
+        assert k in note, (k, note[:400])
+    assert "classic" not in note and "tent" not in note, note[:400]
+    assert note.count("无时间桶") >= 7   # read_us 展开后的 7 个 L2 子行
 
 
 def test_trace_field_has_p9999(tmp_path):
