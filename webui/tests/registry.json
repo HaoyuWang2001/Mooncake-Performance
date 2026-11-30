@@ -760,14 +760,14 @@
   {
    "id": "C5.I6",
    "module": "report",
-   "desc": "离群点 = 散点 + **从底部到该点的旗杆虚线**（上端止于离群点，便于定位其位置）；开关固定标签「离群点」、**默认选中（显示散点）**、点击变灰即不显示；位于「时延曲线选择」行（重置视图之后），无可命中离群时仍置灰（title 说明判定条件，不隐藏）",
+   "desc": "离群点 = 散点 + **从底部到该点的旗杆虚线**（上端止于离群点，便于定位其位置）；开关固定标签「离群点」、**默认选中（显示散点）**、点击变灰即不显示；位于控件区第一行（与重置视图同排），无可命中离群时仍置灰（title 说明判定条件，不隐藏）",
    "req": "R-LAT-4",
    "unit": [
     "test_a18_outlier_button_disabled_without_outliers",
     "test_a19_outlier_button_enabled_with_outliers",
     "test_outlier_scatter_toggle_and_merge",
     "test_anomaly_lines_low_weight_and_outlier_flagpole",
-    "test_reset_and_outlier_buttons_live_in_latency_selection_row"
+    "test_latency_controls_three_rows"
    ],
    "e2e": []
   },
@@ -893,12 +893,12 @@
   {
    "id": "C6.I1",
    "module": "report",
-   "desc": "时延曲线选择行从左到右 = 重置视图 / 离群点 /「时延曲线选择」标签 / **全选 清空（矩形按钮，与指标 pill 区分，固定在指标之前）** / 指标 toggle（清空保底 avg，防空图）",
+   "desc": "控件区三行制：第一行 = 重置视图 / 离群点；第二行 =「时延曲线选择」标签 / **全选 清空（矩形按钮，与指标 pill 区分，固定在指标之前）** / 指标 toggle（清空保底 avg，防空图）；第三行 =「全局横线」标签 / 全局指标 toggle。行内单行制（flex 不换行折叠）",
    "req": "R-LAT-3",
    "unit": [
     "test_latency_metric_select_all_clear",
     "test_a06_metric_list_locked_to_spec",
-    "test_reset_and_outlier_buttons_live_in_latency_selection_row"
+    "test_latency_controls_three_rows"
    ],
    "e2e": []
   },
@@ -915,11 +915,11 @@
   {
    "id": "C6.I3",
    "module": "report",
-   "desc": "重置视图 = 时间轴回 0..100、y 倍率回 1x（不改档位/选择；档位由「自适应」按钮恢复）；按钮位于「时延曲线选择」行首（与离群点同排，不再留在粒度档工具栏）",
+   "desc": "重置视图 = 时间轴回 0..100、y 倍率回 1x（不改档位/选择；档位由「自适应」按钮恢复）；按钮位于控件区第一行行首（与离群点同排，不再留在粒度档工具栏）",
    "req": "R-LAT-2",
    "unit": [
     "test_reset_view_restores_zoom",
-    "test_reset_and_outlier_buttons_live_in_latency_selection_row"
+    "test_latency_controls_three_rows"
    ],
    "e2e": []
   },

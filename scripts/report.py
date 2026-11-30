@@ -2618,6 +2618,9 @@ cursor:grab}
 /* ---- 时延曲线选择（对象树下方，统一控制指标显隐） ---- */
 .lat-sel{display:flex;align-items:center;gap:10px;flex-wrap:wrap;
 margin-bottom:16px}
+/* 端到端时延控件区三行制：行间紧凑，末行保留图表前距 */
+.lat-ctrl .lat-sel{margin-bottom:8px}
+.lat-ctrl .lat-sel:last-child{margin-bottom:16px}
 .lat-sel-btns{display:flex;gap:6px;flex-wrap:wrap}
 .lat-sel-btns button{font-size:12px;padding:2px 10px;border-radius:99px;
 border:1px solid var(--grid);background:transparent;color:var(--ink);
@@ -7852,13 +7855,19 @@ _SEC_LATENCY = """<div class="card"><h2>端到端时延曲线</h2>
 <div class="objtree-strip">
 <div class="objtree-body" id="objTree"></div>
 </div>
-<div class="lat-sel" id="latSelWrap">
+<div class="lat-ctrl" id="latSelWrap">
+<div class="lat-sel">
 <button id="resetBtn" title="恢复初始缩放范围">重置视图</button>
 <button id="outlierBtn">离群点</button>
+</div>
+<div class="lat-sel">
 <span class="tl-label">时延曲线选择</span>
 <span id="latSel" class="lat-sel-btns"></span>
+</div>
+<div class="lat-sel">
 <span class="tl-label" title="仅端到端时延图：当前角色（写/读）的全局统计值，不随所选对象变化">全局横线</span>
 <span id="globSel" class="lat-sel-btns"></span>
+</div>
 </div>
 <div class="chart-frame">
 <div class="zslider" id="zslider">

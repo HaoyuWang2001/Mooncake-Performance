@@ -4263,19 +4263,28 @@ def test_a19_outlier_button_enabled_with_outliers(tmp_path):
     assert ob.get("on") is True, ob
 
 
-def test_reset_and_outlier_buttons_live_in_latency_selection_row(tmp_path):
-    """重置视图 / 离群点 移至「时延曲线选择」行，位于标签之前。"""
+def test_latency_controls_three_rows(tmp_path):
+    """控件区三行制：重置视图+离群点 / 时延曲线选择 / 全局横线。"""
     a = _stats(tmp_path, "a.writer", "writer")
     data = rp.reduce_scenario(rp.load([a]), {"config": "c"})
     html, _dj = rp.render_scenario(data, str(tmp_path / "out"), ECHARTS)
     src = open(html, encoding="utf-8").read()
     i0 = src.index('id="latSelWrap"')
-    i1 = src.index("</div>", i0)
+    i1 = src.index('<div class="chart-frame">', i0)
     seg = src[i0:i1]
-    assert 'id="resetBtn"' in seg, seg
-    assert 'id="outlierBtn"' in seg, seg
-    assert (seg.index('id="resetBtn"') < seg.index('id="outlierBtn"')
-            < seg.index("时延曲线选择")), seg
+    rows = seg.split('<div class="lat-sel">')[1:]
+    assert len(rows) == 3, seg
+    r1, r2, r3 = rows
+    # 行1：重置视图 + 离群点，无指标控件
+    assert 'id="resetBtn"' in r1 and 'id="outlierBtn"' in r1
+    assert r1.index('id="resetBtn"') < r1.index('id="outlierBtn"')
+    assert 'id="latSel"' not in r1 and 'id="globSel"' not in r1
+    # 行2：时延曲线选择标签 + 指标按钮组
+    assert r2.index("时延曲线选择") < r2.index('id="latSel"')
+    assert 'id="resetBtn"' not in r2 and 'id="globSel"' not in r2
+    # 行3：全局横线标签 + 全局按钮组
+    assert r3.index("全局横线") < r3.index('id="globSel"')
+    assert 'id="resetBtn"' not in r3 and 'id="latSel"' not in r3
     # 旧的工具栏行不再包含这两个按钮
     j0 = src.index('id="latToolbar"')
     j1 = src.index("</div>", j0)
