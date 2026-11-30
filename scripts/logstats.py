@@ -693,7 +693,12 @@ def compute_stats(path, top_n=100, context=20, node=None, pod=None,
     # simple anomaly windows: error burst or latency spike per second
     anomalies = []
     avg_ms = (lat_sum / ok) if ok else 0.0
+    # 只在正式统计域内判定：warmup 桶只服务图表，若参与异常检测会被拿
+    # 「正式均值」当基线比较，启动瞬态必然误报（20261130-1839）。
+    _cut = float(warmup_cutoff) if warmup_cutoff is not None else None
     for sec in sorted(seconds):
+        if _cut is not None and sec < _cut:
+            continue
         b = seconds[sec]
         if b["fail"] > 0 and b["c"] and b["fail"] >= max(1, 0.05 * b["c"]):
             anomalies.append({"t": sec, "kind": "error_burst",
