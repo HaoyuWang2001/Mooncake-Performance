@@ -1318,7 +1318,7 @@ if (!errs.length) {
   if (process.argv.includes("--stage-tree-view")) {
     try {
       // 展开指定 L1（按 data-key 找 caret）后采集阶段树文本
-      // （views 子行徽标：classic/tent/A-B 并列分解标识）
+      // （阶段树 L2 子行：read_us 的四相位 + A/B 三段）
       const target = arg("--stage-tree-view", "read_us");
       let caret = null;
       (function walk(n) {

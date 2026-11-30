@@ -56,31 +56,7 @@
         "field": { "$ref": "#/definitions/fielddef" },
         "label": { "type": "string", "description": "展示名（缺省 = field 去掉 _us 后缀）" },
         "chart": { "type": "boolean", "default": false, "description": "L1：参与阶段时间桶（fminutes）与曲线多选" },
-        "children": { "type": "array", "items": { "$ref": "#/definitions/node" } },
-        "views": {
-          "type": "object",
-          "description": "同一父节点的多种并列分解（classic/tent/ab/...），互不加和",
-          "additionalProperties": {
-            "type": "object",
-            "properties": {
-              "label": { "type": "string" },
-              "children": { "type": "array", "items": { "$ref": "#/definitions/node" } }
-            }
-          }
-        }
-      }
-    },
-    "switchNode": {
-      "type": "object",
-      "required": ["switch", "cases"],
-      "description": "按行内字段值（engine）切换的形状节点：每个 case 是一组替代 L1 节点",
-      "properties": {
-        "switch": { "enum": ["engine"] },
-        "label": { "type": "string" },
-        "cases": {
-          "type": "object",
-          "additionalProperties": { "type": "array", "items": { "$ref": "#/definitions/node" } }
-        }
+        "children": { "type": "array", "items": { "$ref": "#/definitions/node" } }
       }
     }
   }

@@ -64,25 +64,20 @@
       "field": "read_us",
       "label": "read",
       "chart": true,
-      "views": {
-        "offload": {
-          "label": "offload",
-          "children": [
-            {
-              "field": "offload_rpc_us"
-            },
-            {
-              "field": "transfer_data_us"
-            },
-            {
-              "field": "release_buffer_us"
-            },
-            {
-              "field": "read_overhead_us"
-            }
-          ]
+      "children": [
+        {
+          "field": "offload_rpc_us"
+        },
+        {
+          "field": "transfer_data_us"
+        },
+        {
+          "field": "release_buffer_us"
+        },
+        {
+          "field": "read_overhead_us"
         }
-      }
+      ]
     }
   ],
   "invariants": [

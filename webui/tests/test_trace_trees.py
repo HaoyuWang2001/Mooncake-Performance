@@ -21,7 +21,7 @@ GLOG = "I20261125 10:23:41.882310 1 te.cc:1] "
 
 # ---- 真实发射格式的合成行（逐字段对照 real_client.cpp / breakdown_format.h）----
 
-GET_BUFFER_CLASSIC = (
+GET_BUFFER_AB = (
     GLOG + "trace_id[1] breakdown[get_buffer] key[bench/o] status[ok] "
     "size[1048576] type[memory_remote] replica_count[2] "
     "remote_endpoint[10.20.1.9:50051] local_endpoint[10.20.1.7:50051] "
@@ -29,12 +29,10 @@ GET_BUFFER_CLASSIC = (
     "query_total_us[57] query_route_us[5] query_rpc_us[50] "
     "query_retry_us[0] query_retry_count[0] "
     "select_us[18] local_endpoints_us[12] select_replica_us[6] "
-    "buf_alloc_us[5] engine[classic] memread_total_us[196] "
-    "read_submit_us[8] read_queue_us[14] read_urma_us[160] "
-    "read_teardown_us[14] slice_count[2] read_urma_min_us[148] "
-    "read_urma_avg_us[150] read_us[196] read_a_us[58] read_b_us[12] "
-    "read_transfer_window_us[126] read_ab_valid[1] read_transfer_count[1] "
-    "memcpy_us[0] total_us[269]")
+    "buf_alloc_us[5] engine[tent] admit_us[10] queue_prep_us[90] "
+    "wire_span_us[60] propagate_us[4] slice_count[2] read_us[196] "
+    "read_a_us[58] read_b_us[12] read_transfer_window_us[126] "
+    "read_ab_valid[1] read_transfer_count[1] memcpy_us[0] total_us[269]")
 
 GET_BUFFER_TENT = (
     GLOG + "trace_id[2] breakdown[get_buffer] key[bench/o] status[ok] "
@@ -64,16 +62,15 @@ BATCH_GET = (
     "read_us[120] total_us[200] batch_get_ops[8] ssd_offload_ops[0] "
     "success[8] replicas[2] status[ok]")
 
-PUT_CLASSIC = (
+PUT_TENT = (
     GLOG + "trace_id[5] breakdown[put] key[bench/o] status[ok] "
     "size[1048576] replicas[2] start_time[2026-11-25 10:23:43.110220] "
     "prep_total_us[54] prep_buf_alloc_us[9] prep_memcpy_us[42] "
     "prep_split_us[3] checksum_us[31] prepare_us[4] query_us[0] "
-    "put_start_us[58] engine[classic] memwrite_total_us[188] "
-    "memwrite_submit_us[11] memwrite_queue_us[14] memwrite_urma_us[152] "
-    "memwrite_teardown_us[11] slice_count[2] memwrite_urma_min_us[148] "
-    "memwrite_urma_avg_us[150] put_end_us[66] finalize_us[0] "
-    "cache_invalidate_us[0] revoke_us[0] total_us[401]")
+    "put_start_us[58] engine[tent] admit_us[10] queue_prep_us[90] "
+    "wire_span_us[80] propagate_us[4] slice_count[2] bytes[1048576] "
+    "put_end_us[66] finalize_us[0] cache_invalidate_us[0] revoke_us[0] "
+    "total_us[397]")
 
 UPSERT_TENT = (
     GLOG + "trace_id[6] breakdown[upsert] key[bench/o] status[ok] "
@@ -104,8 +101,8 @@ LEGACY_GET_BREAKDOWN = (
     "read_transfer_count[1] type[memory_remote] replica_count[2] "
     "status[read_ok]")
 
-ALL_LINES = [GET_BUFFER_CLASSIC, GET_BUFFER_TENT, GET_INTO, BATCH_GET,
-             PUT_CLASSIC, UPSERT_TENT, BATCH_PUT, REMOVE,
+ALL_LINES = [GET_BUFFER_AB, GET_BUFFER_TENT, GET_INTO, BATCH_GET,
+             PUT_TENT, UPSERT_TENT, BATCH_PUT, REMOVE,
              LEGACY_GET_BREAKDOWN]
 
 
@@ -194,17 +191,17 @@ def test_bad_tree_raises(tmp_path):
 
 def test_stage_rows_shape():
     rows = tt.stage_rows_of(tt.load_trace_trees())["get_buffer"]
-    # [field, level, parent, view]；L1 parent=total_us；views 行带 view key
+    # [field, level, parent]；L1 parent=total_us；L2 parent=所属阶段字段
     by_field = {r[0]: r for r in rows}
-    assert by_field["total_us"] == ["total_us", 0, "", ""]
+    assert by_field["total_us"] == ["total_us", 0, ""]
     assert by_field["query_total_us"][1] == 1
     assert by_field["query_total_us"][2] == "total_us"
     assert by_field["query_route_us"][1] == 2
     assert by_field["query_route_us"][2] == "query_total_us"
-    assert by_field["read_submit_us"] == \
-        ["read_submit_us", 2, "read_us", "classic"]
-    assert by_field["admit_us"][3] == "tent"
-    assert by_field["read_a_us"][3] == "ab"
+    assert by_field["admit_us"] == ["admit_us", 2, "read_us"]
+    assert by_field["read_a_us"] == ["read_a_us", 2, "read_us"]
+    # 树是确定性 schema：没有任何并列视图/引擎分支行
+    assert all(len(r) == 3 for r in rows)
 
 
 # ---- P1：行匹配 / 归组 / 阶段集合与树一致 ----
@@ -231,7 +228,7 @@ def test_group_comes_from_tree_not_field_sniffing():
 
 
 def test_unknown_op_counted_in_meta(tmp_path):
-    st = _compute(tmp_path, [PUT_CLASSIC,
+    st = _compute(tmp_path, [PUT_TENT,
                              GLOG + "trace_id[99] breakdown[zzz] key[k] "
                              "status[ok] total_us[5] "
                              "start_time[2026-11-25 10:23:41.000000]"])
@@ -256,24 +253,26 @@ def test_l1_set_matches_tree_per_op():
     assert "put_start_us" not in cf["upsert"][0]
     assert "revoke_us" not in cf["upsert"][0]     # 恒 0，且嵌于 finalize
     assert "revoke_us" in cf["put"][0]            # put 失败路径真实赋值
-    # switch 两侧都在 L1 并集（classic + tent 混跑兼容）
-    assert "memwrite_total_us" in cf["put"][0]
-    assert "admit_us" in cf["upsert"][0]
+    # 传输段 = TENT 四相位（确定性 L1，不再有 classic/switch 分支）
+    assert "admit_us" in cf["put"][0]
+    assert "wire_span_us" in cf["upsert"][0]
+    assert "memwrite_total_us" not in cf["put"][0]
     # residual 不在 L1（独立通道）
     assert "residual" not in cf["get_buffer"][0]
-    # L2：query 三段 + 视图子段
+    # L2：query 三段 + read 的 tent 四相位 + A/B 三段
     assert "query_route_us" in cf["get_buffer"][1]
-    assert "read_submit_us" in cf["get_buffer"][1]   # classic 视图
-    assert "read_a_us" in cf["get_buffer"][1]        # ab 视图
+    assert "admit_us" in cf["get_buffer"][1]
+    assert "read_a_us" in cf["get_buffer"][1]
+    assert "read_submit_us" not in cf["get_buffer"][1]
 
 
 def test_residual_per_op_tree(tmp_path):
-    st = _compute(tmp_path, [GET_BUFFER_CLASSIC, PUT_CLASSIC, UPSERT_TENT,
+    st = _compute(tmp_path, [GET_BUFFER_AB, PUT_TENT, UPSERT_TENT,
                              BATCH_PUT])
-    # classic get_buffer: 269-(57+18+5+196) = -7
+    # get_buffer: 269-(57+18+5+196) = -7
     gb = st["groups"]["read"]["ops"]["get_buffer"]
     assert abs(gb["residual"]["sum"] - (-7)) < 0.01
-    # put: 401-(54+31+4+0+58+188+66+0+0+0) = 0
+    # put tent: 397-(54+31+4+0+58+10+90+80+4+66+0+0) = 0
     put = st["groups"]["write"]["ops"]["put"]
     assert abs(put["residual"]["sum"]) < 0.01
     # upsert tent: 458-(52+29+4+57+10+90+150+4+60+2+0) = 0
@@ -284,18 +283,19 @@ def test_residual_per_op_tree(tmp_path):
     assert abs(bp["residual"]["sum"]) < 0.01
 
 
-def test_classic_read_transfer_segment_visible(tmp_path):
-    """读路径传输段（classic 四段 / tent 四相位）必须在字段统计中出现——
-    旧树完全没有它们（读树无 memread_*/四相位）。"""
-    st = _compute(tmp_path, [GET_BUFFER_CLASSIC, GET_BUFFER_TENT])
+def test_read_transfer_segment_visible(tmp_path):
+    """读路径传输段（TENT 四相位 + A/B 三段）必须在字段统计中出现。"""
+    st = _compute(tmp_path, [GET_BUFFER_AB, GET_BUFFER_TENT])
     gb = st["groups"]["read"]["ops"]["get_buffer"]
     f = gb["fields"]
-    for k in ("read_submit_us", "read_queue_us", "read_urma_us",
-              "read_teardown_us",           # classic 视图
-              "admit_us", "queue_prep_us", "wire_span_us", "propagate_us",
+    for k in ("admit_us", "queue_prep_us", "wire_span_us", "propagate_us",
               "read_a_us", "read_transfer_window_us", "read_b_us"):
         assert k in f, k
-    assert gb["engine"] == {"classic": 1, "tent": 1}
+    # classic 专属字段已从树中移除 → 不参与时延统计
+    for k in ("read_submit_us", "read_queue_us", "read_urma_us",
+              "read_teardown_us"):
+        assert k not in f, k
+    assert gb["engine"] == {"tent": 2}
 
 
 def test_legacy_get_breakdown_maps_to_native_names(tmp_path):
@@ -323,12 +323,14 @@ def test_legacy_bd_alias_maps_to_target_tree():
 
 
 def test_top_stages_follow_tree(tmp_path):
-    st = _compute(tmp_path, [GET_BUFFER_CLASSIC])
-    top = st["groups"]["read"]["ops"]["get_buffer"]["top"][0]
-    s = top["stages"]
-    # L1 + L2（含视图子段）都在 Top-N 展开集合
+    st = _compute(tmp_path, [GET_BUFFER_AB, GET_BUFFER_TENT])
+    tops = st["groups"]["read"]["ops"]["get_buffer"]["top"]
+    s = set()
+    for top in tops:
+        s.update(top["stages"])
+    # L1 + L2（含 read 四相位与 A/B 子段）都在 Top-N 展开集合
     for k in ("query_total_us", "select_us", "buf_alloc_us", "read_us",
-              "query_route_us", "read_submit_us", "read_a_us"):
+              "query_route_us", "admit_us", "read_a_us"):
         assert k in s, k
     # put 树专属字段不串树
     assert "prep_total_us" not in s
@@ -336,12 +338,12 @@ def test_top_stages_follow_tree(tmp_path):
 
 
 def test_fields_stats_skip_tree_meta_fields(tmp_path):
-    """树 meta_fields（slice_count/replica_count/*_min/avg_us 等）不进
-    时延字段统计。"""
-    st = _compute(tmp_path, [PUT_CLASSIC])
+    """树 meta_fields（slice_count/replica_count/engine 等）不进时延字段
+    统计。"""
+    st = _compute(tmp_path, [PUT_TENT])
     f = st["groups"]["write"]["ops"]["put"]["fields"]
-    assert "memwrite_urma_min_us" not in f
-    assert "memwrite_urma_avg_us" not in f
+    assert "slice_count" not in f
+    assert "engine" not in f
     assert "checksum_us" in f
 
 

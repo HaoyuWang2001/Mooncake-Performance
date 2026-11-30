@@ -49,26 +49,19 @@ class TreeError(ValueError):
 
 
 def _iter_stage_nodes(stages):
-    """Yield (node, level, parent_field, view) for a stage list.
+    """Yield (node, level, parent_field) for a stage list.
 
-    view: None = 主视图；否则为 views 的 key（并列分解，互不加和）。
-    switch 的 case 节点及其子树以 case 名（classic/tent）作为 view ——
-    渲染端据此给「仅某引擎会出现」的阶段打徽标。"""
-    import re
+    树是确定性 schema：节点只有 field/label/chart/children，没有任何
+    运行时分支（switch/cases/views 已废弃并在此硬失败）。"""
     for node in stages or []:
-        if "switch" in node:
-            for case_name, case_nodes in (node.get("cases") or {}).items():
-                for sub, level, parent, view in _iter_stage_nodes(case_nodes):
-                    yield (sub, level, parent, view or case_name)
-            continue
+        if "switch" in node or "cases" in node or "views" in node:
+            raise TreeError("branching nodes (switch/cases/views) are not "
+                            "supported: %r" % node)
         field = node["field"]
         level = 1 if node.get("chart") else 2
-        yield (node, level, None, None)
+        yield (node, level, None)
         for ch in node.get("children") or []:
-            yield (ch, 2, field, None)
-        for vkey, vw in (node.get("views") or {}).items():
-            for ch in vw.get("children") or []:
-                yield (ch, 2, field, vkey)
+            yield (ch, 2, field)
 
 
 def _validate_tree(tree):
@@ -84,7 +77,7 @@ def _validate_tree(tree):
     if not isinstance(stages, list) or not stages:
         raise TreeError("%s: empty stages" % op)
     seen_fields = set()
-    for node, level, parent, view in _iter_stage_nodes(stages):
+    for node, level, parent in _iter_stage_nodes(stages):
         field = node.get("field")
         if not field or not field.endswith("_us"):
             raise TreeError("%s: bad field %r" % (op, field))
@@ -94,30 +87,6 @@ def _validate_tree(tree):
         if parent is not None and parent not in seen_fields:
             raise TreeError("%s: field %r references parent %r not yet seen"
                             % (op, field, parent))
-    # views 子节点一律 L2（不得带 chart）；switch case 节点不受此限——
-    # 其 view=case 名，允许 L1（put 族传输段按引擎切换 L1 形状）
-    for node in stages:
-        for vw in (node.get("views") or {}).values():
-            for ch in vw.get("children") or []:
-                if ch.get("chart"):
-                    raise TreeError("%s: views child %r must not be chart "
-                                    "(views are L2 sub-decompositions)"
-                                    % (op, ch.get("field")))
-    for node in stages:
-        if "switch" in node:
-            if node.get("switch") != "engine":
-                raise TreeError("%s: switch only supports 'engine'" % op)
-            cases = node.get("cases") or {}
-            if not cases:
-                raise TreeError("%s: empty switch cases" % op)
-            for case_name, case_nodes in cases.items():
-                if not case_nodes:
-                    raise TreeError("%s: empty switch case %r"
-                                    % (op, case_name))
-                for n in case_nodes:
-                    if "field" not in n:
-                        raise TreeError("%s: switch case %r node without field"
-                                        % (op, case_name))
     ok = tree.get("ok_statuses") or []
     if not isinstance(ok, list):
         raise TreeError("%s: ok_statuses must be a list" % op)
@@ -190,20 +159,17 @@ def ok_statuses_of(trees):
 
 
 def stage_rows_of(trees):
-    """{op: [rows]} — 扁平化渲染行 [field, level, parent, view]。
+    """{op: [rows]} — 扁平化渲染行 [field, level, parent]。
 
     level: 0=total_us 1=chart L1 2=L2；parent: L1 的父是 total_us（与
-    JS 端 tParentKey 兜底一致），L2 的父是其 stage 字段；view: ''=主视图，
-    否则为 views key 或 switch case 名（并列分解/引擎互斥段，互不加和，
-    渲染端以徽标区分）。switch 两个 case 的节点并列展开（classic/tent
-    混跑时缺字段的行自然为空——残差按「出现的 L1」计算）。"""
+    JS 端 tParentKey 兜底一致），L2 的父是其 stage 字段。树是确定性
+    schema，没有并列视图/引擎分支：每一层（含残差）恰等于父项的 100%。"""
     out = {}
     for op, tree in trees.items():
-        rows = [["total_us", 0, "", ""]]
-        for node, level, parent, view in _iter_stage_nodes(tree["stages"]):
-            rows.append([node["field"], level, parent or "total_us",
-                         view or ""])
-        rows.append(["residual", 1, "total_us", ""])
+        rows = [["total_us", 0, ""]]
+        for node, level, parent in _iter_stage_nodes(tree["stages"]):
+            rows.append([node["field"], level, parent or "total_us"])
+        rows.append(["residual", 1, "total_us"])
         out[op] = rows
     return out
 
