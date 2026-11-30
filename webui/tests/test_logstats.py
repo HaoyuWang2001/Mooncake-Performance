@@ -140,30 +140,44 @@ def test_anomaly_windows(tmp_path):
     assert err_window["fail"] == 5
 
 
-def test_anomaly_windows_skip_warmup(tmp_path):
-    """warmup 桶不参与异常判定：启动瞬态不得被正式均值误判为 spike。"""
+def test_anomaly_warmup_domain(tmp_path):
+    """warmup 域语义：error_burst 正常捕捉（含 warmup 内）；latency_spike
+    与 slowest 只统计正式域（启动瞬态不得被正式均值误判为 spike）。"""
     lines = []
-    # warmup 秒：10 x 1000ms（相对正式均值 1ms 是巨大 spike）
+    # warmup 秒1：10 x 1000ms（相对正式均值 1ms 是巨大瞬态，不得报 spike）
     for i in range(10):
         lines.append("RESULT\t2026-11-12 10:00:00.{:06d}\tput\tw{}\t"
                      "1000.000000\tOK\n".format(i * 1000, i))
-    # 正式段：10:00:01..05 各 10 x 1ms，10:00:06 为 10 x 100ms spike
-    for s in range(1, 6):
+    # warmup 秒2：5 x ERR（真实错误，必须正常捕捉）
+    for i in range(5):
+        lines.append("RESULT\t2026-11-12 10:00:01.{:06d}\tput\te{}\t"
+                     "1.000000\tERR:-200\n".format(i * 1000, i))
+    # 正式段：10:00:02..06 各 10 x 1ms，10:00:07 为 10 x 100ms spike
+    for s in range(2, 7):
         for i in range(10):
             lines.append("RESULT\t2026-11-12 10:00:{:02d}.{:06d}\tput\t"
                          "k{}_{}\t1.000000\tOK\n".format(s, i * 1000, s, i))
     for i in range(10):
-        lines.append("RESULT\t2026-11-12 10:00:06.{:06d}\tput\ts{}\t"
+        lines.append("RESULT\t2026-11-12 10:00:07.{:06d}\tput\ts{}\t"
                      "100.000000\tOK\n".format(i * 1000, i))
-    cutoff = ls._ts_to_epoch("2026-11-12 10:00:01.000000")
+    cutoff = ls._ts_to_epoch("2026-11-12 10:00:02.000000")
     st = ls.compute_stats(_write(tmp_path, "".join(lines)),
                           warmup_cutoff=cutoff)
+    bursts = [a for a in st["anomalies"] if a["kind"] == "error_burst"]
+    assert len(bursts) == 1, st["anomalies"]
+    assert bursts[0]["t"] == int(ls._ts_to_epoch("2026-11-12 10:00:01"))
     spikes = [a for a in st["anomalies"] if a["kind"] == "latency_spike"]
-    assert len(spikes) == 1, spikes
-    assert spikes[0]["t"] == int(ls._ts_to_epoch("2026-11-12 10:00:06"))
-    # warmup 行仍进图表时间桶，只是不参与正式统计/异常判定
-    assert st["meta"]["warmup_rows"] == 10
-    assert any(s[0] == int(cutoff) - 1 and s[1] == 10 for s in st["seconds"])
+    assert len(spikes) == 1, st["anomalies"]
+    assert spikes[0]["t"] == int(ls._ts_to_epoch("2026-11-12 10:00:07"))
+    # warmup 内的错误不进错误统计表（错误计数仍只统计正式域）
+    assert st["errors"] == {}
+    # 慢点捕捉不含 warmup 行：最慢是正式段 100ms，且全部 >= cutoff
+    assert st["slowest"] and st["slowest"][0]["lat_ms"] == 100.0
+    assert all(ls._ts_to_epoch(s["ts"]) >= cutoff for s in st["slowest"])
+    # warmup 行仍进图表时间桶（10 OK + 5 ERR）
+    assert st["meta"]["warmup_rows"] == 15
+    assert st["meta"]["warmup_fail"] == 5
+    assert any(s[0] == int(cutoff) - 2 and s[1] == 10 for s in st["seconds"])
 
 
 def test_cli_writes_stats_json(tmp_path):

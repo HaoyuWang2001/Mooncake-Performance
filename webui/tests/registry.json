@@ -7430,6 +7430,16 @@
     "test_real_echarts_render_smoke"
    ],
    "e2e": []
+  },
+  {
+   "id": "E-442",
+   "module": "report",
+   "desc": "warmup 域语义：错误突发在 warmup 内仍捕捉（真实异常）；时延突增与慢点只统计正式域（启动瞬态不误判）",
+   "req": "",
+   "unit": [
+    "test_anomaly_warmup_domain"
+   ],
+   "e2e": []
   }
  ]
 }

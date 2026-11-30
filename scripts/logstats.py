@@ -693,17 +693,18 @@ def compute_stats(path, top_n=100, context=20, node=None, pod=None,
     # simple anomaly windows: error burst or latency spike per second
     anomalies = []
     avg_ms = (lat_sum / ok) if ok else 0.0
-    # 只在正式统计域内判定：warmup 桶只服务图表，若参与异常检测会被拿
-    # 「正式均值」当基线比较，启动瞬态必然误报（20261130-1839）。
+    # warmup 域语义：错误突发是真实异常，warmup 内也照常捕捉（红竖线可见）；
+    # 时延突增是性能异常，只在正式统计域判定——warmup 桶若拿正式均值当
+    # 基线比较，冷启动瞬态必然误报（20261130-1839）。慢点/错误统计本身
+    # 在 warmup 行 continue 处已排除，不依赖这个开关。
     _cut = float(warmup_cutoff) if warmup_cutoff is not None else None
     for sec in sorted(seconds):
-        if _cut is not None and sec < _cut:
-            continue
         b = seconds[sec]
         if b["fail"] > 0 and b["c"] and b["fail"] >= max(1, 0.05 * b["c"]):
             anomalies.append({"t": sec, "kind": "error_burst",
                               "fail": b["fail"], "count": b["c"]})
-        elif b["ok"] >= 10 and avg_ms > 0 and (b["sum"] / b["ok"]) > 3 * avg_ms:
+        elif (_cut is None or sec >= _cut) and b["ok"] >= 10 and avg_ms > 0 \
+                and (b["sum"] / b["ok"]) > 3 * avg_ms:
             anomalies.append({"t": sec, "kind": "latency_spike",
                               "avg_ms": round(b["sum"] / b["ok"], 3),
                               "count": b["c"]})
