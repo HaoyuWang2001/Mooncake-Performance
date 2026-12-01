@@ -4,7 +4,7 @@
   "warmup": {
     "duration": 0
   },
-  "duration": 30,
+  "duration": 420,
   "report": {
     "start_s": 120,
     "end_s": 420

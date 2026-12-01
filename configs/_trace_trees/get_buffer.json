@@ -1,0 +1,118 @@
+{
+  "schema": "mp-trace-tree/1",
+  "op": "get_buffer",
+  "group": "read",
+  "line": {
+    "markers": [
+      "breakdown[get_buffer]"
+    ],
+    "legacy": {
+      "marker": "get_breakdown",
+      "require": [
+        "key"
+      ],
+      "field_aliases": {
+        "query_us": "query_total_us",
+        "alloc_us": "buf_alloc_us"
+      },
+      "legacy_ops": [
+        "get",
+        "get_batch",
+        "batch_get_buffer",
+        "batch_get_into_buffer"
+      ]
+    }
+  },
+  "ok_statuses": [
+    "read_ok"
+  ],
+  "total_field": "total_us",
+  "meta_fields": [
+    "size",
+    "type",
+    "replica_count",
+    "remote_endpoint",
+    "local_endpoint",
+    "slice_count",
+    "engine",
+    "read_ab_valid",
+    "read_transfer_count",
+    "query_retry_count",
+    "memcpy_us"
+  ],
+  "stages": [
+    {
+      "field": "query_total_us",
+      "label": "query",
+      "chart": true,
+      "children": [
+        {
+          "field": "query_route_us",
+          "label": "route"
+        },
+        {
+          "field": "query_rpc_us",
+          "label": "rpc"
+        },
+        {
+          "field": "query_retry_us",
+          "label": "retry"
+        }
+      ]
+    },
+    {
+      "field": "select_us",
+      "label": "select",
+      "chart": true,
+      "children": [
+        {
+          "field": "local_endpoints_us"
+        },
+        {
+          "field": "select_replica_us"
+        }
+      ]
+    },
+    {
+      "field": "buf_alloc_us",
+      "label": "buf_alloc",
+      "chart": true
+    },
+    {
+      "field": "read_us",
+      "label": "read",
+      "chart": true,
+      "children": [
+        {
+          "field": "admit_us"
+        },
+        {
+          "field": "queue_prep_us"
+        },
+        {
+          "field": "wire_span_us"
+        },
+        {
+          "field": "propagate_us"
+        },
+        {
+          "field": "read_a_us"
+        },
+        {
+          "field": "read_transfer_window_us"
+        },
+        {
+          "field": "read_b_us"
+        }
+      ]
+    }
+  ],
+  "invariants": [
+    "total_us ≈ query_total_us + select_us + buf_alloc_us + read_us",
+    "query_total_us ≈ query_route_us + query_rpc_us + query_retry_us + glue",
+    "select_us = local_endpoints_us + select_replica_us",
+    "read_us ≈ admit_us + queue_prep_us + wire_span_us + propagate_us",
+    "read_us(A/B 探针) ≈ read_a_us + read_transfer_window_us + read_b_us",
+    "read_a/read_b/read_transfer_window 仅在 transfer-trace 探针开启时有值（关闭时 -1 哨兵）"
+  ]
+}

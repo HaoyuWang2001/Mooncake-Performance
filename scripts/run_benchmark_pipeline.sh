@@ -49,27 +49,47 @@ if [ -f "$SCRIPT_DIR/env.mooncake.sh" ]; then
   source "$SCRIPT_DIR/env.mooncake.sh" || exit 1
 fi
 
+# All logs for this instance belong in the hostPath-mounted per-pod directory
+# (<host_log_root>/<run_id>/<pod>/ on the node). MC_LOG_DIR points at a
+# per-process subdirectory: the SDK initializes glog from it (glog_compat), so
+# the FULL glog (INFO/WARN/ERROR, rotated segments included) lands there — the
+# report parses <MC_LOG_DIR>/*.INFO.* directly and does not rely on stderr.
+# One subdirectory per process/size keeps rotated files and multi-size pod
+# reuse from mixing. env.mooncake.sh may still override (sourced above).
+export MC_LOG_DIR="${MC_LOG_DIR:-$(dirname "$LOG_FILE")/$(basename "$LOG_FILE" .log).glog.d}"
+mkdir -p "$MC_LOG_DIR"
+
 print_client_env() {
-  printf '[client-env] %s POD_IP=%s NODE_NAME=%s LD_LIBRARY_PATH=%s SETUP_FABRIC_IP=%s MC_FABRIC_IP=%s MC_TCP_BIND_ADDRESS=%s SETUP_UB_DEVICE=%s MC_URMA_TRANS_MODE=%s SETUP_PROTOCOL=%s\n' \
+  printf '[client-env] %s POD_IP=%s NODE_NAME=%s LD_LIBRARY_PATH=%s SETUP_FABRIC_IP=%s MC_FABRIC_IP=%s MC_TCP_BIND_ADDRESS=%s SETUP_UB_DEVICE=%s MC_URMA_TRANS_MODE=%s SETUP_PROTOCOL=%s MC_LOG_DIR=%s\n' \
     "$1" \
     "${POD_IP:-<unset>}" "${NODE_NAME:-<unset>}" "${LD_LIBRARY_PATH:-<unset>}" \
     "${SETUP_FABRIC_IP:-<unset>}" "${MC_FABRIC_IP:-<unset>}" \
     "${MC_TCP_BIND_ADDRESS:-<unset>}" "${SETUP_UB_DEVICE:-<unset>}" \
-    "${MC_URMA_TRANS_MODE:-<unset>}" "${SETUP_PROTOCOL:-<unset>}"
+    "${MC_URMA_TRANS_MODE:-<unset>}" "${SETUP_PROTOCOL:-<unset>}" \
+    "${MC_LOG_DIR:-<unset>}"
 }
 
 PYTHON="${ORCH_VENV:-python3}"
 CLIENT="$SCRIPT_DIR/mooncake_benchmark_client.py"
 mkdir -p "$(dirname "$LOG_FILE")"
 
-print_client_env "mode=$MODE"
-# stdout (Python) and stderr (C++ SDK glog + Python fatal errors) are kept in
-# SEPARATE files so per-role Python metrics (RESULT/SUMMARY) stay readable on
-# their own; the SDK glog stream lands in $LOG_FILE.glog and is pulled back
-# alongside the main log.
+# Environment snapshot only for the actual benchmark run (the C++ kvtest
+# runner has no such line at all); stage modes (remove-keys / generate-data /
+# prepare-store) keep the console quiet.
+if [ "$MODE" = "pipeline" ]; then
+  print_client_env "mode=$MODE"
+fi
+# Three-stream separation (read / writer / client-glog): the client writes its
+# Python stream (RESULT/META/SUMMARY/progress) DIRECTLY into MC_WRITER_LOG
+# (dual readers additionally use MC_READER_LOG, both exported by the
+# orchestrator), so the OS-level fd 1 stays dedicated to the C++ SDK glog
+# stream. fd1 + fd2 (SDK glog + Python fatal tracebacks) are captured
+# together into the glog file; the ylt easylog keeps its own file.
+export MC_WRITER_LOG="${MC_WRITER_LOG:-$LOG_FILE}"
+GLOG="${MC_GLOG_FILE:-${LOG_FILE%.log}.glog}"
 MC_YLT_LOG_PATH="$LOG_FILE.ylt.log" \
 "$PYTHON" "$CLIENT" --mode "$MODE" "$@" \
-  > "$LOG_FILE" 2> "$LOG_FILE.glog"
+  > "$GLOG" 2>&1
 rc=$?
 # exit-code ledger: the orchestrator reads $LOG_FILE.exitrc after waiting
 # for a backgrounded client — a non-zero rc must FAIL the scenario instead

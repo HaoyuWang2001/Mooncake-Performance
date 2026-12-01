@@ -53,14 +53,25 @@ if [ -f "$SCRIPT_DIR/env.mooncake.sh" ]; then
   source "$SCRIPT_DIR/env.mooncake.sh" || exit 1
 fi
 
+# All logs for this instance belong in the hostPath-mounted per-pod directory
+# (<host_log_root>/<run_id>/<pod>/ on the node). MC_LOG_DIR points at a
+# per-process subdirectory: the SDK initializes glog from it (glog_compat), so
+# the FULL glog (INFO/WARN/ERROR, rotated segments included) lands there — the
+# report parses <MC_LOG_DIR>/*.INFO.* directly and does not rely on stderr.
+# One subdirectory per process/size keeps rotated files and multi-size pod
+# reuse from mixing. env.mooncake.sh may still override (sourced above).
+export MC_LOG_DIR="${MC_LOG_DIR:-$(dirname "$LOG_FILE")/$(basename "$LOG_FILE" .log).glog.d}"
+mkdir -p "$MC_LOG_DIR"
+
 # Print the inherited transport/env snapshot before each client starts.
 print_client_env() {
-  printf '[client-env] %s POD_IP=%s NODE_NAME=%s LD_LIBRARY_PATH=%s SETUP_FABRIC_IP=%s MC_FABRIC_IP=%s MC_TCP_BIND_ADDRESS=%s SETUP_UB_DEVICE=%s MC_URMA_TRANS_MODE=%s SETUP_PROTOCOL=%s\n' \
+  printf '[client-env] %s POD_IP=%s NODE_NAME=%s LD_LIBRARY_PATH=%s SETUP_FABRIC_IP=%s MC_FABRIC_IP=%s MC_TCP_BIND_ADDRESS=%s SETUP_UB_DEVICE=%s MC_URMA_TRANS_MODE=%s SETUP_PROTOCOL=%s MC_LOG_DIR=%s\n' \
     "$1" \
     "${POD_IP:-<unset>}" "${NODE_NAME:-<unset>}" "${LD_LIBRARY_PATH:-<unset>}" \
     "${SETUP_FABRIC_IP:-<unset>}" "${MC_FABRIC_IP:-<unset>}" \
     "${MC_TCP_BIND_ADDRESS:-<unset>}" "${SETUP_UB_DEVICE:-<unset>}" \
-    "${MC_URMA_TRANS_MODE:-<unset>}" "${SETUP_PROTOCOL:-<unset>}"
+    "${MC_URMA_TRANS_MODE:-<unset>}" "${SETUP_PROTOCOL:-<unset>}" \
+    "${MC_LOG_DIR:-<unset>}"
 }
 # Collect passthrough args; extract script-level flags (--num-clients and
 # --client-binds/--numa-node are consumed here and NOT forwarded directly).
@@ -181,14 +192,18 @@ if [ "$MODE" = "benchmark" ] && [ "$NUM_CLIENTS" -gt 1 ]; then
     END=$(( i * KEY_COUNT / NUM_CLIENTS ))
     bind_launch "$i"
     print_client_env "client-id=$i mode=$MODE"
-    # per-client ylt easylog file (absolute path; merged below with headers)
+    # three-stream separation: Python RESULT/SUMMARY -> MC_WRITER_LOG file;
+    # fd1+fd2 (Python fatal + non-glog) -> the per-client glog file. The SDK
+    # glog itself goes to MC_LOG_DIR (per-client dir, parsed by the report).
+    MC_LOG_DIR="$LOG_DIR/client.$i.glog.d" \
+    MC_WRITER_LOG="$LOG_DIR/client.$i.log" \
     MC_YLT_LOG_PATH="$LOG_DIR/client.$i.ylt.log" \
     ${LAUNCH_CMD[@]+"${LAUNCH_CMD[@]}"} "$PYTHON" "$CLIENT" \
       --mode "$MODE" \
       --client-id "$i" --key-start "$START" --key-end "$END" \
       $BIND_ARGS \
       "${ARGS[@]}" \
-      > "$LOG_DIR/client.$i.log" 2>&1 &
+      > "$LOG_DIR/client.$i.glog" 2>&1 &
     echo $! >> "$LOG_FILE.pids"
   done
   for pid in $(jobs -p); do
@@ -206,6 +221,20 @@ if [ "$MODE" = "benchmark" ] && [ "$NUM_CLIENTS" -gt 1 ]; then
     echo "===== $(basename "$f") =====" >> "$LOG_FILE.ylt.log"
     cat "$f" >> "$LOG_FILE.ylt.log"
   done
+  : > "$LOG_FILE.glog"
+  for f in "$LOG_DIR"/client.*.glog; do
+    [ -f "$f" ] || continue
+    echo "===== $(basename "$f") =====" >> "$LOG_FILE.glog"
+    cat "$f" >> "$LOG_FILE.glog"
+  done
+  # the SDK glog itself lives in each client's MC_LOG_DIR (<client>.glog.d/
+  # *.INFO.*, rotated segments included); merge it before $LOG_DIR is removed
+  # so the single-glog trace product keeps working in multi-client basic mode
+  for f in "$LOG_DIR"/client.*.glog.d/*.INFO.*; do
+    [ -f "$f" ] || continue
+    echo "===== $(basename "$(dirname "$f")")/$(basename "$f") =====" >> "$LOG_FILE.glog"
+    cat "$f" >> "$LOG_FILE.glog"
+  done
   rm -rf "$LOG_DIR"
 else
   # single-process/stage mode: write DIRECTLY to LOG_FILE so the output is
@@ -218,10 +247,16 @@ else
     LAUNCH_CMD=()
     BIND_ARGS=""
   fi
-  print_client_env "client-id=1 mode=$MODE"
+  # Environment snapshot only for the actual benchmark run; stage modes stay quiet.
+  if [ "$MODE" = "benchmark" ]; then
+    print_client_env "client-id=1 mode=$MODE"
+  fi
+  # three-stream separation: Python stream -> MC_WRITER_LOG (= LOG_FILE);
+  # fd1+fd2 (SDK glog + fatal) -> LOG_FILE.glog
+  MC_WRITER_LOG="$LOG_FILE" \
   MC_YLT_LOG_PATH="$LOG_FILE.ylt.log" \
   ${LAUNCH_CMD[@]+"${LAUNCH_CMD[@]}"} "$PYTHON" "$CLIENT" --mode "$MODE" ${BIND_ARGS} "${ARGS[@]}" \
-    > "$LOG_FILE" 2>&1 &
+    > "$LOG_FILE.glog" 2>&1 &
   CHILD=$!
   echo "$CHILD" >> "$LOG_FILE.pids"
   wait "$CHILD"

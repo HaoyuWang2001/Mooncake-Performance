@@ -95,3 +95,23 @@ def test_launcher_forwards_window():
     argv=_child_argv(args,'rank',['r.json'],'parent','ready')
     assert argv[argv.index('--report-start-s')+1]=='120'
     assert argv[argv.index('--report-end-s')+1]=='330'
+
+
+def test_main_map_filters_report_window(tmp_path):
+    from scripts import logstats
+    samples = tmp_path / "latency_samples.csv"
+    samples.write_text("elapsed_us,instance_id,operation,request_index,latency_ms,status,bytes\n"
+                       "1000000,0,upsert_from,0,100,OK,1024\n"
+                       "2000000,0,upsert_from,1,2,OK,1024\n"
+                       "3000000,0,upsert_from,2,3,OK,1024\n", encoding="utf-8")
+    summary = tmp_path / "summary.json"
+    summary.write_text(json.dumps({"elapsed_seconds": 4, "operations": {},
+                                   "verify_failures": 99}), encoding="utf-8")
+    stats, csvstats = logstats.kvtest_map_instance(
+        str(samples), str(summary), "writer", start_epoch=1000,
+        report_start_s=2, report_end_s=3)
+    assert csvstats["ops"]["upsert_from"]["success"] == 1
+    assert csvstats["ops"]["upsert_from"]["avg_ms"] == 2
+    assert csvstats["elapsed_seconds"] == 1
+    assert csvstats["verify_failures"] == 0
+    assert stats["ops"]["upsert_from"]["ok"] == 1

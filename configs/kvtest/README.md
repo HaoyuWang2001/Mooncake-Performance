@@ -5,7 +5,7 @@
 默认自动生成每组接口的 Pod Avg/P99/P99.99/Max 对比图、CDF、对数纵轴 CCDF，
 位于 `logs/<配置名>/digest_plots/`。CDF/CCDF 叠加各 Pod 和合并 TOTAL 曲线。
 rank/recall、writer/reader、数据大小与接口分别出图。单接口模式按接口出图。
-绘图需要编排机安装 `pip install matplotlib`；`--no-plot` 关闭全部绘图，但保留统计。
+绘图需要编排机安装 `pip install matplotlib`；默认不生成 PNG；`--png` 显式开启（需同时指定 `--pull-raw-logs`），JSON 统计始终生成。
 
 在要运行的场景 JSON 中加入以下开关，可在 digest 之外额外记录所有请求：
 
@@ -155,16 +155,17 @@ pod/节点后经 `scripts/run_kvtest.sh` 启动；运行窗口 = `duration`，�
 
 ## 配置形态
 
-- **dual 模式**（`client` 块出现且 `process_mode` 缺省或为 `dual`）：每个 Pod
-  启动一个同时承担 writer + reader 的进程，单端口；
-  qps 按节点内进程数整数拆分（如 105 = 53 + 52）；
-- **Pod 内分进程模式**（`client.process_mode=split`）：仍创建
+- **Pod 内分进程模式**（有 `client` 块时固定 split，旧 `process_mode` 参数仅警告并忽略）：仍创建
   `client.count_per_node × N` 个 Pod，但每个 Pod 启动一个 reader 进程和一个
   writer 进程；两者使用 `reader.port_base` / `writer.port_base` 两个端口；
 - **完全分离模式**（无 `client` 块）：writer/reader 各自创建 Deployment 和 Pod，
   数量分别为各自的 `count_per_node × N`。
 
-后两种模式都会先启动全部 reader 并通过 `/health` 健康门，再启动 writer。
+后两种模式默认**一次拉起全部 reader+writer 并过一道合并健康门**：`start_paused`
+下 writer 直到 `/start` 才开始连接/发送（`/start` → `writer->Start`），因此
+"reader 先于 writer"的次序约束只需"所有健康门在 `/start` 之前通过"即可满足，
+省去一段串行配置推送与一整道健康门。`kvtest.reader_first_launch=true` 恢复
+传统的"先启动全部 reader 过门、再启动 writer"两段式。
 Pod 内分进程模式中，`local_buffer_size` 对每个进程分别生效，因此一个 Pod 的
 内存预算至少要覆盖两个 client buffer 加进程额外开销。
 
@@ -202,8 +203,15 @@ writer/reader 的 NUMA 节点。runner 使用 `numactl` 的 `--cpunodebind=<node
 
 ## 结果
 
-成功运行保留每实例 `log`/`glog`、含 digest 的 `summary.json`，以及 run 级
-`<cfg>.csv` 和 `benchmark_detail.csv`。逐请求 CSV/PNG 由 `record_raw_samples` 控制。注意：
+成功运行保留最终产物：**HTML 报表（map-reduce 产物，见下节）**、run 级
+`<cfg>.csv` 和 `benchmark_detail.csv`、`profiling/`（监控 CSV），以及 `report/` 下
+的可重建产物 `partial.json.gz` / `reduced.json` 和 `report/cfg.json`（run 时持久化
+的生效配置快照，含继承解析结果与运行期键）。kvtest 与 kvtest_basic 的样本、摘要及报告上下文始终保留，
+用于 t-digest 对照、统计区间分析及本地重建。Python 场景仍沿用 main 的成功清理规则。
+失败/STOP 的 run 不清理，`samples.csv` 仍在，可补跑 map。失败 run 不再自动拉取原始日志：编排器只打印
+失败场景/阶段/异常、全量 pod 列表（`get pods -o wide`）和每个 pod 一行原始日志目录
+（k8s: `<host_log_root>/<run_id>/<pod>/`，ssh: `remote_log_dir`），原始 log/glog/exitrc
+留在节点上；失败阶段本身是 `remove-keys` 时不会重试 store remove-all。注意：
 kvtest 无 etcd rendezvous；测量窗口从全部实例 `/health` 后的并行 `/start`
 开始。配置 warmup 时，`/start` 先释放 warmup；到时后编排器依次执行
 `/pause`（停 writer 并排空出站通知）、`/drain`（排空 reader 入站队列）、
@@ -226,7 +234,71 @@ CSV 中 `qps=success/wall_s`，直接表示实测成功 QPS；TOTAL 行汇总所
 `<实例>.<operation>.latency.png`；`notify_queue_wait` 使用
 `<实例>.notify_queue_wait.queuewait.png`。横轴下方是测量开始后的秒数，上方是
 request #i。旧的 `latency_timeseries.csv` 已删除，不再生成或拉回窗口聚合数据；
-`--no-plot` 可关闭自动绘图。
+这份 PNG **默认不生成**：需显式 `--png`，且必须与 `--pull-raw-logs` 同开
+（PNG 读原始日志；只开 `--png` 会直接报错）。HTML 报表不受影响（由 `--no-report`
+单独控制）。
+
+## HTML 报表（map-reduce）
+
+kvtest 与 Python 共用同一套报表链路，map 阶段把 C++ 的请求级样本转换成
+标准的 `<log>.stats.json`，reduce 阶段（`scripts/report.py`）按**形态（scenario）**
+渲染单元报表。**格式只由形态决定，与引擎无关**：生成器写 `meta.scenario`
+（`basic`|`pipeline`）与 `meta.engine`（`python`|`kvtest`），`meta.mode` 镜像
+scenario 仅兼容旧页面；kvtest-pipeline 与 Python pipeline 同构，kvtest-basic
+与 Python basic 同构（单「总览」）。kvtest 配置可用顶层
+`"report_scenario": "pipeline"|"basic"` 声明形态（缺省 pipeline）；旧 run 的
+`mode="kvtest"` 在读取/重建时自动归一化为 `scenario="pipeline" + engine="kvtest"`，
+副标题显示「引擎 kvtest」。
+
+1. **map**（编排器本地，场景结束、CSV 汇总后自动执行）：
+   `scripts/logstats.py --kvtest-samples <实例>.samples.csv --start-epoch <测量起点
+   epoch> --summary <实例>.summary.json --role writer|reader`。
+   `samples.csv` 的 `elapsed_us` 是相对**测量起点**的偏移：无 warmup 时即 `/start`；
+   配置 warmup 时 C++ 在 `/reset` 清空样本、`/arm` 启动正式计时，编排器在 `/arm`
+   完成后刷新 epoch（`/start` 时刻先记录一次，warmup 中途 STOP 也能得到正确的
+   warmup 时间轴）。报表时间轴、1s/1min 桶与慢点列表因此都是绝对时刻；每个实例
+   按 operation 拆成 **writer**（`upsert*`/`remove`）与 **reader**
+   （`get*`/`exist`）两份产物（dual 实例同时有两边，对应 Python dual client 的
+   writer.log/reader.log）。
+2. **reduce**（同一进程内）：`report.py` 按 data_size 汇总这些 stats，生成
+   `logs/<cfg>/report/<size>/report.html` + `data.js` + `meta.json`，并在 run 结束
+   时生成 `report/overview.html`。版式由 `report_scenario` 决定（缺省 pipeline）：
+   pipeline 为 writer/reader 角色单选 + 总计 + 角色化节点（同一节点每角色仅一行）、
+   角色概要、QPS/时延曲线、客户端/节点对象树、错误分布、慢请求 Top-N、异常窗口；
+   basic 为单「总览」、无角色分组；若 `.glog` 含 SDK trace 还会出现 C++ 全链路卡片。
+3. **重建**：`python benchmark.py --rebuild-report <ts>`（WebUI 结果页的「重建报表」
+   按钮同一入口）。报表从 `report/<ds>/reduced.json` 重渲染，缺失时先由
+   `partial.json.gz` 在本地 finalize 补齐（两者都没有才报错；不需要远端重跑
+   map）。CSV 重算：按 `logs/<cfg>/report/cfg.json`（run 时持久化的生效配置）→
+   实例快照 `snapshot/files/**/<cfg>.json`（cfg.json 持久化之前的旧 run）→ 仓库
+   `configs/` 同名配置的优先级发现配置，运行期键（实例数、warmup 秒数等）从
+   `reduced.json` 的 meta 回填，然后走与 run 时完全相同的 `write_scenario_csv`
+   重算 `<cfg>.csv` 与 run 级 `benchmark_detail.csv`；重算不出行的配置读回既有
+   CSV 原样合并（不覆盖）。节点名、每个 size 的测量起点 epoch 以及
+   cluster/global 配置文件名都冻结在 `reduced.json` 的 meta 里，重建据此恢复
+   真实节点名、精确时间轴与集群拓扑（cluster 上下文按 meta 文件名在实例快照/
+   仓库 `configs/` 中查找，找不到时拓扑列降级、不报错）。失败/STOP 的 run 本就
+   保留全部产物（含 `partial.json.gz`），同样可重建。
+
+报表参数卡沿用 pipeline 字段（场景/协议/工作模式/QPS/notify/操作/节点数/客户端
+总数/KV 配置名等），并标记「运行模式 = kvtest」。注意：
+
+- `--no-report` 关闭 HTML 报表；绘图默认关闭，`--png`（必须配 `--pull-raw-logs`）
+  才生成 PNG（与 pipeline 一致，两者独立）；
+- 报表生成是 WARN-only，失败不影响压测结论；
+- 中间产物只有在该配置**全部单元报表校验通过**后才清理（`report/` 与 `profiling/`
+  保留；失败/STOP 配置保留）；`--keep-intermediates` 可保留整个 run；
+- **只存在于 summary 的指标也已进 HTML**：reader 的「值校验失败」
+  （`verify_failures`，数据正确性信号）与「队列等待均/峰」
+  （`notify_queue_wait` 的 avg/max）由 map 从 `summary.json` 提升进 reader
+  角色概要；通知发送侧指标（YLT 为 `notify_rpc`，旧二进制为 `notify_http`
+  的提交/失败/平均/最大）仍只在 CSV；
+- **节点日志体积取真实日志**：stats 的 `meta.bytes` 优先用该实例
+  `log + glog` 体积（另存 `meta.samples_bytes` 为样本文件体积），
+  run 总览的“节点日志量”不再被样本 CSV 低估；
+- **STOP（Ctrl+C）也出部分报表**：中断时先向实例发 `/stop`（C++ 只在
+  这里落盘样本）、等待退出、拉回样本与 summary，再做 map-reduce；
+  报表标注 `early_stop`。收集中按 Ctrl+C 第二次仍为强制退出。
 
 kvtest 实例文件使用紧凑名称
 `kv<配置哈希>.i<instance>_p<port>.kvtest_<size>.*`。K8s Pod 全名不再进入
@@ -258,3 +330,16 @@ kvtest 实例文件使用紧凑名称
 avg/P99/P999/P9999/Pmax 只使用区间内 OK 样本，标题给出区间和样本量；
 区间内无 OK 样本时不画统计线。有区间配置时只生成全程图，不生成删除离群值的 trimmed 图。
 旧原始数据也可通过 `--report-start-s 120 --report-end-s 330` 指定绘图区间口径。
+
+
+### YLT 与 main 合并后的报表行为
+
+- 默认运行 420 秒，统计 `[120, 420)` 秒；具体配置可覆盖。通知队列默认
+  65536，`metrics_interval_ms` 继续透传，默认 0。
+- `client` 固定为同 Pod 内 writer/reader 分进程，沿用 main 的启动、清理和后台后处理。
+- `record_raw_samples=true` 时采用 main 的 map/reduce HTML（`report/<size>/`），
+  同时生成 t-digest 分布数据和 `report/window.html` 区间报告。
+- `record_raw_samples=false` 时只收集摘要，生成 CSV、区间报告及分布数据；
+  不执行依赖逐请求样本的 map/reduce。PNG 仍由 `--png` 显式开启。
+- kvtest 和 kvtest_basic 的原始样本、摘要与上下文保留，供区间分析和重建使用。
+  `--rebuild-report` 同时支持保留摘要的运行；无样本时不能恢复逐请求视图。

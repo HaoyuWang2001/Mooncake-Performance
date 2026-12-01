@@ -15,6 +15,7 @@ Node transports (cluster.json `kind` field, default "ssh"):
                any transport call. Pod IPs are written into node["ip"] so
                peers/fabric/dedup logic is transport-agnostic.
 """
+import atexit
 import json
 import os
 import posixpath
@@ -28,13 +29,56 @@ import threading
 import time
 
 
+def log_phase(name, level=1):
+    """Print a phase divider (blank line + untimestamped rule line).
+
+    level 1 = run/scenario phase, level 2 = stage inside a scenario. Written
+    to the console and the full detail log under the logging lock; no
+    timestamp/prefix so the divider stands out visually."""
+    line = ("──── {} ────".format(name) if level <= 1
+            else "  ── {} ──".format(name))
+    with _LOG_LOCK:
+        print("\n" + line, flush=True)
+        if _DETAIL_FH is not None:
+            try:
+                _DETAIL_FH.write("\n" + line + "\n")
+                _DETAIL_FH.flush()
+            except Exception:
+                pass
+
+
+def ensure_utf8_stdio():
+    """Force redirected stdout/stderr to UTF-8.
+
+    On Windows a Python child whose stdio is redirected to a file (the WebUI
+    run log) otherwise encodes print() with the active ANSI code page
+    (CP936/GBK). The WebUI reads logs as UTF-8, so Chinese orchestrator lines
+    turned into mojibake. Interactive consoles (tty) are left untouched;
+    PYTHONIOENCODING/PYTHONUTF8 (set by the WebUI launcher) already cover the
+    normal path — this is the defensive fallback for direct CLI redirection."""
+    for stream in (sys.stdout, sys.stderr):
+        try:
+            reconfigure = getattr(stream, "reconfigure", None)
+            if reconfigure is not None and not stream.isatty():
+                reconfigure(encoding="utf-8", errors="replace")
+        except Exception:
+            pass
+
+
 # --- dual-sink logging: console summary + full benchmark.log --------------
 # log()        console (summary) AND the full log file
 # log_detail() the full log file ALWAYS; console only when verbose
+# log_agg()    multi-node similar lines: full log file ALWAYS (verbatim);
+#              console only the folded flush_agg() summary — error lines
+#              ([WARN]/[ERROR]/[FAIL]) bypass folding and print immediately
 # The full file lives at outputs/<ts>/benchmark.log and receives every
 # per-pod/per-command line, so the WebUI console stays short while every
 # detail remains locatable on disk.
 _DETAIL_FH = None
+# Per-config CSV/report post-processing runs on a background thread while the
+# main thread drives the next scenario; keep every log line atomic so the
+# console/file streams never interleave mid-line.
+_LOG_LOCK = threading.Lock()
 
 
 def set_detail_log(path):
@@ -59,19 +103,33 @@ def close_detail_log():
 
 
 def _detail_write(msg):
-    if _DETAIL_FH is not None:
-        try:
-            _DETAIL_FH.write("[{}] [benchmark] {}\n".format(
-                time.strftime("%H:%M:%S"), msg))
-            _DETAIL_FH.flush()
-        except Exception:
-            pass
+    line = "[{}] [benchmark] {}\n".format(time.strftime("%H:%M:%S"), msg)
+    with _LOG_LOCK:
+        if _DETAIL_FH is not None:
+            try:
+                _DETAIL_FH.write(line)
+                _DETAIL_FH.flush()
+            except Exception:
+                pass
+
+
+def _emit(msg, console):
+    """One timestamped [benchmark] line: file always, console when asked.
+    Must be called WITHOUT _LOG_LOCK held (it takes the lock itself)."""
+    line = "[{}] [benchmark] {}".format(time.strftime("%H:%M:%S"), msg)
+    with _LOG_LOCK:
+        if console:
+            print(line, flush=True)
+        if _DETAIL_FH is not None:
+            try:
+                _DETAIL_FH.write(line + "\n")
+                _DETAIL_FH.flush()
+            except Exception:
+                pass
 
 
 def log(msg):
-    print("[{}] [benchmark] {}".format(time.strftime("%H:%M:%S"), msg),
-          flush=True)
-    _detail_write(msg)
+    _emit(msg, console=True)
 
 
 # --- verbose logging (CLI --verbose / env MC_BENCH_VERBOSE / WebUI toggle) ---
@@ -89,10 +147,76 @@ def verbose_enabled():
 
 def log_detail(msg):
     """Full-detail line: always to benchmark.log, console only when verbose."""
-    _detail_write(msg)
-    if _VERBOSE:
-        print("[{}] [benchmark] {}".format(time.strftime("%H:%M:%S"), msg),
-              flush=True)
+    _emit(msg, console=_VERBOSE)
+
+
+# --- multi-node log folding: console aggregates, benchmark.log keeps all --
+# 通用规则（多节点相似日志）：逐节点/逐文件的成功行在 console 折叠为一
+# 条汇总（log_agg -> flush_agg），benchmark.log 永远逐行全量保留；错误行
+# （[WARN]/[ERROR]/[FAIL] 前缀或 error=True）绝不折叠，立即完整上屏。
+_AGG = {}
+
+
+def _agg_is_error(msg):
+    s = str(msg).lstrip()
+    return s.startswith(("[WARN]", "[ERROR]", "[FAIL]"))
+
+
+def log_agg(key, msg, error=False):
+    """Fold one similar multi-node line into aggregation group ``key``.
+
+    benchmark.log always receives the line verbatim. The console sees it
+    immediately only when it is an error (never folded) or in verbose mode
+    (verbose = raw stream); otherwise the group stays buffered until
+    flush_agg() prints its single summary line. Thread-safe: the group
+    state and the file write share _LOG_LOCK."""
+    escalated = bool(error) or _agg_is_error(msg)
+    with _LOG_LOCK:
+        st = _AGG.setdefault(key, {"count": 0, "errors": 0, "first": None})
+        st["count"] += 1
+        if escalated:
+            st["errors"] += 1
+        elif st["first"] is None:
+            st["first"] = str(msg)
+    _emit(msg, console=escalated or _VERBOSE)
+
+
+def flush_agg(key, summary=None):
+    """Emit the single folded console line for group ``key`` and drop it.
+
+    With ``summary`` the console gets exactly that line (and benchmark.log
+    records it as a digest marker); without it the group's first line plus
+    "(+N similar; see benchmark.log)". Errors were already printed verbatim
+    when they arrived, so a group made ONLY of error lines prints nothing
+    here. Returns the popped stats dict {count, errors, first} (None/empty
+    when the group did not exist); a second flush is a no-op."""
+    with _LOG_LOCK:
+        st = _AGG.pop(key, None)
+    if not st or st.get("count", 0) == 0:
+        return st
+    first = st.get("first")
+    if summary is None:
+        if first is None:
+            return st  # every line was an error and is already on the console
+        summary = first
+        if st["count"] > 1:
+            summary += " (+{} similar; see benchmark.log)".format(st["count"] - 1)
+        if st.get("errors"):
+            summary += " [{} error line(s) printed above]".format(st["errors"])
+    log(summary)
+    return st
+
+
+def flush_agg_all():
+    """Flush every open aggregation group (atexit safety net: an owner that
+    forgot to flush still gets its one console line — never silence)."""
+    with _LOG_LOCK:
+        keys = list(_AGG)
+    for key in keys:
+        flush_agg(key)
+
+
+atexit.register(flush_agg_all)
 
 
 # --- cooperative stop (WebUI stop file / Ctrl+C signals) -------------------
@@ -357,9 +481,30 @@ def controller_put(controller, local_files, remote_dir):
     sftp = _ssh_client(controller).open_sftp()
     try:
         for f in local_files:
-            sftp.put(f, remote_dir.rstrip("/") + "/" + os.path.basename(f))
+            remote = remote_dir.rstrip("/") + "/" + os.path.basename(f)
+            try:
+                sftp.put(f, remote)
+            except IOError as exc:
+                # A concurrent truncate of the same remote path (parallel
+                # children) or a flaky channel can fail paramiko's size
+                # confirmation with zero bytes written; one idempotent retry
+                # on a fresh session. Anything else propagates.
+                if "size mismatch" not in str(exc):
+                    raise
+                log_detail("[k8s] upload {}: size mismatch ({}), retrying "
+                           "on a fresh session".format(
+                               os.path.basename(f), exc))
+                try:
+                    sftp.close()
+                except Exception:
+                    pass
+                sftp = _ssh_client(controller).open_sftp()
+                sftp.put(f, remote)
     finally:
-        sftp.close()
+        try:
+            sftp.close()
+        except Exception:
+            pass
 
 
 def controller_get_file(controller, remote_path, local_dir, timeout=None):
@@ -557,6 +702,7 @@ def _ssh_exec(node, command, relay=False, timeout=None):
     that never finishes — raises instead of hanging forever, so callers
     can drop the connection and retry."""
     out = []
+    deadline = time.time() + timeout if timeout else None
     try:
         client = _ssh_client(node)
         if timeout:
@@ -570,6 +716,15 @@ def _ssh_exec(node, command, relay=False, timeout=None):
             chan = stdout.channel
         deadline = time.time() + timeout if timeout else None
         while not chan.exit_status_ready():
+            if deadline is not None and time.time() > deadline:
+                try:
+                    chan.close()
+                except Exception:
+                    pass
+                _ssh_drop(node)
+                raise RuntimeError(
+                    "ssh command timed out after {}s: {}".format(
+                        timeout, command))
             if stop_requested():
                 try:
                     chan.close()
@@ -624,7 +779,8 @@ def run_ssh(host, node, command, dry_run=False):
             "".format(rc, host, command))
 
 
-def ssh_check_output(host, node, command, dry_run=False, quiet=False, timeout=None):
+def ssh_check_output(host, node, command, dry_run=False, quiet=False,
+                     timeout=None):
     if is_k8s_node(node):
         if not quiet:
             log_detail("[k8s] $ {}".format(kubectl_exec_line(node, command)))
@@ -738,7 +894,12 @@ def scp_pull(host, node, remote_glob, local_dir, dry_run=False, timeout=300):
             raise RuntimeError("kubectl cp pull failed: no such file on {}: {}".format(
                 node["_pod"], remote_glob))
         c = node["_controller"]
-        stage = posixpath.join(node.get("_controller_workspace") or "/tmp", "pull-tmp")
+        # per-POD staging subdir: concurrent pulls of same-named files
+        # (monitor CSVs: mem.host.csv / mem.err.log) from different pods
+        # would otherwise collide in the shared pull-tmp/ and trip the
+        # post-copy size verification.
+        stage = posixpath.join(node.get("_controller_workspace") or "/tmp",
+                               "pull-tmp", node.get("_pod") or "node")
         if not dry_run:
             controller_mkdir(c, stage)
         for f in files:

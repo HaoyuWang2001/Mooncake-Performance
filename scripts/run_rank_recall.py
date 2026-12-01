@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Run rank and recall benchmark groups concurrently as one managed task."""
 import argparse
+import json
 import os
 import shutil
 import signal
@@ -15,13 +16,14 @@ if ROOT not in sys.path:
     sys.path.insert(0, ROOT)
 
 import benchmark as bm
+from utils import ensure_utf8_stdio
 
 
 def _csv(value):
     return [x.strip() for x in (value or "").split(",") if x.strip()]
 
 
-def partition_configs(config_dirs, config_files):
+def partition_configs(config_dirs, config_files, configs_root=None):
     """Expand selectors, resolve inheritance, then split by effective work_mode."""
     paths = []
     for directory in config_dirs:
@@ -34,22 +36,50 @@ def partition_configs(config_dirs, config_files):
         paths.append(path)
 
     groups = {"rank": [], "recall": []}
+    cfgs = {"rank": [], "recall": []}
     seen = set()
     for path in paths:
         full = os.path.abspath(path)
         if full in seen:
             continue
         seen.add(full)
-        cfg = bm.load_scenario_config(path)
+        cfg = bm.load_scenario_config(path, configs_root=configs_root)
         work_mode = cfg.get("work_mode", cfg.get("mode", ""))
         if work_mode not in groups:
             raise ValueError(
                 "parallel rank+recall only accepts work_mode=rank|recall: "
                 "{} ({})".format(path, work_mode or "missing"))
         groups[work_mode].append(path)
+        cfgs[work_mode].append(cfg)
     for work_mode in ("rank", "recall"):
         if not groups[work_mode]:
             raise ValueError("no {} test config selected".format(work_mode))
+    # Deliberately strict: the combined mode exists to align ONE rank and ONE
+    # recall load against each other, so exactly one config per side and an
+    # identical measurement window (warmup + duration) are required — anything
+    # else would interleave mismatched epochs under one barrier.
+    for work_mode in ("rank", "recall"):
+        if len(groups[work_mode]) != 1:
+            raise ValueError(
+                "parallel rank+recall 仅支持一份 rank + 一份 recall 配置"
+                "（当前 rank={}, recall={}）".format(
+                    len(groups["rank"]), len(groups["recall"])))
+
+    def _times(cfg):
+        # effective values, mirroring how benchmark.py resolves them
+        w = cfg.get("warmup")
+        warm = float(w.get("duration", 0) or 0) if isinstance(w, dict) \
+            else float(w or 0)
+        dur = float(cfg.get("duration", 30))
+        return warm, dur
+
+    rank_t, recall_t = _times(cfgs["rank"][0]), _times(cfgs["recall"][0])
+    if rank_t != recall_t:
+        raise ValueError(
+            "parallel rank+recall 要求两份配置的 warmup/duration 完全一致："
+            "rank warmup={:g}s duration={:g}s, "
+            "recall warmup={:g}s duration={:g}s".format(
+                rank_t[0], rank_t[1], recall_t[0], recall_t[1]))
     return groups
 
 
@@ -80,7 +110,12 @@ def _child_argv(args, work_mode, files, parent, ready_dir):
         argv += ["--result-dir", os.path.join("outputs", parent, work_mode)]
     for enabled, flag in ((args.dry_run, "--dry-run"),
                           (args.no_warmup, "--no-warmup"),
-                          (args.no_plot, "--no-plot"),
+                          (getattr(args, "no_report", False), "--no-report"),
+                          (getattr(args, "png", False), "--png"),
+                          (getattr(args, "pull_raw_logs", False),
+                           "--pull-raw-logs"),
+                          (getattr(args, "keep_intermediates", False),
+                           "--keep-intermediates"),
                           (args.verbose, "--verbose")):
         if enabled:
             argv.append(flag)
@@ -90,6 +125,10 @@ def _child_argv(args, work_mode, files, parent, ready_dir):
             argv += ["--" + field.replace("_", "-"), str(value)]
     if args.protocol:
         argv += ["--protocol", args.protocol]
+    for flag, val in (("--monitor-mem", getattr(args, "monitor_mem", None)),
+                      ("--monitor-urma", getattr(args, "monitor_urma", None))):
+        if val in ("on", "off"):
+            argv += [flag, val]
     if args.stop_file:
         argv += ["--stop-file", args.stop_file]
     return argv
@@ -118,15 +157,27 @@ def _pump(label, proc, output=None):
 def _child_env(work_mode):
     # Namespace ledgers must be isolated. Otherwise one child can interpret
     # the other child's freshly-created namespace as a stale previous run and
-    # delete it during startup.
+    # delete it during startup. A WebUI-managed run passes its own per-run
+    # MC_BENCH_STATE_FILE; derive child ledgers from it so two concurrent
+    # combined runs never share a ledger.
     env = dict(os.environ)
-    env["MC_BENCH_STATE_FILE"] = os.path.join(ROOT, ".state." + work_mode)
+    base = env.get("MC_BENCH_STATE_FILE") or os.path.join(ROOT, ".state")
+    env["MC_BENCH_STATE_FILE"] = base + "." + work_mode
     # The parent decodes both child pipes as UTF-8.  Make that contract
     # explicit on Windows too, where redirected Python stdio otherwise uses
     # the active ANSI code page (commonly GBK/CP936).
     env["PYTHONUTF8"] = "1"
     env["PYTHONIOENCODING"] = "utf-8"
     return env
+
+
+def _render_parent_overview(parent_dir):
+    """One combined overview.html over both children.
+
+    Thin forwarder: the implementation lives in benchmark.py
+    (_render_combined_overview) so --rebuild-report re-renders exactly the
+    same parent overview from the children's overview_units.json."""
+    return bm._render_combined_overview(parent_dir)
 
 
 def parse_args(argv=None):
@@ -152,13 +203,23 @@ def parse_args(argv=None):
     parser.add_argument("--report-start-s", type=float, default=None)
     parser.add_argument("--report-end-s", type=float, default=None)
     parser.add_argument("--no-warmup", action="store_true")
-    parser.add_argument("--no-plot", action="store_true")
+    parser.add_argument("--no-report", action="store_true")
+    parser.add_argument("--png", action="store_true")
+    parser.add_argument("--pull-raw-logs", action="store_true")
+    parser.add_argument("--keep-intermediates", action="store_true")
+    parser.add_argument("--monitor-mem", choices=("on", "off"), default=None)
+    parser.add_argument("--monitor-urma", choices=("on", "off"), default=None)
     parser.add_argument("--verbose", action="store_true")
     parser.add_argument("--stop-file")
-    return parser.parse_args(argv)
+    args = parser.parse_args(argv)
+    if args.png and not args.pull_raw_logs:
+        parser.error("开启 png 必须开启 pull-raw-logs（PNG 绘图需要原始客户端"
+                     "日志）")
+    return args
 
 
 def main(argv=None):
+    ensure_utf8_stdio()
     args = parse_args(argv)
     owned_stop_file = not args.stop_file
     if owned_stop_file:
@@ -177,6 +238,15 @@ def main(argv=None):
         os.makedirs(os.path.join(bm.RESULTS_DIR, parent))
         print("results root: {}".format(os.path.join(bm.RESULTS_DIR, parent)),
               flush=True)
+        snap_src = os.environ.get("MC_INSTANCE_SNAPSHOT")
+        if snap_src and os.path.isdir(snap_src):
+            snap_dst = os.path.join(bm.RESULTS_DIR, parent, "snapshot")
+            try:
+                shutil.copytree(snap_src, snap_dst, dirs_exist_ok=True)
+                print("[parallel] 配置快照已归档到 {}".format(
+                    os.path.relpath(snap_dst, bm.ROOT)), flush=True)
+            except Exception as exc:
+                print("[WARN] 配置快照归档失败: {}".format(exc), flush=True)
     print("[parallel] starting rank={} config(s), recall={} config(s)".format(
         len(groups["rank"]), len(groups["recall"])), flush=True)
 
@@ -251,6 +321,11 @@ def main(argv=None):
     codes = {name: proc.returncode for name, proc in children.items()}
     print("[parallel] finished: rank rc={}, recall rc={}".format(
         codes.get("rank"), codes.get("recall")), flush=True)
+    if not args.dry_run:
+        try:
+            _render_parent_overview(os.path.join(bm.RESULTS_DIR, parent))
+        except Exception as exc:
+            print("[WARN] 总览生成失败: {}".format(exc), flush=True)
     if stop_requested.is_set():
         return 1 if (spawn_error or peer_failure) else 130
     return 0 if all(code == 0 for code in codes.values()) else 1

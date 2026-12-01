@@ -36,6 +36,6 @@ white-space:nowrap;text-align:right}th{background:#f3f5f7}</style>
     document += '<p>QPS 与吞吐以各行 wall_s 为分母。新版使用 t-digest 合并各实例分布，分位数为近似值；min/avg/max 和超限计数使用精确累计值。summary 和报告上下文保留。'
     document += '区间内未单独采集的全程计数（如校验失败、队列峰值）不参与区间汇总。</p>'
     document += '<div class="table"><table>' + table + '</table></div></html>'
-    target = out / 'report.html'
+    target = out / 'window.html'
     target.write_text(document, encoding="utf-8")
     return str(target)
