@@ -206,6 +206,65 @@ def test_compute_stats_without_cutoff_unchanged(tmp_path):
     assert st["meta"]["warmup_rows"] == 0
 
 
+def test_map_summary_bytes_use_formal_window(tmp_path, fake_sketch):
+    """summary payload 的 bytes 必须是正式窗口字节（与 wall 同域）。
+
+    回归 20261130-2012：summary.json 的 bytes 含 warmup，而 wall 已被正式域
+    覆盖，报表吞吐因此虚高（实测 1.89 vs 1.64 MB/s）。原始值留在 bytes_full。
+    """
+    logs = tmp_path / "logs"
+    logs.mkdir()
+    base = _write_samples(logs, "warmup_bytes", 0, 9301, [
+        (1.0, "upsert_from", 40.0, "OK"),      # warmup
+        (2.0, "upsert_from", 41.0, "OK"),      # warmup
+        (10.0, "upsert_from", 1.0, "OK"),
+        (20.0, "upsert_from", 2.0, "OK"),
+        (12.0, "upsert_from", 3.0, "ERR"),
+        (10.0, "notify_http", 1.0, "OK"),
+    ])
+    _write_summary(logs, base, 0, {
+        "upsert_from": {"total": 5, "success": 4, "failure": 1,
+                        "count": 5, "bytes": 4 * MB},
+        "notify_http": {"total": 1, "success": 1, "failure": 0,
+                        "count": 1, "bytes": 0},
+    })
+    stats, csvstats = ls.kvtest_map_instance(
+        str(logs / (base + ".samples.csv")),
+        str(logs / (base + ".summary.json")), "writer",
+        node="10.0.0.1", pod="pod-a", size="8MB", start_epoch=1000.0,
+        warmup_s=5.0, digest_k=24, iid=0)
+    payload = [p for k, p in stats["summaries"] if k == "summary"][0]
+    assert payload["bytes"] == 2 * MB          # 正式域两条成功
+    assert payload["bytes_full"] == 4 * MB     # summary.json 原值（含 warmup）
+    assert payload["bytes_domain"] == "formal"
+    assert csvstats["ops"]["upsert_from"]["bytes"] == 2 * MB
+
+
+def test_reduce_throughput_uses_formal_bytes(tmp_path, fake_sketch):
+    """报表 role_summaries 吞吐 = 正式字节 ÷ 正式时长（同一 warmup 域）。"""
+    _map_and_finalize(tmp_path, "writer", [
+        (1.0, "upsert_from", 40.0, "OK"),      # warmup
+        (2.0, "upsert_from", 41.0, "OK"),      # warmup
+        (10.0, "upsert_from", 1.0, "OK"),
+        (20.0, "upsert_from", 2.0, "OK"),
+        (12.0, "upsert_from", 3.0, "ERR"),
+    ], {
+        "upsert_from": {"total": 5, "success": 4, "failure": 1,
+                        "count": 5, "bytes": 4 * MB,
+                        "avg_ms": 99.0, "max_ms": 999.0},
+    })
+    bm._kvtest_finalize_stage(str(tmp_path / "logs_writer"))
+    red_path = os.path.join(str(tmp_path), "logs_writer", "report", "8MB",
+                            "reduced.json")
+    with open(red_path, encoding="utf-8") as f:
+        red = json.load(f)
+    w = red["sizes"]["8MB"]["role_summaries"]["writer"]
+    assert w["bytes"] == 2 * MB                # 不再是含 warmup 的 4MB
+    assert w["wall_s"] == 10.0                 # 正式域 1010 -> 1020
+    assert abs(w["throughput_mb_s"]
+               - 2 * MB / 10.0 / 1048576.0) < 1e-6
+
+
 # ---------------------------------------------------------------- Reduce 层
 
 def _stats_product(tmp_path, role="writer", cutoff=1005.0,

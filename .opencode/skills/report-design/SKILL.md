@@ -220,7 +220,7 @@ p999/p9999），位置在生成图表时即确定，不随所选 pod/node/实例
 - C1.V3 指标名统一小写 avg/p50/p99/p999/p9999/min/max
 - C1.V4 pipeline 按角色分块（写路径/读路径各一套），合并卡隐藏
 - C1.V5 basic 保持合并卡，不受分角色逻辑影响
-- C1.V6 吞吐用 MB/s（bytes/wall）；QPS 不在性能卡
+- C1.V6 吞吐用 MB/s（bytes/wall）；**分子分母同取正式窗口**（warmup 剔除；`bytes` 为 samples 正式行汇总，`bytes_full` 才是 summary.json 原值）；QPS 不在性能卡
 - C1.I1 多 combo：性能统计为合并口径并在第三行下方注明；单 combo 仍列
 - C1.D1 分位数口径与 CSV 一致（单一 policy：p50/p90/p95=合并直方图插值，p99/p999/p9999=合并 REQ sketch；库缺失时尾部回退直方图）—— R-PERF-1/R-PERF-6/DR-53
 - C1.D3 **统计口径注记**：测试概览顶部（`#pctNote`）数据驱动注明「count/avg/min/max 精确；p50/p90/p95=合并直方图插值（≈1-2%）；p99/p999/p9999=REQ sketch（k=N，尾部 ≤0.6%）」；无 sketch 环境写明「直方图插值（本环境未启用 REQ sketch）」—— R-PERF-6/DR-53

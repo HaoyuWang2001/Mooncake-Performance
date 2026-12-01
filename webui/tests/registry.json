@@ -7440,6 +7440,17 @@
     "test_anomaly_warmup_domain"
    ],
    "e2e": []
+  },
+  {
+   "id": "E-443",
+   "module": "report",
+   "desc": "吞吐分子与时长同域：warmup 并入单窗口后，summary.json bytes 含 warmup 而 wall 已是正式域，报表吞吐虚高（20261130-2012 实测 1.89 vs 1.64 MB/s）。修复：pod map 用 samples 正式行（warmup/失败行已剔除）按角色 op 汇总替换 payload bytes，原值保留 bytes_full，wall 不变；新增 E2E 检查吞吐 == 正式字节 ÷ 正式时长",
+   "req": "R-PERF-1",
+   "unit": [
+    "test_map_summary_bytes_use_formal_window",
+    "test_reduce_throughput_uses_formal_bytes"
+   ],
+   "e2e": []
   }
  ]
 }

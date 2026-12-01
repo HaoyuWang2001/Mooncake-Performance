@@ -935,8 +935,10 @@ def kvtest_map_instance(samples, summary_path, role, node=None, pod=None,
         and instance-level percentiles come from the role product).
     summary.json is read in place on the same node for wall/verify/queue-wait
     (never transported). meta.bytes = apparent size of the instance directory
-    captured BEFORE any map output is written. Missing samples/summary is an
-    error — there is no fallback path.
+    captured BEFORE any map output is written. The synthesized summary payload
+    carries the FORMAL byte total (warmup/失败行已剔除，与 wall 同域) under
+    ``bytes``; the raw summary.json value stays in ``bytes_full``. Missing
+    samples/summary is an error — there is no fallback path.
     source_name: meta.source override. The orchestrator's map command passes
     the historical instance name "<base>.<role>.samples.csv" (basename
     differs per process); the raw basename(samples) is identical across ALL
@@ -992,6 +994,16 @@ def kvtest_map_instance(samples, summary_path, role, node=None, pod=None,
         extra_meta={"format": "kvtest_samples", "scenario": "kvtest"})
     stats["meta"]["samples_bytes"] = os.path.getsize(samples)
     stats["meta"]["bytes"] = int(pod_bytes)
+    # 吞吐分子与 wall 同口径（正式窗口）：summary.json 的 bytes 含 warmup 区，
+    # 而 wall 已被正式域 fspan 覆盖，二者混用会把吞吐抬高（20261130-2012
+    # 实测 +15%）。csv_ops 由 _sink 收集，warmup/失败行已剔除；按 role_ops
+    # 汇总即正式字节，原始值留在 bytes_full 供对账。
+    if payload is not None:
+        formal_bytes = sum(int(st.get("bytes") or 0)
+                           for op, st in csv_ops.items() if op in role_ops)
+        payload["bytes_full"] = payload.get("bytes")
+        payload["bytes"] = int(formal_bytes)
+        payload["bytes_domain"] = "formal"
     # 单一大小口径：该字节数 = 进程现场目录 apparent size（已含 glog/样本），
     # 报表的「原始合计」不再叠加 trace 的 glog_bytes。
     stats["meta"]["size_mode"] = "dir"
