@@ -31,10 +31,10 @@ export MC_OFFLOAD_RPC_THREAD_NUM=16           # offload RPC 线程数
 # --- 日志 ---
 export MC_LOG_ENABLE=on                       # glog 开关
 # export MC_LOG_DIR=/var/log/mooncake         # glog 目录（默认 stdout，按需启用）
-export MC_HIFREQ_LOG_SAMPLE_RATE=1            # 高频日志采样率
+export MC_HIFREQ_LOG_SAMPLE_RATE=0            # 高频日志采样率
 export MC_URMA_LOG_REDIRECT=1                 # 导入urma日志到glog，方便统一采集
 export URMA_LOG_LEVEL=debug                   # urma日志级别
-export GLOG_v=1                               # glog日志级别
+export GLOG_v=0                               # glog日志级别
 # --- 传输层（URMA/UB） ---
 # TENT UB 与当前 TE 使用同一 bonding 配置；显式设备沿用 SETUP_UB_DEVICE。
 # 设置 MC_TENT_CONF 可覆盖此默认 JSON（包括 device_filter）。
@@ -61,7 +61,7 @@ export MC_URMA_TRANS_MODE=RM                 # URMA 传输模式（RM）
 export MC_OFFLOAD_PUSH=false                 # 关闭 offload push
 export MC_URMA_BONDING_MULTIPATH_ENABLE=on
 export MC_URMA_BONDING_MODE=BALANCE          # BALANCE|STANDALONE|ACTIVE-BACKUP
-export MC_URMA_BONDING_LEVEL=PORT            # IODIE|PORT
+export MC_URMA_BONDING_LEVEL=IODIE            # IODIE|PORT
 export MC_UB_NUMA_AFFINITY_ENABLE=on
 export MC_URMA_SET_BONDING_MODE=on
 # export MC_YLT_LOG_LEVEL=info                  # ylt easylog（coro_rpc 内部事件）级别
@@ -118,3 +118,9 @@ export MC_UB_NUMA_NODES=0
 export MC_URMA_TE_PRIORITY=6
 export MC_STORE_PARTITION_SLOT_COUNT=32
 unset http_proxy https_proxy HTTP_PROXY HTTPS_PROXY
+
+export MC_UB_ELECTRICAL_NETWORK_ENABLE=off
+
+export MC_UB_SLICE_CHIP_DIAG=1
+export MC_TRANSFER_TRACE_MIN_BYTES=1000
+#export BOND_ENABLE_FAILFACK=false

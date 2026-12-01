@@ -951,6 +951,11 @@ def kvtest_plan(cfg, node_count=1):
     separate/co-located-split writers take 0..W-1 and readers continue at W.
     """
     plan = pipeline_plan(cfg, node_count=node_count)
+    kv = cfg.get("kvtest", {}) or {}
+    plan["notify_threads"] = max(1, int(kv.get("notify_threads", 100)))
+    plan["notify_async"] = kv.get("notify_async", True)
+    if not isinstance(plan["notify_async"], bool):
+        raise RuntimeError("kvtest.notify_async must be a JSON boolean")
     writer_cfg = cfg.get("writer", {}) or {}
     reader_cfg = cfg.get("reader", {}) or {}
     plan["writer_threads"] = max(1, int(writer_cfg.get("num_threads", 1) or 1))
@@ -4648,7 +4653,7 @@ def build_kvtest_instance_config(cfg, globals_cfg, cluster_session, plan,
         "notify_count": plan["notify_count"],
         "batch_keys_count": max(1, int(cfg.get("batch_size", 1) or 1)),
         "key_pool_size": key_pool,
-        "notify_queue_max": int(kv.get("notify_queue_max", 8192) or 8192),
+        "notify_queue_max": int(kv.get("notify_queue_max", 65536)),
         "enable_jitter": bool(kv.get("enable_jitter", True)),
         "traffic_mode": str(cfg.get("traffic_mode", "balanced") or "balanced"),
         "pacing_catch_up": True,
@@ -4656,7 +4661,7 @@ def build_kvtest_instance_config(cfg, globals_cfg, cluster_session, plan,
         "warmup_duration": float(
             (cfg.get("warmup", {}) or {}).get("duration", 0) or 0),
         "notify_async": bool(plan["notify_async"]),
-        "notify_overflow": "block",
+        "notify_overflow": str(kv.get("notify_overflow", "drop")),
         "notify_transport": str(kv.get("notify_transport", "http") or "http"),
         "notify_format": "json",
         "notify_read_format": "both",

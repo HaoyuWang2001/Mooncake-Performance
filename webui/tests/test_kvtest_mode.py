@@ -170,7 +170,7 @@ def test_build_kvtest_instance_config_rpc_notify():
     assert inst["target_qps"] == 53
     assert inst["num_threads"] == 1
     assert inst["num_total_threads"] == 1 + plan["reader_threads"] == 5
-    assert inst["notify_count"] == 10 and inst["notify_threads"] == 10
+    assert inst["notify_count"] == 10 and inst["notify_threads"] == 100
     assert inst["notify_rpc_port"] == entry["port"] + 10000
     assert inst["notify_rpc_connections_per_peer"] == 4
     assert inst["notify_rpc_reuse_limit"] == 4
@@ -178,6 +178,10 @@ def test_build_kvtest_instance_config_rpc_notify():
     assert inst["start_paused"] is True
     assert inst["metrics_interval_ms"] == 0
     assert inst["notify_transport"] == "http"
+    assert inst["notify_async"] is True
+    assert inst["notify_overflow"] == "drop"
+    assert inst["notify_threads"] == 100
+    assert inst["notify_queue_max"] == 65536
     assert inst["notify_rpc_port"] == entry["port"] + 10000
     # late-bound placeholders (filled by run_kvtest.sh per pod)
     assert inst["store"]["rdma_devices"] == "__UB_DEVICE__"
@@ -224,7 +228,7 @@ def test_build_kvtest_instance_config_carries_traffic_and_warmup():
     assert inst["warmup_duration"] == 5.0
     assert inst["duration"] == 30.0
     assert inst["notify_async"] is True
-    assert inst["notify_overflow"] == "block"
+    assert inst["notify_overflow"] == "drop"
     assert inst["notify_format"] == "json"
     assert inst["notify_read_format"] == "both"
     assert inst["pacing_catch_up"] is True
@@ -513,7 +517,7 @@ def test_kvtest_csv_rows_from_dual_summaries(tmp_path):
     assert w0["qps"] == 50.0                     # 1500 / 30s
     assert w0["notify_submitted"] == 15000 and w0["notify_fail"] == 10
     assert w0["key_pool_size"] == 256
-    assert w0["num_threads"] == 1 and w0["notify_threads"] == 10
+    assert w0["num_threads"] == 1 and w0["notify_threads"] == 100
     assert w0["target_qps"] == 105
     # Old-summary fallback: counts sum exactly; avg/percentiles are weighted
     # by successful request count and max is the largest instance max.

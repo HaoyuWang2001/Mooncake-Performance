@@ -1,7 +1,7 @@
 {
   "work_mode": "recall",
   "base_qps": 35,
-  "qps_multiple": 1,
+  "qps_multiple": 5,
   "notify_count": 1,
   "client": {
     "count_per_node": 6,
@@ -22,7 +22,7 @@
   "data_size": [
     "3.5MB"
   ],
-  "duration": 780,
+  "duration": 430,
   "kvtest": {
     "key_pool_size": "auto",
     "local_port_base": 13345,

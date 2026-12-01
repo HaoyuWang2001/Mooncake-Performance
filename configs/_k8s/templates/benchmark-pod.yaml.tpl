@@ -15,8 +15,8 @@ spec:
   # 按你的集群环境自行维护。当前通过 nodeSelector 固定到 worker03
   # （kubernetes.io/hostname 的值 = kubectl get nodes 中的 NAME）；
   # 注意 resources 中的 UB device request 会限制到装有 device plugin 的节点。
-  nodeSelector:
-    kubernetes.io/hostname: worker03
+  #nodeSelector:
+  #  kubernetes.io/hostname: worker03
   terminationGracePeriodSeconds: 5
   volumes:
   - name: scripts

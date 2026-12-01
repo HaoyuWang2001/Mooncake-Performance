@@ -3,7 +3,7 @@
   "nodes": "auto",
   "trigger": "whole_run",
   "tools": {
-    "spdiag":     { "enabled": false },
+    "spdiag":     { "enabled": true },
     "perf":       { "enabled": false, "freq": 99, "callgraph": "fp", "output": "perf.data" },
     "runqlat":    { "enabled": false, "interval_s": 10 },
     "offcputime": { "enabled": false, "min_block_us": 1000 }

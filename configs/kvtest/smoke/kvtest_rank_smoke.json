@@ -1,7 +1,7 @@
 {
   "work_mode": "rank",
   "base_qps": 105,
-  "qps_multiple": 1,
+  "qps_multiple": 5,
   "notify_count": 10,
   "client": {
     "count_per_node": 2,
@@ -22,7 +22,7 @@
   "data_size": [
     "8MB"
   ],
-  "duration": 780,
+  "duration": 430,
   "kvtest": {
     "key_pool_size": "auto",
     "local_port_base": 12345,
