@@ -131,6 +131,16 @@ def _mp_ok():
         return False
 
 
+def _ns_absent(out):
+    """mc-bench 探测标记 -> 命名空间是否确实不存在。
+
+    只认显式 ABSENT 标记：ssh/kubectl 失败或空输出一律按「未就绪」处理。
+    不能按文本搜 "mc-bench"——kubectl 的 NotFound 报错本身就含这个名字，
+    旧判定因此永远返回 False（E2E 被静默 skip，事故 20261201）。"""
+    lines = (out or "").strip().splitlines()
+    return bool(lines) and lines[-1].strip() == "ABSENT"
+
+
 def _k8s_stack_ok():
     try:
         # controller 上 mc-bench 命名空间应不存在（上一 run 已清理）
@@ -145,9 +155,10 @@ def _k8s_stack_ok():
             ["ssh", "-i", key, "-o", "StrictHostKeyChecking=no",
              "-o", "ConnectTimeout=6", "-o", "LogLevel=ERROR",
              "haoyu@%s" % ctl,
-             "kubectl get ns mc-bench --no-headers 2>&1 || true"],
+             "kubectl get ns -o name 2>/dev/null | "
+             "grep -qx namespace/mc-bench && echo PRESENT || echo ABSENT"],
             capture_output=True, text=True, timeout=30).stdout
-        return "mc-bench" not in out
+        return _ns_absent(out)
     except Exception:
         return False
 

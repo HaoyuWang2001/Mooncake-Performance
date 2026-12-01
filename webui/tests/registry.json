@@ -7453,6 +7453,17 @@
    "e2e": [
     "check_throughput_formal_bytes"
    ]
+  },
+  {
+   "id": "E-444",
+   "module": "kvtest",
+   "desc": "E2E 门控静默 skip（事故 20261201）：_k8s_stack_ok 用「文本不含 mc-bench」判断命名空间不存在，但 kubectl NotFound 报错文本本身含 mc-bench，判定恒为未就绪，-m e2e 全部 skip。修复：远端显式输出 PRESENT/ABSENT 标记，仅 ABSENT 放行，空输出/失败按未就绪",
+   "req": "",
+   "unit": [
+    "test_e2e_ns_gate_parses_explicit_markers",
+    "test_e2e_ns_gate_ignores_kubectl_notfound_text"
+   ],
+   "e2e": []
   }
  ]
 }
