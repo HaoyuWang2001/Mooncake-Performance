@@ -21,9 +21,15 @@ color: "#ff6b6b"
 3. **先红**：在对应 `webui/tests/test_*.py` 写一个能复现的失败测试，跑一次确认失败
    （`env -u http_proxy -u https_proxy -u HTTP_PROXY -u HTTPS_PROXY python3 -m pytest webui/tests/test_xxx.py::test_yyy -q`）。
 4. 修代码，跑同测试转绿。
-5. 回写 `webui/tests/registry.json` 一条事故规则（id 用下一个 `E-*` 或相关 `C*.*`，desc 一句话，unit 挂新测试）。
-6. 范围回归：`python3 scripts/test_scope.py --since HEAD`，跑它列出的测试。
-7. 单 commit 提交到 `main`（提交说明：现象 / 根因 / 修复 / 测试结果）。
+5. **登记 issue**（仓库已启用 GitHub issue）：先 `gh issue list --search "<关键词>" --state all` 查重；
+   无重复则按 `.github/ISSUE_TEMPLATE/bug.md` 的段落写正文，
+   `gh issue create --title "[bug] <一句话现象>" --label bug --label area/<模块> --body "<正文>"`，
+   记下 `#N`，并在 issue 的「根因与修复记录」段回填 registry 规则号。`gh` 不可用或无认证 → 跳过并一句话告知用户。
+   （`--template` 与 `--body` 互斥，用 `--body` 直接按模板段落填。）
+6. 回写 `webui/tests/registry.json` 一条事故规则（id 用下一个 `E-*` 或相关 `C*.*`，desc 一句话，unit 挂新测试）；
+   规则 desc 末尾可带 issue 号（`(#N)`），**不新增字段**。
+7. 范围回归：`python3 scripts/test_scope.py --since HEAD`，跑它列出的测试。
+8. 单 commit 提交到 `main`（提交说明：现象 / 根因 / 修复 / 测试结果，末尾 `Closes #N`）。不 push，除非用户明确要求。
 
 ## 升级条件
 
