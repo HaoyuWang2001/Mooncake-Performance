@@ -208,6 +208,47 @@ def check_client_objects(art):
         assert readers >= 1, "无 reader 角色实例对象（默认 reader 视图看不到实例）"
 
 
+def check_throughput_formal_bytes(art):
+    """吞吐 = 正式字节 ÷ 正式时长（分子不得含 warmup 区流量）。
+
+    role_summaries.bytes 来自 pod map 的 summary payload；warmup 若未剔除
+    会比 instances 的正式字节合计多出 warmup 区（30s 跑约 +15%，20261130-2012）。
+    这里用独立来源交叉验证：instances.bytes 由 csvstats 正式行汇总（E-251），
+    两者必须逐角色相等，且吞吐满足 bytes / wall_s / 1MiB。"""
+    d = _data(art)
+    with open(art.reduced_json, encoding="utf-8") as f:
+        red = json.load(f)
+    inst = red.get("instances") or []
+    assert inst, "reduced.instances 为空"
+    assert any(float(it.get("warmup_s") or 0) > 0 for it in inst), \
+        "本用例无 warmup，无法证明吞吐分子已按正式域剔除"
+    sizes = list((d.get("sizes") or {}).keys())
+    assert len(sizes) == 1, "本检查依赖单 size 用例: %s" % (sizes,)
+    by_role = {}
+    for it in inst:
+        by_role.setdefault(it.get("role") or "", []).append(it)
+    checked = 0
+    for size in sizes:
+        rs = (d["sizes"][size] or {}).get("role_summaries") or {}
+        for role, summ in rs.items():
+            rows = by_role.get(role) or []
+            if not rows:
+                continue
+            formal = sum(int(r.get("bytes") or 0) for r in rows)
+            assert int(summ.get("bytes") or 0) == formal, (
+                size, role, "role_summaries 含 warmup 字节",
+                summ.get("bytes"), formal)
+            wall = float(summ.get("wall_s") or 0)
+            assert wall > 0, (size, role, wall)
+            tp = summ.get("throughput_mb_s")
+            assert tp is not None, (size, role)
+            want = formal / wall / 1048576.0
+            assert abs(float(tp) - want) <= max(1e-6, 1e-5 * want), (
+                size, role, tp, want)
+            checked += 1
+    assert checked >= 1, "无角色摘要可校验（非 pipeline run？）"
+
+
 def check_embed_skeleton_complete(art):
     """内嵌骨架完整性（20261128 报表残缺回归）：report.html 的内嵌副本
     必须覆盖 data.js 的全部 node/client/role 结构行（端到端对象树与

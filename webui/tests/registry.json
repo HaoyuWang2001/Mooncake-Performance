@@ -7450,7 +7450,9 @@
     "test_map_summary_bytes_use_formal_window",
     "test_reduce_throughput_uses_formal_bytes"
    ],
-   "e2e": []
+   "e2e": [
+    "check_throughput_formal_bytes"
+   ]
   }
  ]
 }
