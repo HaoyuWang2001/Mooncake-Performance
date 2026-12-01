@@ -243,7 +243,10 @@ def check_throughput_formal_bytes(art):
             tp = summ.get("throughput_mb_s")
             assert tp is not None, (size, role)
             want = formal / wall / 1048576.0
-            assert abs(float(tp) - want) <= max(1e-6, 1e-5 * want), (
+            # wall_s 对外只保留 3 位小数（吞吐用未舍入值计算），由它重算的
+            # 吞吐误差 ≈ want × 0.0005/wall，另加 6 位小数的舍入误差。
+            tol = max(1e-6, 1e-4 * want)
+            assert abs(float(tp) - want) <= tol, (
                 size, role, tp, want)
             checked += 1
     assert checked >= 1, "无角色摘要可校验（非 pipeline run？）"
