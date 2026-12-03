@@ -1,0 +1,78 @@
+{
+ "version": 1,
+ "note": "2×2×2 格矩阵：engine × scenario × deploy。supported=false 的格必须在 reason 里写明原因，且由拒绝/声明测试锁定（Q8/Q16）。fixture 指向 webui/tests/cells/cell_support.py 里的原始输入构造器。",
+ "cells": [
+  {
+   "id": "python-basic-k8s",
+   "engine": "python",
+   "scenario": "basic",
+   "deploy": "k8s",
+   "supported": true,
+   "fixture": "python-basic",
+   "reason": ""
+  },
+  {
+   "id": "python-basic-ssh",
+   "engine": "python",
+   "scenario": "basic",
+   "deploy": "ssh",
+   "supported": true,
+   "fixture": "python-basic",
+   "reason": ""
+  },
+  {
+   "id": "python-pipeline-k8s",
+   "engine": "python",
+   "scenario": "pipeline",
+   "deploy": "k8s",
+   "supported": true,
+   "fixture": "python-pipeline",
+   "reason": ""
+  },
+  {
+   "id": "python-pipeline-ssh",
+   "engine": "python",
+   "scenario": "pipeline",
+   "deploy": "ssh",
+   "supported": true,
+   "fixture": "python-pipeline",
+   "reason": ""
+  },
+  {
+   "id": "kvtest-pipeline-k8s",
+   "engine": "kvtest",
+   "scenario": "pipeline",
+   "deploy": "k8s",
+   "supported": true,
+   "fixture": "kvtest-pipeline",
+   "reason": ""
+  },
+  {
+   "id": "kvtest-pipeline-ssh",
+   "engine": "kvtest",
+   "scenario": "pipeline",
+   "deploy": "ssh",
+   "supported": true,
+   "fixture": "kvtest-pipeline",
+   "reason": ""
+  },
+  {
+   "id": "kvtest-basic-k8s",
+   "engine": "kvtest",
+   "scenario": "basic",
+   "deploy": "k8s",
+   "supported": false,
+   "fixture": null,
+   "reason": "kvtest basic runner 尚未实现（Q16：P6 用新架构补齐；二进制原生支持 mode=basic）"
+  },
+  {
+   "id": "kvtest-basic-ssh",
+   "engine": "kvtest",
+   "scenario": "basic",
+   "deploy": "ssh",
+   "supported": false,
+   "fixture": null,
+   "reason": "kvtest basic runner 尚未实现（Q16：P6 用新架构补齐；二进制原生支持 mode=basic）"
+  }
+ ]
+}

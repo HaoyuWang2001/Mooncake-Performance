@@ -7823,7 +7823,7 @@ def _page_html(title, subtitle, body_html, data_json, echarts_js, data_js_path,
 
 # ---------------------------------------------------------------------------
 # 页面 body 模板：basic / pipeline 两套独立模板 + 共享片段
-#   需求：docs/spec/report/REQUIREMENTS.md（做什么）
+#   需求：webui/tests/registry.json（做什么）
 #   规范：.opencode/skills/report-design/SKILL.md（UI 怎么做）
 #   JS 单份共享（_APP_JS 内按 D.meta.mode 分支）；body 按 meta.mode 二选一。
 #   新增区块：先抽 _SEC_<NAME>，再在两个模板中显式引用。

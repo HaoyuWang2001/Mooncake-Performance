@@ -67,14 +67,16 @@ def test_tooltip_shows_visible_global_rows():
     assert "if(!globShown[L[0]]) return;" in src
 
 
-def test_skill_and_requirements_document_exception():
+def test_skill_and_registry_document_exception():
     skill = open(os.path.join(ROOT, ".opencode", "skills", "report-design",
                               "SKILL.md"), encoding="utf-8").read()
     assert "全局统计横线仅存在于端到端时延图" in skill
-    req = open(os.path.join(ROOT, "docs", "spec", "report",
-                            "REQUIREMENTS.md"), encoding="utf-8").read()
-    assert "R-LAT-20" in req and "全局统计横线" in req
-    assert "DR-52" in req
+    import json as _json
+    reg = _json.load(open(os.path.join(ROOT, "webui", "tests", "registry.json"),
+                          encoding="utf-8"))
+    by_id = {r["id"]: r for r in reg["rules"]}
+    for rid in ("E-39", "E-40", "E-41", "E-42", "E-43"):
+        assert "全局横线" in by_id[rid]["desc"], rid
 
 
 def test_global_line_values_equal_role_summary(tmp_path):

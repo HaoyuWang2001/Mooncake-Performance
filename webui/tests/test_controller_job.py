@@ -68,8 +68,8 @@ def _job(d, instances, out=None):
             "instances": instances}
 
 
-def test_partial_reduce_defers_tails_and_keeps_instances(tmp_path,
-                                                         fake_sketch):
+def test_partial_reduce_defers_tails_and_keeps_instances_via_controller_job(
+        tmp_path, fake_sketch):
     d = str(tmp_path)
     insts = [
         _instance(d, 0, "writer", [1.0, 2.0, 3.0], "upsert_from"),
