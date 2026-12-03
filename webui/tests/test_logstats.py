@@ -317,7 +317,7 @@ def test_summaries_not_starved_by_meta_lines(tmp_path):
     assert sum(int(p.get("bytes", 0)) for p in sums) == 600
 
 
-def test_top_n_zero_does_not_crash(tmp_path):
+def test_top_n_zero_does_not_crash_in_logstats(tmp_path):
     """--top-n 0 曾被当成容量 0 的堆，slowest[0] 直接 IndexError。"""
     st = ls.compute_stats(_write(
         tmp_path, "RESULT\t2026-11-12 10:00:01.000000\tput\tk1\t1.0\tOK\n"),

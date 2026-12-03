@@ -1,4 +1,102 @@
-[
-  {"name": "kvtest_pipeline_dual_30s",
-   "config": "configs/local/kvtest_pipeline_dual_30s.json"}
-]
+{
+ "version": 1,
+ "note": "E2E 格矩阵（Q9/Q17/Q19/Q24）：每格一个 run，checks 只读产物。substrate: k8s-lab=WebUI API+lab（只门控）；mock=本地 mock 集群（真实 ssh/scp+客户端）；contract-only=真机验证走阶段边界。csv_header: basic|pipeline|kvtest（P2 后 python pipeline 切到 kvtest）。unified_artifacts: reduced.json/instances 是否是本格的既有契约（python 在 P2 前为 false）。",
+ "cells": [
+  {
+   "id": "python-basic-k8s",
+   "engine": "python",
+   "scenario": "basic",
+   "deploy": "k8s",
+   "substrate": "k8s-lab",
+   "supported": true,
+   "config": "webui/tests/e2e/configs/basic_get_smoke.json",
+   "csv_header": "basic",
+   "unified_artifacts": false,
+   "reason": ""
+  },
+  {
+   "id": "python-basic-ssh",
+   "engine": "python",
+   "scenario": "basic",
+   "deploy": "ssh",
+   "substrate": "mock",
+   "supported": true,
+   "config": "mock/smoke/put.json",
+   "csv_header": "basic",
+   "unified_artifacts": false,
+   "reason": ""
+  },
+  {
+   "id": "python-pipeline-k8s",
+   "engine": "python",
+   "scenario": "pipeline",
+   "deploy": "k8s",
+   "substrate": "k8s-lab",
+   "supported": true,
+   "config": "webui/tests/e2e/configs/pipeline_put_get_smoke.json",
+   "csv_header": "pipeline",
+   "unified_artifacts": false,
+   "reason": ""
+  },
+  {
+   "id": "python-pipeline-ssh",
+   "engine": "python",
+   "scenario": "pipeline",
+   "deploy": "ssh",
+   "substrate": "mock",
+   "supported": true,
+   "config": "webui/tests/e2e/configs/mock_pipeline_smoke.json",
+   "csv_header": "pipeline",
+   "unified_artifacts": false,
+   "reason": ""
+  },
+  {
+   "id": "kvtest-pipeline-k8s",
+   "engine": "kvtest",
+   "scenario": "pipeline",
+   "deploy": "k8s",
+   "substrate": "k8s-lab",
+   "supported": true,
+   "config": "webui/tests/e2e/configs/kvtest_pipeline_smoke.json",
+   "csv_header": "kvtest",
+   "unified_artifacts": true,
+   "reason": ""
+  },
+  {
+   "id": "kvtest-pipeline-ssh",
+   "engine": "kvtest",
+   "scenario": "pipeline",
+   "deploy": "ssh",
+   "substrate": "contract-only",
+   "supported": false,
+   "config": null,
+   "csv_header": "kvtest",
+   "unified_artifacts": true,
+   "reason": "ssh 集群已退役（Q19）：日常由格契约测试覆盖，真机 ssh 验证走阶段边界"
+  },
+  {
+   "id": "kvtest-basic-k8s",
+   "engine": "kvtest",
+   "scenario": "basic",
+   "deploy": "k8s",
+   "substrate": "contract-only",
+   "supported": false,
+   "config": null,
+   "csv_header": "basic",
+   "unified_artifacts": true,
+   "reason": "kvtest basic runner 尚未实现（Q16：P6 用新架构补齐）"
+  },
+  {
+   "id": "kvtest-basic-ssh",
+   "engine": "kvtest",
+   "scenario": "basic",
+   "deploy": "ssh",
+   "substrate": "contract-only",
+   "supported": false,
+   "config": null,
+   "csv_header": "basic",
+   "unified_artifacts": true,
+   "reason": "kvtest basic runner 尚未实现（Q16：P6 用新架构补齐）"
+  }
+ ]
+}

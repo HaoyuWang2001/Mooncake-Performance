@@ -233,8 +233,8 @@ def test_pod_map_reads_summary_in_place(tmp_path, fake_sketch):
 
 # ------------------------------------------------------- controller partial
 
-def test_partial_reduce_defers_tails_and_keeps_instances(tmp_path,
-                                                         fake_sketch):
+def test_partial_reduce_defers_tails_and_keeps_instances_from_map_products(
+        tmp_path, fake_sketch):
     d = str(tmp_path)
     prods = [_map(d, 0, "writer", [1.0, 2.0, 3.0]),
              _map(d, 1, "writer", [4.0, 5.0]),

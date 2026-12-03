@@ -38,10 +38,6 @@
    "report"
   ],
   [
-   "scripts/kvtest_controller_job.py",
-   "kvtest"
-  ],
-  [
    "scripts/remove_service.py",
    "kvtest"
   ],
@@ -124,6 +120,38 @@
   [
    "configs/_trace_trees/",
    "report"
+  ],
+  [
+   "configs/basic/",
+   "benchmark"
+  ],
+  [
+   "configs/pipeline/",
+   "benchmark"
+  ],
+  [
+   "configs/_k8s/",
+   "benchmark"
+  ],
+  [
+   "configs/_ssh/",
+   "benchmark"
+  ],
+  [
+   "configs/",
+   "benchmark"
+  ],
+  [
+   "k8s-deployment/",
+   "benchmark"
+  ],
+  [
+   "webui/tests/e2e/",
+   "benchmark"
+  ],
+  [
+   "webui/tests/cells/",
+   "benchmark"
   ]
  ],
  "rules": [
@@ -2809,7 +2837,7 @@
    "req": "",
    "unit": [
     "test_topn_is_bounded",
-    "test_top_n_zero_does_not_crash"
+    "test_top_n_zero_does_not_crash_in_logstats"
    ],
    "e2e": []
   },
@@ -3194,10 +3222,10 @@
   {
    "id": "E-44",
    "module": "report",
-   "desc": "验证全局横线例外已登记到需求文档",
+   "desc": "验证全局横线例外已登记到 report-design skill 与 registry",
    "req": "",
    "unit": [
-    "test_skill_and_requirements_document_exception"
+    "test_skill_and_registry_document_exception"
    ],
    "e2e": []
   },
@@ -3594,7 +3622,8 @@
    "desc": "验证 trace reduce 块字段/秒桶/每组 Top-K 与 glog 索引",
    "req": "",
    "unit": [
-    "test_reduce_trace_block_and_sources"
+    "test_reduce_trace_block_and_sources",
+    "test_top_n_zero_does_not_crash_in_tracestats"
    ],
    "e2e": []
   },
@@ -4025,7 +4054,7 @@
    "desc": "验证 partial reduce 延后 digest 尾部且保留实例",
    "req": "",
    "unit": [
-    "test_partial_reduce_defers_tails_and_keeps_instances"
+    "test_partial_reduce_defers_tails_and_keeps_instances_from_map_products"
    ],
    "e2e": []
   },
@@ -5438,7 +5467,7 @@
    "desc": "验证 controller 侧 kvtest 部分归约延迟尾部",
    "req": "",
    "unit": [
-    "test_partial_reduce_defers_tails_and_keeps_instances"
+    "test_partial_reduce_defers_tails_and_keeps_instances_via_controller_job"
    ],
    "e2e": []
   },
@@ -7518,6 +7547,152 @@
    "unit": [
     "test_ssh_env_sets_tent_rpc_hostname",
     "test_k8s_env_sets_tent_rpc_hostname"
+   ],
+   "e2e": []
+  },
+  {
+   "id": "E-447",
+   "module": "benchmark",
+   "desc": "架构边界：目标包布局 + 唯一格注册表（8 格，supported/unsupported 显式）",
+   "req": "",
+   "unit": [
+    "test_architecture_package_layout"
+   ],
+   "e2e": []
+  },
+  {
+   "id": "E-448",
+   "module": "benchmark",
+   "desc": "架构边界：导入方向（engines/scenarios/deployments/core 互不越界）",
+   "req": "",
+   "unit": [
+    "test_architecture_import_boundaries"
+   ],
+   "e2e": []
+  },
+  {
+   "id": "E-449",
+   "module": "benchmark",
+   "desc": "架构边界：变体名出现行数只减不增（棘轮）",
+   "req": "",
+   "unit": [
+    "test_architecture_census_ratchet"
+   ],
+   "e2e": []
+  },
+  {
+   "id": "E-450",
+   "module": "benchmark",
+   "desc": "架构边界：包内不得出现他维度变体名",
+   "req": "",
+   "unit": [
+    "test_architecture_census_package_zero"
+   ],
+   "e2e": []
+  },
+  {
+   "id": "E-451",
+   "module": "report",
+   "desc": "架构边界：渲染层对 engine 只允许一次透传读取，禁止分叉",
+   "req": "",
+   "unit": [
+    "test_report_no_engine_comparison"
+   ],
+   "e2e": []
+  },
+  {
+   "id": "E-452",
+   "module": "report",
+   "desc": "架构边界：报表模板恰好 basic/pipeline 两份，与部署无关",
+   "req": "",
+   "unit": [
+    "test_report_templates_exactly_two"
+   ],
+   "e2e": []
+  },
+  {
+   "id": "E-453",
+   "module": "benchmark",
+   "desc": "格矩阵：8 格齐全、三维一致、unsupported 显式",
+   "req": "",
+   "unit": [
+    "test_cell_declaration_is_consistent",
+    "test_cell_set_is_the_complete_2x2x2"
+   ],
+   "e2e": []
+  },
+  {
+   "id": "E-454",
+   "module": "benchmark",
+   "desc": "格 map 产物：两引擎同一 stats.json schema",
+   "req": "",
+   "unit": [
+    "test_cell_map_product_schema"
+   ],
+   "e2e": []
+  },
+  {
+   "id": "E-455",
+   "module": "benchmark",
+   "desc": "格统一产物契约：csvstats/partial/finalize/reduced/报表",
+   "req": "",
+   "unit": [
+    "test_cell_unified_artifacts"
+   ],
+   "e2e": []
+  },
+  {
+   "id": "E-456",
+   "module": "report",
+   "desc": "格报表身份：场景（basic/pipeline）+ 单元身份",
+   "req": "",
+   "unit": [
+    "test_cell_report_identity"
+   ],
+   "e2e": []
+  },
+  {
+   "id": "E-457",
+   "module": "report",
+   "desc": "格报表 golden：合成夹具逐字节（引擎无关）",
+   "req": "",
+   "unit": [
+    "test_cell_report_golden"
+   ],
+   "e2e": []
+  },
+  {
+   "id": "E-458",
+   "module": "report",
+   "desc": "格 CSV 表头：由场景决定、跨引擎共享",
+   "req": "",
+   "unit": [
+    "test_cell_csv_header"
+   ],
+   "e2e": []
+  },
+  {
+   "id": "E-459",
+   "module": "benchmark",
+   "desc": "格测试自检：断言/golden/表头非空转（门槛⑤）",
+   "req": "",
+   "unit": [
+    "test_stats_schema_rejects_empty_products",
+    "test_unified_contract_rejects_hist_only_and_missing_instances",
+    "test_golden_compare_detects_drift",
+    "test_csv_headers_are_scenario_specific"
+   ],
+   "e2e": []
+  },
+  {
+   "id": "E-460",
+   "module": "utils",
+   "desc": "关切格推导：改动路径 → 格选择（只多选不漏选）",
+   "req": "",
+   "unit": [
+    "test_engine_module_selects_four_cells",
+    "test_scenario_and_deploy_modules_select_dimension_terms",
+    "test_core_and_legacy_paths_select_all_cells"
    ],
    "e2e": []
   }

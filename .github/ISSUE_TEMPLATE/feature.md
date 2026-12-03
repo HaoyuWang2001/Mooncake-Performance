@@ -9,7 +9,7 @@ assignees: ""
 ## 背景 / 动机
 
 <!-- 为什么现在要做？解决什么问题？不做会怎样？ -->
-<!-- 若有冻结需求文档，引用 docs/spec/... 的章节号 -->
+<!-- 若有冻结规则/需求，引用对应 issue 编号或 registry.json 的规则 ID -->
 
 ## 目标与验收标准
 
@@ -40,7 +40,7 @@ assignees: ""
 ## 设计要点
 
 <!-- 关键数据结构、状态机、目录/文件落点；与现有设计规范冲突时在此显式说明 -->
-<!-- report 类改动需对照 docs/spec/report/REQUIREMENTS.md 与 report-design skill -->
+<!-- report 类改动需对照 webui/tests/registry.json 与 report-design skill -->
 
 ## 测试计划
 

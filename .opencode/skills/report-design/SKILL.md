@@ -1,12 +1,12 @@
 ---
 name: report-design
-description: Use when editing, reviewing, or adding any UI in scripts/report.py's generated pages (report.html basic/pipeline templates, overview.html). The requirements doc (docs/spec/report/REQUIREMENTS.md) says WHAT the report must contain; this skill says HOW the UI must look and behave — tokens, layout, colors, interactions, wording, template architecture, and a do/don't checklist distilled from the project's design decisions.
+description: Use when editing, reviewing, or adding any UI in scripts/report.py's generated pages (report.html basic/pipeline templates, overview.html). The rule registry (webui/tests/registry.json) and GitHub issues say WHAT the report must contain; this skill says HOW the UI must look and behave — tokens, layout, colors, interactions, wording, template architecture, and a do/don't checklist distilled from the project's design decisions.
 ---
 
 # 报表 UI 设计规范（report.html / overview.html）
 
-需求文档（`docs/spec/report/REQUIREMENTS.md`）描述**做什么**；本文件规范**怎么做 UI**（配色、布局、交互、文案、模板结构）。
-两者冲突时：功能范围以需求文档为准，视觉与交互形态以本文件为准。
+规则登记表（`webui/tests/registry.json`）与 GitHub issues 描述**做什么**；本文件规范**怎么做 UI**（配色、布局、交互、文案、模板结构）。
+两者冲突时：功能范围以 `webui/tests/registry.json` 与 GitHub issues 为准，视觉与交互形态以本文件为准。
 
 > **本 skill 是活规范**：每次对话中新确认的 UI 约束必须同步补入本文件；
 > 后续任何 UI 更改必须严格遵循本文件。违反规范即缺陷。

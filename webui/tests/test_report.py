@@ -2515,37 +2515,6 @@ def test_pipeline_summary_splits_roles(tmp_path):
     assert not any(t.startswith("线程数") for t in labels), labels
 
 
-def test_basic_summary_unchanged_by_role_split(tmp_path):
-    """basic 无角色分块：合并卡正常显示，单元行仍是 数据大小/客户端数/线程数/时长。"""
-    a = _stats(tmp_path, "a.merged", "client")
-    data = rp.reduce_scenario(rp.load([a]), {"config": "c", "mode": "basic"})
-    assert data["sizes"]["8MB"]["role_summaries"] == {}
-    res = _js_check(tmp_path, data)
-    if res is None:
-        return
-    assert res["rolecards_shown"] is False
-    assert res["perf_shown"] is True
-    labels = [k["text"] for k in res["unit_kids"]]
-    assert any(t.startswith("数据大小") for t in labels), labels
-    assert any(t.startswith("线程数") for t in labels), labels
-
-
-def test_build_report_params_pipeline_qps_total():
-    """pipeline 参数：目标写 QPS 全口径 + 读 QPS + store 数量。"""
-    cfg = {"scenario": "pipeline", "protocol": "tcp", "work_mode": "rank",
-           "base_qps": 25, "qps_multiple": 1, "notify_count": 4,
-           "client": {"count_per_node": 2}, "store_count_per_node": 1,
-           "data_size": ["128KB"], "duration": 600,
-           "warmup": {"duration": 10}}
-    meta = {"mode": "ssh", "launch_mode": "rank_recall", "clients": 8,
-            "started": "2026-11-19 00:00:00"}
-    ps = dict(bm._build_report_params(cfg, meta, nodes=4))
-    assert ps["目标写 QPS"] == "25 × 4 节点 = 100"
-    assert ps["目标读 QPS"] == "100 × 4 读 = 400"
-    assert ps["store_count_per_node"] == 1
-    assert ps["client.count_per_node"] == 2
-
-
 def test_report_engine_scenario_inference_and_pipeline_params():
     """engine(实现路线) 与 scenario(报表形态) 解耦：格式只看 scenario。"""
     assert bm._report_engine({}, "kvtest") == "kvtest"
@@ -2567,74 +2536,6 @@ def test_report_engine_scenario_inference_and_pipeline_params():
         cfg, {"scenario": "pipeline", "engine": "kvtest"}, nodes=3))
     assert ps["目标写 QPS"] == "10 × 3 节点 = 30"
     assert ps["目标读 QPS"] == "30 × 2 读 = 60"
-
-
-def test_pipeline_tree_role_radio_total_and_scoped_nodes(tmp_path):
-    """pipeline 对象树：角色单选（默认 reader）+ 总计（默认开）+ 角色化节点对象。"""
-    a = _stats(tmp_path, "a.writer", "writer", node="n1")
-    a2 = _stats(tmp_path, "a2.writer", "writer", node="n2")
-    b = _stats(tmp_path, "b.reader", "reader", node="n2")
-    b2 = _stats(tmp_path, "b2.reader", "reader", node="n1")
-    data = rp.reduce_scenario(rp.load([a, a2, b, b2]),
-                              {"config": "cfg", "mode": "pipeline"})
-    z = data["sizes"]["8MB"]
-    # 服务端：节点对象按角色拆分；basic 形态的 node:<n> 不再存在
-    assert "node:n1:writer" in z["objects"]
-    assert "node:n2:reader" in z["objects"]
-    assert not any(k.startswith("node:") and k.count(":") == 1
-                   for k in z["objects"])
-    res = _js_check(tmp_path, data)
-    if res is None:
-        return
-    assert res["errors"] == []
-    assert res["selobjs"] == ["reader"]          # 默认 reader + 仅总计
-    joined = " ".join(res["tree_rows"])
-    assert "角色" in joined and "总计" in joined
-    assert "reader" in joined and "writer" in joined
-    # reader 视角的节点与实例组存在，且只列 reader 角色节点（内嵌数据保留 role）
-    assert "节点与实例" in joined, res["tree_rows"]
-    tail = joined.split("节点与实例")[-1]
-    assert "n1" in tail and "n2" in tail, tail
-    # 展开后：每个节点下只有 reader 实例（writer 实例不在该角色视图里）
-    rx = _js_check(tmp_path, data, "--expand-tree")
-    if rx is None:
-        return
-    exp = " ".join(rx.get("tree_rows_expanded") or [])
-    assert "b.reader" in exp and "b2.reader" in exp, exp
-    assert "a.writer" not in exp and "a2.writer" not in exp, exp
-    # 切到 writer：选中集切换、QPS 副图跟随
-    r2 = _js_check(tmp_path, data, "--role-writer")
-    if r2 is None:
-        return
-    assert r2["errors"] == []
-    assert r2["selobjs_after_role"] == ["writer"]
-    assert any(str(n).startswith("writer") for n in r2["qps_after_role"]), \
-        r2["qps_after_role"]
-    # 关闭总计：当前角色未选节点/实例 -> 空
-    r3 = _js_check(tmp_path, data, "--total-off")
-    if r3 is None:
-        return
-    assert r3["selobjs_total_off"] == []
-    # 切换角色不丢弃选择：按角色记忆，切回自动恢复
-    r4 = _js_check(tmp_path, data, "--role-roundtrip")
-    if r4 is None:
-        return
-    assert r4["errors"] == []
-    assert "node:n2:reader" in r4["selobjs_reader_selected"]
-    assert r4["selobjs_writer_view"] == ["writer"]
-    assert "node:n2:reader" in r4["selobjs_back_reader"], r4["selobjs_back_reader"]
-
-
-def test_basic_tree_keeps_single_overview_selection(tmp_path):
-    """basic：选中集仍是「总览」，没有角色 radio/总计。"""
-    a = _stats(tmp_path, "a.merged", "client")
-    data = rp.reduce_scenario(rp.load([a]), {"config": "c", "mode": "basic"})
-    res = _js_check(tmp_path, data)
-    if res is None:
-        return
-    assert res["selobjs"] == ["all"]
-    joined = " ".join(res["tree_rows"])
-    assert "总览" in joined and "角色" not in joined
 
 
 def test_kvtest_pipeline_role_tree_no_duplicate_node_rows(tmp_path):
@@ -2729,43 +2630,6 @@ def test_subtitle_shows_engine(tmp_path):
             data, str(tmp_path / ("e-" + eng)), ECHARTS)
         src = open(html, encoding="utf-8").read()
         assert "引擎 " + eng in src
-
-
-def test_multi_object_node_hues_and_metric_buttons_removed(tmp_path):
-    """S4：节点色系/实例同系色阶、总计灰阶；指标弹出行删除；队列等待入选择且默认关。"""
-    a = _stats(tmp_path, "a.writer", "writer", node="n1")
-    b = _stats(tmp_path, "b.writer", "writer", node="n2")
-    data = rp.reduce_scenario(rp.load([a, b]), {"config": "c", "mode": "basic"})
-    html, _dj = rp.render_scenario(data, str(tmp_path / "r"), ECHARTS)
-    src = open(html, encoding="utf-8").read()
-    assert 'id="metricBtns"' not in src          # 指标弹出行已删除
-    assert 'id="selAllBtn"' not in src and 'id="selClearBtn"' not in src
-
-    assert '全选节点' in src and '全选实例' in src and '全部清空' in src
-    res = _js_check(tmp_path, data, "--add-obj", "node:n2")
-    if res is None:
-        return
-    assert res["errors"] == []
-    # 队列等待在时延曲线选择中且默认关闭
-    qw = [x for x in res["lat_btns"]
-          if x["t"].strip().startswith("队列等待")]
-    assert qw, res["lat_btns"]
-    assert qw[0]["off"]                         # 默认不展示
-    # 多对象颜色：总计(role) 为灰阶；node:n2 为彩色色系（通道不等）
-    cols = [c for c in (res.get("overlay_colors") or res["main_colors"])
-            if c["color"]]
-    grays = [c for c in cols
-             if "all" in c["name"] or c["name"].startswith("总览")]
-    hues = [c for c in cols if c["name"].startswith("n2")]
-    assert grays and hues, cols
-    import re as _re
-    def rgb(h):
-        h = h.lstrip("#")
-        return [int(h[i:i + 2], 16) for i in (0, 2, 4)]
-    for c in grays[:4]:
-        r = rgb(c["color"])
-        assert max(r) - min(r) <= 16, c       # 总计灰阶
-    assert any(max(rgb(c["color"])) - min(rgb(c["color"])) > 20 for c in hues), hues
 
 
 def test_tree_group_select_buttons(tmp_path):

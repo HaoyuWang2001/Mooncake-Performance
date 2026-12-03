@@ -1,0 +1,169 @@
+{
+ "phase": "P0",
+ "created": "2026-12-03 20:56:50",
+ "sandbox_head": "6833d13",
+ "worktree_head": "28703cb",
+ "note": "真机基线留 lab 本地；仓库只存路径 + sha256。k8s 格在沙箱 outputs，mock 格在工作树 outputs。",
+ "e2e": "51 passed / 69 skipped / 0 failed（pytest -m e2e）",
+ "cells": {
+  "python-basic-k8s": {
+   "config": "basic_get_smoke",
+   "run_dir": "/home/haoyu/Mooncake-Sandbox/mp/outputs/20261203-2048",
+   "unit_dir": "/home/haoyu/Mooncake-Sandbox/mp/outputs/20261203-2048/logs/basic_get_smoke/report/c1_t1_128KB",
+   "artifacts": {
+    "benchmark_log": {
+     "path": "/home/haoyu/Mooncake-Sandbox/mp/outputs/20261203-2048/benchmark.log",
+     "sha256": "8483e64e9eba1f84b998823340f73b29311620585187f78221227f95ce427489"
+    },
+    "detail_csv": {
+     "path": "/home/haoyu/Mooncake-Sandbox/mp/outputs/20261203-2048/benchmark_detail.csv",
+     "sha256": "31a65760e05def3d96b5be0385c8f15222557f16381080f4d7dd25c391a11e46"
+    },
+    "cfg_csv": {
+     "path": "/home/haoyu/Mooncake-Sandbox/mp/outputs/20261203-2048/basic_get_smoke.csv",
+     "sha256": "31a65760e05def3d96b5be0385c8f15222557f16381080f4d7dd25c391a11e46"
+    },
+    "report.html": {
+     "path": "/home/haoyu/Mooncake-Sandbox/mp/outputs/20261203-2048/logs/basic_get_smoke/report/c1_t1_128KB/report.html",
+     "sha256": "6981b434c260a628cf1a928947b29c6031949779f19942ad3d45656404b46e58"
+    },
+    "data.js": {
+     "path": "/home/haoyu/Mooncake-Sandbox/mp/outputs/20261203-2048/logs/basic_get_smoke/report/c1_t1_128KB/data.js",
+     "sha256": "2b8eef92f696c15d12c9b93503f158819924b9efa2d191533e14f62eee6eadb3"
+    },
+    "meta.json": {
+     "path": "/home/haoyu/Mooncake-Sandbox/mp/outputs/20261203-2048/logs/basic_get_smoke/report/c1_t1_128KB/meta.json",
+     "sha256": "fc7ec10681486c1d8c77e01b087d7d592a6ba2b6dc30543153ef0139ce306105"
+    }
+   }
+  },
+  "python-pipeline-k8s": {
+   "config": "pipeline_put_get_smoke",
+   "run_dir": "/home/haoyu/Mooncake-Sandbox/mp/outputs/20261203-2051",
+   "unit_dir": "/home/haoyu/Mooncake-Sandbox/mp/outputs/20261203-2051/logs/pipeline_put_get_smoke/report/128KB",
+   "artifacts": {
+    "benchmark_log": {
+     "path": "/home/haoyu/Mooncake-Sandbox/mp/outputs/20261203-2051/benchmark.log",
+     "sha256": "680c4d9eb17844a0cdd4f04fc63715433f15c192b3b8d23414ba8a4693b907cb"
+    },
+    "detail_csv": {
+     "path": "/home/haoyu/Mooncake-Sandbox/mp/outputs/20261203-2051/benchmark_detail.csv",
+     "sha256": "56be039ac14772dc3013461ea2d05b8f40cefc47346083833592720db06f18e1"
+    },
+    "cfg_csv": {
+     "path": "/home/haoyu/Mooncake-Sandbox/mp/outputs/20261203-2051/pipeline_put_get_smoke.csv",
+     "sha256": "f3b21bfad7473127bce3cdedb60e08722e19783c3fd2a04b94326c2cd978a34f"
+    },
+    "report.html": {
+     "path": "/home/haoyu/Mooncake-Sandbox/mp/outputs/20261203-2051/logs/pipeline_put_get_smoke/report/128KB/report.html",
+     "sha256": "fc4dd9dfde7d5a406eb6d47fed69af819f97bf34325fc7ec96ae5bea14643ca1"
+    },
+    "data.js": {
+     "path": "/home/haoyu/Mooncake-Sandbox/mp/outputs/20261203-2051/logs/pipeline_put_get_smoke/report/128KB/data.js",
+     "sha256": "9ed41fe2274af5820a49ea7aaef12c2aa89088403189d002bc228cb13abd170b"
+    },
+    "meta.json": {
+     "path": "/home/haoyu/Mooncake-Sandbox/mp/outputs/20261203-2051/logs/pipeline_put_get_smoke/report/128KB/meta.json",
+     "sha256": "17a5f10eaf9fa043802bd07921faef776f12d501e1acc5f122333f2ed1d9e20c"
+    }
+   }
+  },
+  "kvtest-pipeline-k8s": {
+   "config": "kvtest_pipeline_smoke",
+   "run_dir": "/home/haoyu/Mooncake-Sandbox/mp/outputs/20261203-2055",
+   "unit_dir": "/home/haoyu/Mooncake-Sandbox/mp/outputs/20261203-2055/logs/kvtest_pipeline_smoke/report/8KB",
+   "artifacts": {
+    "benchmark_log": {
+     "path": "/home/haoyu/Mooncake-Sandbox/mp/outputs/20261203-2055/benchmark.log",
+     "sha256": "fb9d735e883eae51c18ec5d837ee9ca3f4487baedb30dea40bc89fbec29674d7"
+    },
+    "detail_csv": {
+     "path": "/home/haoyu/Mooncake-Sandbox/mp/outputs/20261203-2055/benchmark_detail.csv",
+     "sha256": "da687a197932e0cb7a9479a54a5a4bc5ab6a41aebc33662195507fe207a7ee17"
+    },
+    "cfg_csv": {
+     "path": "/home/haoyu/Mooncake-Sandbox/mp/outputs/20261203-2055/kvtest_pipeline_smoke.csv",
+     "sha256": "05d9841eaa571554a44c0cf8b9f720dede80b7c153689ea527b280891344c39d"
+    },
+    "report.html": {
+     "path": "/home/haoyu/Mooncake-Sandbox/mp/outputs/20261203-2055/logs/kvtest_pipeline_smoke/report/8KB/report.html",
+     "sha256": "3e09b1d58c0641bff9bc93fa59985e7d6023004bc4901f5cf1e80bc2ce52bfb9"
+    },
+    "data.js": {
+     "path": "/home/haoyu/Mooncake-Sandbox/mp/outputs/20261203-2055/logs/kvtest_pipeline_smoke/report/8KB/data.js",
+     "sha256": "0ab34082d4574c8c6b7eaf24291ab1286b6a04fb0ac89c2477bf804448e3a586"
+    },
+    "meta.json": {
+     "path": "/home/haoyu/Mooncake-Sandbox/mp/outputs/20261203-2055/logs/kvtest_pipeline_smoke/report/8KB/meta.json",
+     "sha256": "a8e33cc329fe55f6564c2f237c190cdfac19c50afe317cc98ac5d066efccbc8c"
+    },
+    "reduced.json": {
+     "path": "/home/haoyu/Mooncake-Sandbox/mp/outputs/20261203-2055/logs/kvtest_pipeline_smoke/report/8KB/reduced.json",
+     "sha256": "ec85c08a66b9f254aa87371f0ea27193f14d8cf9d0fb828859c20827427640a7"
+    }
+   }
+  },
+  "python-basic-ssh": {
+   "config": "put",
+   "run_dir": "/home/haoyu/Mooncake-Performance-wt/5-p0-hygiene/outputs/20261203-2050",
+   "unit_dir": "/home/haoyu/Mooncake-Performance-wt/5-p0-hygiene/outputs/20261203-2050/logs/put/report/c1_t2_64KB",
+   "artifacts": {
+    "benchmark_log": {
+     "path": "/home/haoyu/Mooncake-Performance-wt/5-p0-hygiene/outputs/20261203-2050/benchmark.log",
+     "sha256": "feb548af3f2cd2c2cefabce65be1b34977d8bad97f877840624f8e9e349ce063"
+    },
+    "detail_csv": {
+     "path": "/home/haoyu/Mooncake-Performance-wt/5-p0-hygiene/outputs/20261203-2050/benchmark_detail.csv",
+     "sha256": "141f03b97f017854ebd8944bd0eea79b261650eb1e5a1586d38e99073065d2cc"
+    },
+    "cfg_csv": {
+     "path": "/home/haoyu/Mooncake-Performance-wt/5-p0-hygiene/outputs/20261203-2050/put.csv",
+     "sha256": "141f03b97f017854ebd8944bd0eea79b261650eb1e5a1586d38e99073065d2cc"
+    },
+    "report.html": {
+     "path": "/home/haoyu/Mooncake-Performance-wt/5-p0-hygiene/outputs/20261203-2050/logs/put/report/c1_t2_64KB/report.html",
+     "sha256": "5d112b2bb0eb2104eef8035d65d0467919e9409405c10dc90d55588c5706f456"
+    },
+    "data.js": {
+     "path": "/home/haoyu/Mooncake-Performance-wt/5-p0-hygiene/outputs/20261203-2050/logs/put/report/c1_t2_64KB/data.js",
+     "sha256": "576030885290c67f71558d650044bbaf1d56585714ddd899e19ea79cb7b6cf78"
+    },
+    "meta.json": {
+     "path": "/home/haoyu/Mooncake-Performance-wt/5-p0-hygiene/outputs/20261203-2050/logs/put/report/c1_t2_64KB/meta.json",
+     "sha256": "c133dbdaf841f78f856d3c5fcf58a75a6d8cc226ea6851bde83fb1272cecd49a"
+    }
+   }
+  },
+  "python-pipeline-ssh": {
+   "config": "mock_pipeline_smoke",
+   "run_dir": "/home/haoyu/Mooncake-Performance-wt/5-p0-hygiene/outputs/20261203-2054",
+   "unit_dir": "/home/haoyu/Mooncake-Performance-wt/5-p0-hygiene/outputs/20261203-2054/logs/mock_pipeline_smoke/report/64KB",
+   "artifacts": {
+    "benchmark_log": {
+     "path": "/home/haoyu/Mooncake-Performance-wt/5-p0-hygiene/outputs/20261203-2054/benchmark.log",
+     "sha256": "3e51110d80b036a3a996476b203d24de5e1ef44e43e82d26758cb24378904c5b"
+    },
+    "detail_csv": {
+     "path": "/home/haoyu/Mooncake-Performance-wt/5-p0-hygiene/outputs/20261203-2054/benchmark_detail.csv",
+     "sha256": "d4715a78b20e6f418860ca480fa6b95e2104c38e2c4d9fc0cfca7d17a44d21e4"
+    },
+    "cfg_csv": {
+     "path": "/home/haoyu/Mooncake-Performance-wt/5-p0-hygiene/outputs/20261203-2054/mock_pipeline_smoke.csv",
+     "sha256": "c86bce32959ea1758d817b57db2f9574acb2eff9de14cf1e5d14f716ed426b51"
+    },
+    "report.html": {
+     "path": "/home/haoyu/Mooncake-Performance-wt/5-p0-hygiene/outputs/20261203-2054/logs/mock_pipeline_smoke/report/64KB/report.html",
+     "sha256": "1203ac490cdbe2f36dad9397218c87ff0d3cb82708a12839de2e5f819e38ddcd"
+    },
+    "data.js": {
+     "path": "/home/haoyu/Mooncake-Performance-wt/5-p0-hygiene/outputs/20261203-2054/logs/mock_pipeline_smoke/report/64KB/data.js",
+     "sha256": "5d28cf50f1f3c3e30dce51bb5ce29e3c4b8f2bdeb0c58a42ed962266d04beaa2"
+    },
+    "meta.json": {
+     "path": "/home/haoyu/Mooncake-Performance-wt/5-p0-hygiene/outputs/20261203-2054/logs/mock_pipeline_smoke/report/64KB/meta.json",
+     "sha256": "bb76540ef1baddcff6504896370147f743c1ebff18e6ff359da9dc1531005ea7"
+    }
+   }
+  }
+ }
+}

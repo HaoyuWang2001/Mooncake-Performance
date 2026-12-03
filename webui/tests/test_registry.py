@@ -27,10 +27,14 @@ def _registry():
 
 def _all_test_names():
     names = set()
-    for p in os.listdir(_HERE):
-        if not p.startswith("test_") or not p.endswith(".py"):
-            continue
-        src = open(os.path.join(_HERE, p), encoding="utf-8").read()
+    files = [os.path.join(_HERE, p) for p in os.listdir(_HERE)
+             if p.startswith("test_") and p.endswith(".py")]
+    cells = os.path.join(_HERE, "cells")
+    if os.path.isdir(cells):
+        files += [os.path.join(cells, p) for p in os.listdir(cells)
+                  if p.startswith("test_") and p.endswith(".py")]
+    for path in files:
+        src = open(path, encoding="utf-8").read()
         names |= set(re.findall(r"^def (test_[a-z0-9_]+)\(", src, re.M))
     return names
 
@@ -86,8 +90,11 @@ def test_module_paths_cover_sources():
 
 def _prefix_exists(prefix):
     prefix = prefix.replace(os.sep, "/").rstrip("/")
-    head = prefix.split("/")[0]
-    base = os.path.join(ROOT, head)
+    full = os.path.join(ROOT, prefix)
     if prefix.endswith(".py") or prefix.endswith(".sh"):
-        return os.path.isfile(os.path.join(ROOT, prefix)) or os.path.isdir(base)
-    return os.path.isdir(base)
+        return os.path.isfile(full)
+    if os.path.isdir(full):
+        return True
+    # 允许有意的前缀写法（如 "scripts/run_"），但文件类条目必须是真实文件
+    head = prefix.split("/")[0]
+    return os.path.isdir(os.path.join(ROOT, head))

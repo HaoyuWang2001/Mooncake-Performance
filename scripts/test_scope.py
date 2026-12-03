@@ -44,6 +44,37 @@ def _changed(since):
     return [p for p in (out + "\n" + untracked).splitlines() if p.strip()]
 
 
+CELL_ROOTS = {
+    "moonperf/engines/": "engine",
+    "moonperf/scenarios/": "scenario",
+    "moonperf/deployments/": "deploy",
+}
+
+
+def _cell_terms(paths):
+    """改动路径 → 关切格（Q10）：返回 (是否全部格, 维度取值列表)。
+
+    - moonperf/engines/<name>/… → engine=<name> 的 4 格
+    - moonperf/scenarios/<name>/… → scenario=<name> 的 4 格
+    - moonperf/deployments/<name>/… → deploy=<name> 的 4 格
+    - moonperf/{core,artifacts}/… 或任何非 moonperf 路径 → 全部 8 格（保守）
+    """
+    terms = set()
+    all_cells = False
+    for path in paths:
+        path = path.replace(os.sep, "/")
+        if not path.startswith("moonperf/"):
+            all_cells = True
+            continue
+        parts = path.split("/")
+        if len(parts) >= 3 and any(
+                path.startswith(prefix) for prefix in CELL_ROOTS):
+            terms.add(parts[2])
+        else:
+            all_cells = True
+    return all_cells, sorted(terms)
+
+
 def main(argv=None):
     import argparse
     ap = argparse.ArgumentParser()
@@ -52,8 +83,21 @@ def main(argv=None):
     ap.add_argument("--all", action="store_true")
     ap.add_argument("--expr", action="store_true",
                     help="输出 -m 表达式而不是测试节点")
+    ap.add_argument("--cells", action="store_true",
+                    help="输出关切格的 pytest -k 选择命令（Q10）")
     ap.add_argument("--quiet", action="store_true")
     args = ap.parse_args(argv)
+    if args.cells:
+        paths = args.module or _changed(args.since)
+        all_cells, terms = _cell_terms(paths)
+        expr = "cell" if all_cells or not terms else "cell and ({})".format(
+            " or ".join(terms))
+        if not args.quiet:
+            print("[scope] cells: {}".format(
+                "all 8" if all_cells else ", ".join(terms) or "declared"),
+                file=sys.stderr)
+        print('pytest webui/tests/cells -k "{}"'.format(expr))
+        return 0
     reg = _registry()
     rules = reg.get("rules") or []
     if args.all:

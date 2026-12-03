@@ -1,0 +1,1858 @@
+{
+ "data": {
+  "logsite": [
+   {
+    "bytes": 2173,
+    "dir": "__TMP__",
+    "files": 1,
+    "node": "n1",
+    "pod": "",
+    "role": "",
+    "tier": "node"
+   },
+   {
+    "bytes": 2173,
+    "dir": "__TMP__",
+    "files": 1,
+    "node": "n1",
+    "pod": "",
+    "role": "client",
+    "tier": "pod"
+   },
+   {
+    "bytes": 0,
+    "dir": "",
+    "files": 0,
+    "node": "n1",
+    "pod": "",
+    "role": "监控",
+    "tier": "monitor"
+   }
+  ],
+  "meta": {
+   "config": "cell-python-basic-ssh",
+   "engine": "python",
+   "protocol": "tcp",
+   "scenario": "basic",
+   "unit": "c1_t2_8MB",
+   "volume_out": {
+    "data_js": 19505,
+    "report_html": 1313693
+   }
+  },
+  "monitors": {},
+  "nodes": [
+   {
+    "bytes": 2173,
+    "node": "n1",
+    "pods": 1
+   }
+  ],
+  "sizes": {
+   "8MB": {
+    "abnormal": [],
+    "anomalies": [],
+    "clients": [
+     {
+      "avg_ms": 1.195,
+      "bytes": 2173,
+      "errors": {},
+      "fail": 0,
+      "map_bytes": 7159,
+      "max_depth": 0,
+      "max_ms": 1.39,
+      "name": "demo.benchmark_c1_t2_8MB",
+      "node": "n1",
+      "ok": 40,
+      "p50_ms": 1.189086,
+      "p95_ms": 1.39,
+      "p999_ms": 1.39,
+      "p99_ms": 1.39,
+      "pod": "",
+      "qw_avg_ms": null,
+      "qw_max_ms": null,
+      "remote_path": "__TMP__/demo.benchmark_c1_t2_8MB.log",
+      "role": "client",
+      "size_mode": "",
+      "slowest": [
+       {
+        "key": "k39",
+        "lat_ms": 1.39,
+        "op": "put",
+        "qw_ms": null,
+        "status": "OK",
+        "ts": "2026-11-12 10:00:03.039000",
+        "ts_epoch": null
+       },
+       {
+        "key": "k38",
+        "lat_ms": 1.38,
+        "op": "put",
+        "qw_ms": null,
+        "status": "OK",
+        "ts": "2026-11-12 10:00:02.038000",
+        "ts_epoch": null
+       },
+       {
+        "key": "k37",
+        "lat_ms": 1.37,
+        "op": "put",
+        "qw_ms": null,
+        "status": "OK",
+        "ts": "2026-11-12 10:00:01.037000",
+        "ts_epoch": null
+       },
+       {
+        "key": "k36",
+        "lat_ms": 1.36,
+        "op": "put",
+        "qw_ms": null,
+        "status": "OK",
+        "ts": "2026-11-12 10:00:00.036000",
+        "ts_epoch": null
+       },
+       {
+        "key": "k35",
+        "lat_ms": 1.35,
+        "op": "put",
+        "qw_ms": null,
+        "status": "OK",
+        "ts": "2026-11-12 10:00:03.035000",
+        "ts_epoch": null
+       },
+       {
+        "key": "k34",
+        "lat_ms": 1.34,
+        "op": "put",
+        "qw_ms": null,
+        "status": "OK",
+        "ts": "2026-11-12 10:00:02.034000",
+        "ts_epoch": null
+       },
+       {
+        "key": "k33",
+        "lat_ms": 1.33,
+        "op": "put",
+        "qw_ms": null,
+        "status": "OK",
+        "ts": "2026-11-12 10:00:01.033000",
+        "ts_epoch": null
+       },
+       {
+        "key": "k32",
+        "lat_ms": 1.32,
+        "op": "put",
+        "qw_ms": null,
+        "status": "OK",
+        "ts": "2026-11-12 10:00:00.032000",
+        "ts_epoch": null
+       },
+       {
+        "key": "k31",
+        "lat_ms": 1.31,
+        "op": "put",
+        "qw_ms": null,
+        "status": "OK",
+        "ts": "2026-11-12 10:00:03.031000",
+        "ts_epoch": null
+       },
+       {
+        "key": "k30",
+        "lat_ms": 1.3,
+        "op": "put",
+        "qw_ms": null,
+        "status": "OK",
+        "ts": "2026-11-12 10:00:02.030000",
+        "ts_epoch": null
+       },
+       {
+        "key": "k29",
+        "lat_ms": 1.29,
+        "op": "put",
+        "qw_ms": null,
+        "status": "OK",
+        "ts": "2026-11-12 10:00:01.029000",
+        "ts_epoch": null
+       },
+       {
+        "key": "k28",
+        "lat_ms": 1.28,
+        "op": "put",
+        "qw_ms": null,
+        "status": "OK",
+        "ts": "2026-11-12 10:00:00.028000",
+        "ts_epoch": null
+       },
+       {
+        "key": "k27",
+        "lat_ms": 1.27,
+        "op": "put",
+        "qw_ms": null,
+        "status": "OK",
+        "ts": "2026-11-12 10:00:03.027000",
+        "ts_epoch": null
+       },
+       {
+        "key": "k26",
+        "lat_ms": 1.26,
+        "op": "put",
+        "qw_ms": null,
+        "status": "OK",
+        "ts": "2026-11-12 10:00:02.026000",
+        "ts_epoch": null
+       },
+       {
+        "key": "k25",
+        "lat_ms": 1.25,
+        "op": "put",
+        "qw_ms": null,
+        "status": "OK",
+        "ts": "2026-11-12 10:00:01.025000",
+        "ts_epoch": null
+       },
+       {
+        "key": "k24",
+        "lat_ms": 1.24,
+        "op": "put",
+        "qw_ms": null,
+        "status": "OK",
+        "ts": "2026-11-12 10:00:00.024000",
+        "ts_epoch": null
+       },
+       {
+        "key": "k23",
+        "lat_ms": 1.23,
+        "op": "put",
+        "qw_ms": null,
+        "status": "OK",
+        "ts": "2026-11-12 10:00:03.023000",
+        "ts_epoch": null
+       },
+       {
+        "key": "k22",
+        "lat_ms": 1.22,
+        "op": "put",
+        "qw_ms": null,
+        "status": "OK",
+        "ts": "2026-11-12 10:00:02.022000",
+        "ts_epoch": null
+       },
+       {
+        "key": "k21",
+        "lat_ms": 1.21,
+        "op": "put",
+        "qw_ms": null,
+        "status": "OK",
+        "ts": "2026-11-12 10:00:01.021000",
+        "ts_epoch": null
+       },
+       {
+        "key": "k20",
+        "lat_ms": 1.2,
+        "op": "put",
+        "qw_ms": null,
+        "status": "OK",
+        "ts": "2026-11-12 10:00:00.020000",
+        "ts_epoch": null
+       },
+       {
+        "key": "k19",
+        "lat_ms": 1.19,
+        "op": "put",
+        "qw_ms": null,
+        "status": "OK",
+        "ts": "2026-11-12 10:00:03.019000",
+        "ts_epoch": null
+       },
+       {
+        "key": "k18",
+        "lat_ms": 1.18,
+        "op": "put",
+        "qw_ms": null,
+        "status": "OK",
+        "ts": "2026-11-12 10:00:02.018000",
+        "ts_epoch": null
+       },
+       {
+        "key": "k17",
+        "lat_ms": 1.17,
+        "op": "put",
+        "qw_ms": null,
+        "status": "OK",
+        "ts": "2026-11-12 10:00:01.017000",
+        "ts_epoch": null
+       },
+       {
+        "key": "k16",
+        "lat_ms": 1.16,
+        "op": "put",
+        "qw_ms": null,
+        "status": "OK",
+        "ts": "2026-11-12 10:00:00.016000",
+        "ts_epoch": null
+       },
+       {
+        "key": "k15",
+        "lat_ms": 1.15,
+        "op": "put",
+        "qw_ms": null,
+        "status": "OK",
+        "ts": "2026-11-12 10:00:03.015000",
+        "ts_epoch": null
+       },
+       {
+        "key": "k14",
+        "lat_ms": 1.14,
+        "op": "put",
+        "qw_ms": null,
+        "status": "OK",
+        "ts": "2026-11-12 10:00:02.014000",
+        "ts_epoch": null
+       },
+       {
+        "key": "k13",
+        "lat_ms": 1.13,
+        "op": "put",
+        "qw_ms": null,
+        "status": "OK",
+        "ts": "2026-11-12 10:00:01.013000",
+        "ts_epoch": null
+       },
+       {
+        "key": "k12",
+        "lat_ms": 1.12,
+        "op": "put",
+        "qw_ms": null,
+        "status": "OK",
+        "ts": "2026-11-12 10:00:00.012000",
+        "ts_epoch": null
+       },
+       {
+        "key": "k11",
+        "lat_ms": 1.11,
+        "op": "put",
+        "qw_ms": null,
+        "status": "OK",
+        "ts": "2026-11-12 10:00:03.011000",
+        "ts_epoch": null
+       },
+       {
+        "key": "k10",
+        "lat_ms": 1.1,
+        "op": "put",
+        "qw_ms": null,
+        "status": "OK",
+        "ts": "2026-11-12 10:00:02.010000",
+        "ts_epoch": null
+       },
+       {
+        "key": "k9",
+        "lat_ms": 1.09,
+        "op": "put",
+        "qw_ms": null,
+        "status": "OK",
+        "ts": "2026-11-12 10:00:01.009000",
+        "ts_epoch": null
+       },
+       {
+        "key": "k8",
+        "lat_ms": 1.08,
+        "op": "put",
+        "qw_ms": null,
+        "status": "OK",
+        "ts": "2026-11-12 10:00:00.008000",
+        "ts_epoch": null
+       },
+       {
+        "key": "k7",
+        "lat_ms": 1.07,
+        "op": "put",
+        "qw_ms": null,
+        "status": "OK",
+        "ts": "2026-11-12 10:00:03.007000",
+        "ts_epoch": null
+       },
+       {
+        "key": "k6",
+        "lat_ms": 1.06,
+        "op": "put",
+        "qw_ms": null,
+        "status": "OK",
+        "ts": "2026-11-12 10:00:02.006000",
+        "ts_epoch": null
+       },
+       {
+        "key": "k5",
+        "lat_ms": 1.05,
+        "op": "put",
+        "qw_ms": null,
+        "status": "OK",
+        "ts": "2026-11-12 10:00:01.005000",
+        "ts_epoch": null
+       },
+       {
+        "key": "k4",
+        "lat_ms": 1.04,
+        "op": "put",
+        "qw_ms": null,
+        "status": "OK",
+        "ts": "2026-11-12 10:00:00.004000",
+        "ts_epoch": null
+       },
+       {
+        "key": "k3",
+        "lat_ms": 1.03,
+        "op": "put",
+        "qw_ms": null,
+        "status": "OK",
+        "ts": "2026-11-12 10:00:03.003000",
+        "ts_epoch": null
+       },
+       {
+        "key": "k2",
+        "lat_ms": 1.02,
+        "op": "put",
+        "qw_ms": null,
+        "status": "OK",
+        "ts": "2026-11-12 10:00:02.002000",
+        "ts_epoch": null
+       },
+       {
+        "key": "k1",
+        "lat_ms": 1.01,
+        "op": "put",
+        "qw_ms": null,
+        "status": "OK",
+        "ts": "2026-11-12 10:00:01.001000",
+        "ts_epoch": null
+       },
+       {
+        "key": "k0",
+        "lat_ms": 1.0,
+        "op": "put",
+        "qw_ms": null,
+        "status": "OK",
+        "ts": "2026-11-12 10:00:00.000000",
+        "ts_epoch": null
+       }
+      ],
+      "source": "demo.benchmark_c1_t2_8MB.log",
+      "total": 40,
+      "verify_failures": 0
+     }
+    ],
+    "embed_step": 1,
+    "embed_tier": 1,
+    "embed_tiers": [
+     "1",
+     "cnt"
+    ],
+    "error_excerpt": null,
+    "error_excerpt_status": null,
+    "errors": {},
+    "objects": {
+     "all": {
+      "kind": "role",
+      "label": "总览",
+      "tiers": {
+       "1": {
+        "avg": [
+         1.18,
+         1.19,
+         1.2,
+         1.21
+        ],
+        "c": [
+         10,
+         10,
+         10,
+         10
+        ],
+        "fail": [
+         0,
+         0,
+         0,
+         0
+        ],
+        "max": [
+         1.36,
+         1.37,
+         1.38,
+         1.39
+        ],
+        "min": [
+         0.8506,
+         0.8506,
+         0.8506,
+         1.0207
+        ],
+        "ok": [
+         10,
+         10,
+         10,
+         10
+        ],
+        "p50": [
+         1.1636,
+         1.1636,
+         1.1636,
+         1.2044
+        ],
+        "p99": [
+         1.403,
+         1.403,
+         1.403,
+         1.4164
+        ],
+        "p999": [
+         1.408,
+         1.408,
+         1.408,
+         1.4203
+        ],
+        "p9999": [
+         1.4085,
+         1.4085,
+         1.4085,
+         1.4207
+        ],
+        "qw": [
+         0.0,
+         0.0,
+         0.0,
+         0.0
+        ],
+        "qwmax": [
+         0.0,
+         0.0,
+         0.0,
+         0.0
+        ],
+        "t": [
+         1794448800,
+         1794448801,
+         1794448802,
+         1794448803
+        ]
+       },
+       "cnt": {
+        "avg": [
+         1.18,
+         1.19,
+         1.2,
+         1.21
+        ],
+        "c": [
+         10,
+         10,
+         10,
+         10
+        ],
+        "fail": [
+         0,
+         0,
+         0,
+         0
+        ],
+        "max": [
+         1.36,
+         1.37,
+         1.38,
+         1.39
+        ],
+        "min": [
+         0.8506,
+         0.8506,
+         0.8506,
+         1.0207
+        ],
+        "ok": [
+         10,
+         10,
+         10,
+         10
+        ],
+        "p50": [
+         1.1636,
+         1.1636,
+         1.1636,
+         1.2044
+        ],
+        "p99": [
+         1.403,
+         1.403,
+         1.403,
+         1.4164
+        ],
+        "p999": [
+         1.408,
+         1.408,
+         1.408,
+         1.4203
+        ],
+        "p9999": [
+         1.4085,
+         1.4085,
+         1.4085,
+         1.4207
+        ],
+        "qw": [
+         0.0,
+         0.0,
+         0.0,
+         0.0
+        ],
+        "qwmax": [
+         0.0,
+         0.0,
+         0.0,
+         0.0
+        ],
+        "t": [
+         1794448800,
+         1794448801,
+         1794448802,
+         1794448803
+        ]
+       }
+      }
+     },
+     "client": {
+      "kind": "role",
+      "label": "client",
+      "tiers": {
+       "1": {
+        "avg": [
+         1.18,
+         1.19,
+         1.2,
+         1.21
+        ],
+        "c": [
+         10,
+         10,
+         10,
+         10
+        ],
+        "fail": [
+         0,
+         0,
+         0,
+         0
+        ],
+        "max": [
+         1.36,
+         1.37,
+         1.38,
+         1.39
+        ],
+        "min": [
+         0.8506,
+         0.8506,
+         0.8506,
+         1.0207
+        ],
+        "ok": [
+         10,
+         10,
+         10,
+         10
+        ],
+        "p50": [
+         1.1636,
+         1.1636,
+         1.1636,
+         1.2044
+        ],
+        "p99": [
+         1.403,
+         1.403,
+         1.403,
+         1.4164
+        ],
+        "p999": [
+         1.408,
+         1.408,
+         1.408,
+         1.4203
+        ],
+        "p9999": [
+         1.4085,
+         1.4085,
+         1.4085,
+         1.4207
+        ],
+        "qw": [
+         0.0,
+         0.0,
+         0.0,
+         0.0
+        ],
+        "qwmax": [
+         0.0,
+         0.0,
+         0.0,
+         0.0
+        ],
+        "t": [
+         1794448800,
+         1794448801,
+         1794448802,
+         1794448803
+        ]
+       },
+       "cnt": {
+        "avg": [
+         1.18,
+         1.19,
+         1.2,
+         1.21
+        ],
+        "c": [
+         10,
+         10,
+         10,
+         10
+        ],
+        "fail": [
+         0,
+         0,
+         0,
+         0
+        ],
+        "max": [
+         1.36,
+         1.37,
+         1.38,
+         1.39
+        ],
+        "min": [
+         0.8506,
+         0.8506,
+         0.8506,
+         1.0207
+        ],
+        "ok": [
+         10,
+         10,
+         10,
+         10
+        ],
+        "p50": [
+         1.1636,
+         1.1636,
+         1.1636,
+         1.2044
+        ],
+        "p99": [
+         1.403,
+         1.403,
+         1.403,
+         1.4164
+        ],
+        "p999": [
+         1.408,
+         1.408,
+         1.408,
+         1.4203
+        ],
+        "p9999": [
+         1.4085,
+         1.4085,
+         1.4085,
+         1.4207
+        ],
+        "qw": [
+         0.0,
+         0.0,
+         0.0,
+         0.0
+        ],
+        "qwmax": [
+         0.0,
+         0.0,
+         0.0,
+         0.0
+        ],
+        "t": [
+         1794448800,
+         1794448801,
+         1794448802,
+         1794448803
+        ]
+       }
+      }
+     },
+     "client:demo.benchmark_c1_t2_8MB": {
+      "kind": "client",
+      "label": "demo.benchmark_c1_t2_8MB",
+      "node": "n1",
+      "p99_ms": 1.39,
+      "role": "client",
+      "tiers": {
+       "1": {
+        "avg": [
+         1.18,
+         1.19,
+         1.2,
+         1.21
+        ],
+        "c": [
+         10,
+         10,
+         10,
+         10
+        ],
+        "fail": [
+         0,
+         0,
+         0,
+         0
+        ],
+        "max": [
+         1.36,
+         1.37,
+         1.38,
+         1.39
+        ],
+        "min": [
+         0.8506,
+         0.8506,
+         0.8506,
+         1.0207
+        ],
+        "ok": [
+         10,
+         10,
+         10,
+         10
+        ],
+        "p50": [
+         1.1636,
+         1.1636,
+         1.1636,
+         1.2044
+        ],
+        "p99": [
+         1.403,
+         1.403,
+         1.403,
+         1.4164
+        ],
+        "p999": [
+         1.408,
+         1.408,
+         1.408,
+         1.4203
+        ],
+        "p9999": [
+         1.4085,
+         1.4085,
+         1.4085,
+         1.4207
+        ],
+        "qw": [
+         0.0,
+         0.0,
+         0.0,
+         0.0
+        ],
+        "qwmax": [
+         0.0,
+         0.0,
+         0.0,
+         0.0
+        ],
+        "t": [
+         1794448800,
+         1794448801,
+         1794448802,
+         1794448803
+        ]
+       },
+       "cnt": {
+        "avg": [
+         1.18,
+         1.19,
+         1.2,
+         1.21
+        ],
+        "c": [
+         10,
+         10,
+         10,
+         10
+        ],
+        "fail": [
+         0,
+         0,
+         0,
+         0
+        ],
+        "max": [
+         1.36,
+         1.37,
+         1.38,
+         1.39
+        ],
+        "min": [
+         0.8506,
+         0.8506,
+         0.8506,
+         1.0207
+        ],
+        "ok": [
+         10,
+         10,
+         10,
+         10
+        ],
+        "p50": [
+         1.1636,
+         1.1636,
+         1.1636,
+         1.2044
+        ],
+        "p99": [
+         1.403,
+         1.403,
+         1.403,
+         1.4164
+        ],
+        "p999": [
+         1.408,
+         1.408,
+         1.408,
+         1.4203
+        ],
+        "p9999": [
+         1.4085,
+         1.4085,
+         1.4085,
+         1.4207
+        ],
+        "qw": [
+         0.0,
+         0.0,
+         0.0,
+         0.0
+        ],
+        "qwmax": [
+         0.0,
+         0.0,
+         0.0,
+         0.0
+        ],
+        "t": [
+         1794448800,
+         1794448801,
+         1794448802,
+         1794448803
+        ]
+       }
+      }
+     },
+     "node:n1": {
+      "bytes": 2173,
+      "kind": "node",
+      "label": "n1",
+      "node": "n1",
+      "tiers": {
+       "1": {
+        "avg": [
+         1.18,
+         1.19,
+         1.2,
+         1.21
+        ],
+        "c": [
+         10,
+         10,
+         10,
+         10
+        ],
+        "fail": [
+         0,
+         0,
+         0,
+         0
+        ],
+        "max": [
+         1.36,
+         1.37,
+         1.38,
+         1.39
+        ],
+        "min": [
+         0.8506,
+         0.8506,
+         0.8506,
+         1.0207
+        ],
+        "ok": [
+         10,
+         10,
+         10,
+         10
+        ],
+        "p50": [
+         1.1636,
+         1.1636,
+         1.1636,
+         1.2044
+        ],
+        "p99": [
+         1.403,
+         1.403,
+         1.403,
+         1.4164
+        ],
+        "p999": [
+         1.408,
+         1.408,
+         1.408,
+         1.4203
+        ],
+        "p9999": [
+         1.4085,
+         1.4085,
+         1.4085,
+         1.4207
+        ],
+        "qw": [
+         0.0,
+         0.0,
+         0.0,
+         0.0
+        ],
+        "qwmax": [
+         0.0,
+         0.0,
+         0.0,
+         0.0
+        ],
+        "t": [
+         1794448800,
+         1794448801,
+         1794448802,
+         1794448803
+        ]
+       },
+       "cnt": {
+        "avg": [
+         1.18,
+         1.19,
+         1.2,
+         1.21
+        ],
+        "c": [
+         10,
+         10,
+         10,
+         10
+        ],
+        "fail": [
+         0,
+         0,
+         0,
+         0
+        ],
+        "max": [
+         1.36,
+         1.37,
+         1.38,
+         1.39
+        ],
+        "min": [
+         0.8506,
+         0.8506,
+         0.8506,
+         1.0207
+        ],
+        "ok": [
+         10,
+         10,
+         10,
+         10
+        ],
+        "p50": [
+         1.1636,
+         1.1636,
+         1.1636,
+         1.2044
+        ],
+        "p99": [
+         1.403,
+         1.403,
+         1.403,
+         1.4164
+        ],
+        "p999": [
+         1.408,
+         1.408,
+         1.408,
+         1.4203
+        ],
+        "p9999": [
+         1.4085,
+         1.4085,
+         1.4085,
+         1.4207
+        ],
+        "qw": [
+         0.0,
+         0.0,
+         0.0,
+         0.0
+        ],
+        "qwmax": [
+         0.0,
+         0.0,
+         0.0,
+         0.0
+        ],
+        "t": [
+         1794448800,
+         1794448801,
+         1794448802,
+         1794448803
+        ]
+       }
+      }
+     }
+    },
+    "outliers": [],
+    "pct_k": null,
+    "pct_method": "hist",
+    "role_summaries": {},
+    "slowest": [
+     {
+      "client": "demo.benchmark_c1_t2_8MB",
+      "key": "k39",
+      "lat_ms": 1.39,
+      "node": "n1",
+      "op": "put",
+      "qw_ms": null,
+      "role": "client",
+      "status": "OK",
+      "ts": "2026-11-12 10:00:03.039000",
+      "ts_epoch": 1794477603.039
+     },
+     {
+      "client": "demo.benchmark_c1_t2_8MB",
+      "key": "k38",
+      "lat_ms": 1.38,
+      "node": "n1",
+      "op": "put",
+      "qw_ms": null,
+      "role": "client",
+      "status": "OK",
+      "ts": "2026-11-12 10:00:02.038000",
+      "ts_epoch": 1794477602.038
+     },
+     {
+      "client": "demo.benchmark_c1_t2_8MB",
+      "key": "k37",
+      "lat_ms": 1.37,
+      "node": "n1",
+      "op": "put",
+      "qw_ms": null,
+      "role": "client",
+      "status": "OK",
+      "ts": "2026-11-12 10:00:01.037000",
+      "ts_epoch": 1794477601.037
+     },
+     {
+      "client": "demo.benchmark_c1_t2_8MB",
+      "key": "k36",
+      "lat_ms": 1.36,
+      "node": "n1",
+      "op": "put",
+      "qw_ms": null,
+      "role": "client",
+      "status": "OK",
+      "ts": "2026-11-12 10:00:00.036000",
+      "ts_epoch": 1794477600.036
+     },
+     {
+      "client": "demo.benchmark_c1_t2_8MB",
+      "key": "k35",
+      "lat_ms": 1.35,
+      "node": "n1",
+      "op": "put",
+      "qw_ms": null,
+      "role": "client",
+      "status": "OK",
+      "ts": "2026-11-12 10:00:03.035000",
+      "ts_epoch": 1794477603.035
+     },
+     {
+      "client": "demo.benchmark_c1_t2_8MB",
+      "key": "k34",
+      "lat_ms": 1.34,
+      "node": "n1",
+      "op": "put",
+      "qw_ms": null,
+      "role": "client",
+      "status": "OK",
+      "ts": "2026-11-12 10:00:02.034000",
+      "ts_epoch": 1794477602.034
+     },
+     {
+      "client": "demo.benchmark_c1_t2_8MB",
+      "key": "k33",
+      "lat_ms": 1.33,
+      "node": "n1",
+      "op": "put",
+      "qw_ms": null,
+      "role": "client",
+      "status": "OK",
+      "ts": "2026-11-12 10:00:01.033000",
+      "ts_epoch": 1794477601.033
+     },
+     {
+      "client": "demo.benchmark_c1_t2_8MB",
+      "key": "k32",
+      "lat_ms": 1.32,
+      "node": "n1",
+      "op": "put",
+      "qw_ms": null,
+      "role": "client",
+      "status": "OK",
+      "ts": "2026-11-12 10:00:00.032000",
+      "ts_epoch": 1794477600.032
+     },
+     {
+      "client": "demo.benchmark_c1_t2_8MB",
+      "key": "k31",
+      "lat_ms": 1.31,
+      "node": "n1",
+      "op": "put",
+      "qw_ms": null,
+      "role": "client",
+      "status": "OK",
+      "ts": "2026-11-12 10:00:03.031000",
+      "ts_epoch": 1794477603.031
+     },
+     {
+      "client": "demo.benchmark_c1_t2_8MB",
+      "key": "k30",
+      "lat_ms": 1.3,
+      "node": "n1",
+      "op": "put",
+      "qw_ms": null,
+      "role": "client",
+      "status": "OK",
+      "ts": "2026-11-12 10:00:02.030000",
+      "ts_epoch": 1794477602.03
+     },
+     {
+      "client": "demo.benchmark_c1_t2_8MB",
+      "key": "k29",
+      "lat_ms": 1.29,
+      "node": "n1",
+      "op": "put",
+      "qw_ms": null,
+      "role": "client",
+      "status": "OK",
+      "ts": "2026-11-12 10:00:01.029000",
+      "ts_epoch": 1794477601.029
+     },
+     {
+      "client": "demo.benchmark_c1_t2_8MB",
+      "key": "k28",
+      "lat_ms": 1.28,
+      "node": "n1",
+      "op": "put",
+      "qw_ms": null,
+      "role": "client",
+      "status": "OK",
+      "ts": "2026-11-12 10:00:00.028000",
+      "ts_epoch": 1794477600.028
+     },
+     {
+      "client": "demo.benchmark_c1_t2_8MB",
+      "key": "k27",
+      "lat_ms": 1.27,
+      "node": "n1",
+      "op": "put",
+      "qw_ms": null,
+      "role": "client",
+      "status": "OK",
+      "ts": "2026-11-12 10:00:03.027000",
+      "ts_epoch": 1794477603.027
+     },
+     {
+      "client": "demo.benchmark_c1_t2_8MB",
+      "key": "k26",
+      "lat_ms": 1.26,
+      "node": "n1",
+      "op": "put",
+      "qw_ms": null,
+      "role": "client",
+      "status": "OK",
+      "ts": "2026-11-12 10:00:02.026000",
+      "ts_epoch": 1794477602.026
+     },
+     {
+      "client": "demo.benchmark_c1_t2_8MB",
+      "key": "k25",
+      "lat_ms": 1.25,
+      "node": "n1",
+      "op": "put",
+      "qw_ms": null,
+      "role": "client",
+      "status": "OK",
+      "ts": "2026-11-12 10:00:01.025000",
+      "ts_epoch": 1794477601.025
+     },
+     {
+      "client": "demo.benchmark_c1_t2_8MB",
+      "key": "k24",
+      "lat_ms": 1.24,
+      "node": "n1",
+      "op": "put",
+      "qw_ms": null,
+      "role": "client",
+      "status": "OK",
+      "ts": "2026-11-12 10:00:00.024000",
+      "ts_epoch": 1794477600.024
+     },
+     {
+      "client": "demo.benchmark_c1_t2_8MB",
+      "key": "k23",
+      "lat_ms": 1.23,
+      "node": "n1",
+      "op": "put",
+      "qw_ms": null,
+      "role": "client",
+      "status": "OK",
+      "ts": "2026-11-12 10:00:03.023000",
+      "ts_epoch": 1794477603.023
+     },
+     {
+      "client": "demo.benchmark_c1_t2_8MB",
+      "key": "k22",
+      "lat_ms": 1.22,
+      "node": "n1",
+      "op": "put",
+      "qw_ms": null,
+      "role": "client",
+      "status": "OK",
+      "ts": "2026-11-12 10:00:02.022000",
+      "ts_epoch": 1794477602.022
+     },
+     {
+      "client": "demo.benchmark_c1_t2_8MB",
+      "key": "k21",
+      "lat_ms": 1.21,
+      "node": "n1",
+      "op": "put",
+      "qw_ms": null,
+      "role": "client",
+      "status": "OK",
+      "ts": "2026-11-12 10:00:01.021000",
+      "ts_epoch": 1794477601.021
+     },
+     {
+      "client": "demo.benchmark_c1_t2_8MB",
+      "key": "k20",
+      "lat_ms": 1.2,
+      "node": "n1",
+      "op": "put",
+      "qw_ms": null,
+      "role": "client",
+      "status": "OK",
+      "ts": "2026-11-12 10:00:00.020000",
+      "ts_epoch": 1794477600.02
+     },
+     {
+      "client": "demo.benchmark_c1_t2_8MB",
+      "key": "k19",
+      "lat_ms": 1.19,
+      "node": "n1",
+      "op": "put",
+      "qw_ms": null,
+      "role": "client",
+      "status": "OK",
+      "ts": "2026-11-12 10:00:03.019000",
+      "ts_epoch": 1794477603.019
+     },
+     {
+      "client": "demo.benchmark_c1_t2_8MB",
+      "key": "k18",
+      "lat_ms": 1.18,
+      "node": "n1",
+      "op": "put",
+      "qw_ms": null,
+      "role": "client",
+      "status": "OK",
+      "ts": "2026-11-12 10:00:02.018000",
+      "ts_epoch": 1794477602.018
+     },
+     {
+      "client": "demo.benchmark_c1_t2_8MB",
+      "key": "k17",
+      "lat_ms": 1.17,
+      "node": "n1",
+      "op": "put",
+      "qw_ms": null,
+      "role": "client",
+      "status": "OK",
+      "ts": "2026-11-12 10:00:01.017000",
+      "ts_epoch": 1794477601.017
+     },
+     {
+      "client": "demo.benchmark_c1_t2_8MB",
+      "key": "k16",
+      "lat_ms": 1.16,
+      "node": "n1",
+      "op": "put",
+      "qw_ms": null,
+      "role": "client",
+      "status": "OK",
+      "ts": "2026-11-12 10:00:00.016000",
+      "ts_epoch": 1794477600.016
+     },
+     {
+      "client": "demo.benchmark_c1_t2_8MB",
+      "key": "k15",
+      "lat_ms": 1.15,
+      "node": "n1",
+      "op": "put",
+      "qw_ms": null,
+      "role": "client",
+      "status": "OK",
+      "ts": "2026-11-12 10:00:03.015000",
+      "ts_epoch": 1794477603.015
+     },
+     {
+      "client": "demo.benchmark_c1_t2_8MB",
+      "key": "k14",
+      "lat_ms": 1.14,
+      "node": "n1",
+      "op": "put",
+      "qw_ms": null,
+      "role": "client",
+      "status": "OK",
+      "ts": "2026-11-12 10:00:02.014000",
+      "ts_epoch": 1794477602.014
+     },
+     {
+      "client": "demo.benchmark_c1_t2_8MB",
+      "key": "k13",
+      "lat_ms": 1.13,
+      "node": "n1",
+      "op": "put",
+      "qw_ms": null,
+      "role": "client",
+      "status": "OK",
+      "ts": "2026-11-12 10:00:01.013000",
+      "ts_epoch": 1794477601.013
+     },
+     {
+      "client": "demo.benchmark_c1_t2_8MB",
+      "key": "k12",
+      "lat_ms": 1.12,
+      "node": "n1",
+      "op": "put",
+      "qw_ms": null,
+      "role": "client",
+      "status": "OK",
+      "ts": "2026-11-12 10:00:00.012000",
+      "ts_epoch": 1794477600.012
+     },
+     {
+      "client": "demo.benchmark_c1_t2_8MB",
+      "key": "k11",
+      "lat_ms": 1.11,
+      "node": "n1",
+      "op": "put",
+      "qw_ms": null,
+      "role": "client",
+      "status": "OK",
+      "ts": "2026-11-12 10:00:03.011000",
+      "ts_epoch": 1794477603.011
+     },
+     {
+      "client": "demo.benchmark_c1_t2_8MB",
+      "key": "k10",
+      "lat_ms": 1.1,
+      "node": "n1",
+      "op": "put",
+      "qw_ms": null,
+      "role": "client",
+      "status": "OK",
+      "ts": "2026-11-12 10:00:02.010000",
+      "ts_epoch": 1794477602.01
+     },
+     {
+      "client": "demo.benchmark_c1_t2_8MB",
+      "key": "k9",
+      "lat_ms": 1.09,
+      "node": "n1",
+      "op": "put",
+      "qw_ms": null,
+      "role": "client",
+      "status": "OK",
+      "ts": "2026-11-12 10:00:01.009000",
+      "ts_epoch": 1794477601.009
+     },
+     {
+      "client": "demo.benchmark_c1_t2_8MB",
+      "key": "k8",
+      "lat_ms": 1.08,
+      "node": "n1",
+      "op": "put",
+      "qw_ms": null,
+      "role": "client",
+      "status": "OK",
+      "ts": "2026-11-12 10:00:00.008000",
+      "ts_epoch": 1794477600.008
+     },
+     {
+      "client": "demo.benchmark_c1_t2_8MB",
+      "key": "k7",
+      "lat_ms": 1.07,
+      "node": "n1",
+      "op": "put",
+      "qw_ms": null,
+      "role": "client",
+      "status": "OK",
+      "ts": "2026-11-12 10:00:03.007000",
+      "ts_epoch": 1794477603.007
+     },
+     {
+      "client": "demo.benchmark_c1_t2_8MB",
+      "key": "k6",
+      "lat_ms": 1.06,
+      "node": "n1",
+      "op": "put",
+      "qw_ms": null,
+      "role": "client",
+      "status": "OK",
+      "ts": "2026-11-12 10:00:02.006000",
+      "ts_epoch": 1794477602.006
+     },
+     {
+      "client": "demo.benchmark_c1_t2_8MB",
+      "key": "k5",
+      "lat_ms": 1.05,
+      "node": "n1",
+      "op": "put",
+      "qw_ms": null,
+      "role": "client",
+      "status": "OK",
+      "ts": "2026-11-12 10:00:01.005000",
+      "ts_epoch": 1794477601.005
+     },
+     {
+      "client": "demo.benchmark_c1_t2_8MB",
+      "key": "k4",
+      "lat_ms": 1.04,
+      "node": "n1",
+      "op": "put",
+      "qw_ms": null,
+      "role": "client",
+      "status": "OK",
+      "ts": "2026-11-12 10:00:00.004000",
+      "ts_epoch": 1794477600.004
+     },
+     {
+      "client": "demo.benchmark_c1_t2_8MB",
+      "key": "k3",
+      "lat_ms": 1.03,
+      "node": "n1",
+      "op": "put",
+      "qw_ms": null,
+      "role": "client",
+      "status": "OK",
+      "ts": "2026-11-12 10:00:03.003000",
+      "ts_epoch": 1794477603.003
+     },
+     {
+      "client": "demo.benchmark_c1_t2_8MB",
+      "key": "k2",
+      "lat_ms": 1.02,
+      "node": "n1",
+      "op": "put",
+      "qw_ms": null,
+      "role": "client",
+      "status": "OK",
+      "ts": "2026-11-12 10:00:02.002000",
+      "ts_epoch": 1794477602.002
+     },
+     {
+      "client": "demo.benchmark_c1_t2_8MB",
+      "key": "k1",
+      "lat_ms": 1.01,
+      "node": "n1",
+      "op": "put",
+      "qw_ms": null,
+      "role": "client",
+      "status": "OK",
+      "ts": "2026-11-12 10:00:01.001000",
+      "ts_epoch": 1794477601.001
+     },
+     {
+      "client": "demo.benchmark_c1_t2_8MB",
+      "key": "k0",
+      "lat_ms": 1.0,
+      "node": "n1",
+      "op": "put",
+      "qw_ms": null,
+      "role": "client",
+      "status": "OK",
+      "ts": "2026-11-12 10:00:00.000000",
+      "ts_epoch": 1794477600.0
+     }
+    ],
+    "span": 3.0,
+    "summary": {
+     "avg_ms": 1.195,
+     "bin_edges": [
+      0.0,
+      0.001,
+      0.001,
+      0.002,
+      0.002,
+      0.002,
+      0.003,
+      0.004,
+      0.004,
+      0.005,
+      0.006,
+      0.007,
+      0.009,
+      0.011,
+      0.013,
+      0.015,
+      0.018,
+      0.022,
+      0.027,
+      0.032,
+      0.038,
+      0.046,
+      0.055,
+      0.066,
+      0.079,
+      0.095,
+      0.114,
+      0.137,
+      0.165,
+      0.198,
+      0.237,
+      0.285,
+      0.342,
+      0.41,
+      0.492,
+      0.591,
+      0.709,
+      0.851,
+      1.021,
+      1.225,
+      1.47,
+      1.764,
+      2.116,
+      2.54,
+      3.048,
+      3.657,
+      4.389,
+      5.266,
+      6.32,
+      7.584,
+      9.1,
+      10.921,
+      13.105,
+      15.726,
+      18.871,
+      22.645,
+      27.174,
+      32.609,
+      39.13,
+      46.956,
+      56.348,
+      67.617,
+      81.14,
+      97.369,
+      116.842,
+      140.211,
+      168.253,
+      201.903,
+      242.284,
+      290.741,
+      348.889,
+      418.667,
+      502.4,
+      602.88,
+      723.456,
+      868.147,
+      1041.777,
+      1250.132,
+      1500.159,
+      1800.19,
+      2160.228,
+      2592.274,
+      3110.729,
+      3732.875,
+      4479.45,
+      5375.34,
+      6450.408,
+      7740.489,
+      9288.587,
+      11146.304,
+      13375.565,
+      16050.678,
+      19260.814,
+      23112.977,
+      27735.572,
+      33282.687,
+      39939.224,
+      47927.069,
+      57512.482,
+      69014.979,
+      82817.975,
+      99381.569,
+      119257.883,
+      143109.46,
+      171731.352,
+      206077.622,
+      247293.147,
+      296751.776
+     ],
+     "bytes": 4096,
+     "clients": 1,
+     "combos": [
+      {
+       "c": 1,
+       "files": 1,
+       "label": "1 客户端 × 2 线程",
+       "t": 2
+      }
+     ],
+     "fail": 0,
+     "fail_rate": 0.0,
+     "hist_bins": [
+      [
+       37,
+       3
+      ],
+      [
+       38,
+       20
+      ],
+      [
+       39,
+       17
+      ]
+     ],
+     "max_depth": 0,
+     "max_ms": 1.39,
+     "min_ms": 1.0,
+     "ok": 40,
+     "p50_ms": 1.1891,
+     "p90_ms": 1.39,
+     "p95_ms": 1.39,
+     "p9999_ms": 1.39,
+     "p999_ms": 1.39,
+     "p99_ms": 1.39,
+     "pct_k": null,
+     "pct_method": "hist",
+     "qps": 4.0,
+     "qw_avg_ms": null,
+     "qw_max_ms": null,
+     "throughput_mb_s": 0.000391,
+     "total": 40,
+     "ts_from": 1794448800.0,
+     "ts_to": 1794448803.039,
+     "verify_failures": 0,
+     "wall_s": 10.0
+    },
+    "tiers": [
+     {
+      "key": "1",
+      "label": "1 秒",
+      "step": 1
+     },
+     {
+      "hint": "1 秒 ≈ 4 点",
+      "key": "cnt",
+      "label": "自适应",
+      "step": 1
+     }
+    ],
+    "volume": {
+     "inputs": {
+      "clients": 1,
+      "nodes": 1,
+      "ops": 40,
+      "reader_clients": 0,
+      "sample_rate": null,
+      "span_s": 3.0,
+      "trace_lines": 0,
+      "wall_s": 10.0,
+      "writer_clients": 0
+     },
+     "map": {
+      "bucket_cap": 8192,
+      "hist_bins": 120,
+      "list_cap": 200,
+      "stats_bytes": 7159,
+      "stats_per_client": 7159,
+      "top_n": 100,
+      "trace_bytes": 0,
+      "trace_files": 0,
+      "trace_per_client": 0,
+      "trace_top_n": 100
+     },
+     "output": {},
+     "rates": {
+      "rows_per_s": 13.3,
+      "trace_rows_per_s": 0.0
+     },
+     "ratio": {
+      "raw_to_pulled": 0.3
+     },
+     "raw": {
+      "dir_mode": false,
+      "glog_bytes": 0,
+      "other_python_bytes": 2173,
+      "reader_bytes": 0,
+      "total_bytes": 2173,
+      "writer_bytes": 0,
+      "ylt_bytes": null
+     },
+     "reduce": {
+      "pulled_bytes": 7159
+     },
+     "site": {
+      "nodes": [
+       {
+        "node": "n1",
+        "pods": 2173,
+        "profiling": 0,
+        "total": 2173
+       }
+      ],
+      "total": 2173
+     }
+    },
+    "warmup_cutoff": null
+   }
+  },
+  "sources": [
+   {
+    "bytes": 2173,
+    "kind": "log",
+    "node": "n1",
+    "pod": "",
+    "remote_path": "__TMP__/demo.benchmark_c1_t2_8MB.log",
+    "role": "client",
+    "size_mode": "",
+    "source": "demo.benchmark_c1_t2_8MB.log"
+   }
+  ]
+ },
+ "datajs_sha256": "93896390a9520f2fe5eebdc6cb18d76bf7b9440403baf6a4ad32629b144c3aa7",
+ "html_sha256": "d2e9d415fe540551f4b003367f834cbf8190e72828bfe513c52967c06d0b3829"
+}
