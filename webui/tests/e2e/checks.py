@@ -87,7 +87,10 @@ def check_trace_parsed(art):
     if not tr:
         pytest.skip("本格无 trace 产物（trace map 未启用）")
     meta = tr.get("meta") or {}
-    assert meta.get("parse_errors", 0) == 0, meta
+    # 截断的 breakdown 行（并发写/关停截断）会被计数并在报表「解析失败数」展示；
+    # 单条属于日志截断伪影，>1 视为解析器缺陷（不允许静默丢行）。
+    pe = int(meta.get("parse_errors", 0) or 0)
+    assert pe <= 1, ("trace parse_errors={} (>1): {}".format(pe, meta))
     groups = tr.get("groups") or {}
     ops = [op for g in groups.values() for op in (g.get("ops") or {})]
     if not ops:
