@@ -55,72 +55,64 @@ def _sd_url():
     return os.environ.get("MC_E2E_SD_URL", "http://127.0.0.1:8499")
 
 
-def _runtime_image():
-    """真实 runtime 镜像：优先读运行中 pod 的镜像（ssh kubectl）。
-
-    绝不读仓库工作树的 configs/_k8s/cluster.json——那是示例占位
-    (local/stub:dev)。回退：沙箱 lab 配置（~/Mooncake-Sandbox/mp）。"""
+def _ssh(ctl, key, remote_cmd):
     import subprocess as _sp
-    key = os.environ.get("MC_E2E_SSH_KEY",
-                         os.path.expanduser(
-                             "~/Mooncake-Sandbox/lab/dev-vm/ssh/id_ed25519"))
-    ctl = os.environ.get("MC_E2E_CONTROLLER", "192.168.137.10")
-    for ns in ("mooncake-rank",):
-        out = _sp.run(
-            ["ssh", "-i", key, "-o", "StrictHostKeyChecking=no",
-             "-o", "ConnectTimeout=6", "-o", "LogLevel=ERROR",
-             "haoyu@%s" % ctl,
-             "kubectl -n %s get pods -o jsonpath="
-             "{.items[0].spec.containers[0].image}" % ns],
-            capture_output=True, text=True, timeout=30).stdout.strip()
-        if out and ":" in out and "stub" not in out:
-            return out
-    sand = os.path.expanduser(
-        "~/Mooncake-Sandbox/mp/configs/_k8s/cluster.json")
-    if os.path.isfile(sand):
-        img = json.load(open(sand, encoding="utf-8")).get(
-            "k8s", {}).get("image")
-        if img and ":" in img and "stub" not in img:
-            return img
-    raise RuntimeError("无法确定真实 runtime 镜像")
+    return _sp.run(
+        ["ssh", "-i", key, "-o", "StrictHostKeyChecking=no",
+         "-o", "ConnectTimeout=6", "-o", "LogLevel=ERROR",
+         "haoyu@%s" % ctl, remote_cmd],
+        capture_output=True, text=True, timeout=30).stdout
+
+
+def _rank_images(key, ctl):
+    """mooncake-rank 全部 pod 的 spec 镜像（去重后的列表）。"""
+    out = _ssh(ctl, key, "kubectl -n mooncake-rank get pods -o jsonpath="
+                         "'{.items[*].spec.containers[*].image}'")
+    return sorted(set(out.split()))
 
 
 def _restart_stack():
     """按 lab 规则每轮开跑前重启 Mooncake 栈（k8s-3 stop→start）。
 
-    MC_E2E_NO_RESTART=1 时跳过（调用方保证栈干净）。"""
-    if os.environ.get("MC_E2E_NO_RESTART") == "1":
-        return
-    sd = _sd_url()
-    img = _runtime_image()
-    tag = img.split(":")[-1]
-    _req("POST", sd + "/api/tasks", {
-        "service": "k8s-3-mooncake-deployment-rank", "action": "stop",
-        "nodes": ["node4-compile"]})
-    time.sleep(8)
-    _req("POST", sd + "/api/tasks", {
-        "service": "k8s-3-mooncake-deployment-rank", "action": "start",
-        "nodes": ["node4-compile"],
-        "variables": {"TAG": tag, "MOONCAKE_IMAGE": img}})
-    # 等待 READY
-    import subprocess as _sp
-    key = os.environ.get("MC_E2E_SSH_KEY",
-                         os.path.expanduser(
-                             "~/Mooncake-Sandbox/lab/dev-vm/ssh/id_ed25519"))
-    ctl = os.environ.get("MC_E2E_CONTROLLER", "192.168.137.10")
-    deadline = time.time() + 240
+    镜像 = 沙箱 cluster.json 的 k8s.image，且必须是 ``:latest``（见
+    image_policy）。README 的 stub 示例配置在这里会硬失败。
+    MC_E2E_NO_RESTART=1 时跳过重启（调用方保证栈干净，镜像检查仍执行）。"""
+    from .image_policy import controller_info, target_image
+    ctl, key = controller_info()
+    img = target_image()
+    tag = img.rsplit(":", 1)[1]
+    if os.environ.get("MC_E2E_NO_RESTART") != "1":
+        sd = _sd_url()
+        _req("POST", sd + "/api/tasks", {
+            "service": "k8s-3-mooncake-deployment-rank", "action": "stop",
+            "nodes": ["node4-compile"]})
+        time.sleep(8)
+        _req("POST", sd + "/api/tasks", {
+            "service": "k8s-3-mooncake-deployment-rank", "action": "start",
+            "nodes": ["node4-compile"],
+            "variables": {"TAG": tag, "MOONCAKE_IMAGE": img}})
+        # 等待 READY
+        deadline = time.time() + 240
+        while time.time() < deadline:
+            time.sleep(6)
+            out = _ssh(ctl, key,
+                       "cat ~/k8s-ws/k8s-3-mooncake-deployment-rank/run/"
+                       "deploy.status 2>/dev/null")
+            if "READY" in out:
+                break
+        else:
+            raise RuntimeError("Mooncake 栈重启未就绪")
+    # READY 后核对集群实际镜像 = 目标镜像（防止 sd/模板忽略变量）
+    deadline = time.time() + 60
+    got = []
     while time.time() < deadline:
-        time.sleep(6)
-        out = _sp.run(
-            ["ssh", "-i", key, "-o", "StrictHostKeyChecking=no",
-             "-o", "ConnectTimeout=6", "-o", "LogLevel=ERROR",
-             "haoyu@%s" % ctl,
-             "cat ~/k8s-ws/k8s-3-mooncake-deployment-rank/run/"
-             "deploy.status 2>/dev/null"],
-            capture_output=True, text=True, timeout=30).stdout
-        if "READY" in out:
+        got = _rank_images(key, ctl)
+        if got == [img]:
             return
-    raise RuntimeError("Mooncake 栈重启未就绪")
+        time.sleep(3)
+    raise RuntimeError(
+        "集群镜像与 E2E 目标不一致：pods={} target={}（E2E 只允许 :latest）"
+        .format(got, img))
 
 
 def _mp_ok():
@@ -145,12 +137,8 @@ def _k8s_stack_ok():
     try:
         # controller 上 mc-bench 命名空间应不存在（上一 run 已清理）
         import subprocess
-        key = os.environ.get("MC_E2E_SSH_KEY",
-                             os.path.expanduser(
-                                 "~/Mooncake-Sandbox/lab/dev-vm/ssh/id_ed25519"))
-        cluster = os.path.join(ROOT, "configs", "_k8s", "cluster.json")
-        ctl = json.load(open(cluster, encoding="utf-8")).get(
-            "controller", {}).get("ip")
+        from .image_policy import controller_info
+        ctl, key = controller_info()
         out = subprocess.run(
             ["ssh", "-i", key, "-o", "StrictHostKeyChecking=no",
              "-o", "ConnectTimeout=6", "-o", "LogLevel=ERROR",
@@ -174,11 +162,14 @@ def run_artifacts():
     matrix = json.load(open(os.path.join(_HERE, "matrix.json"),
                             encoding="utf-8"))
     case = matrix[0]
+    from .image_policy import target_image
+    image_tag = target_image().rsplit(":", 1)[1]   # 只允许 latest
     iid = _req("POST", MP + "/api/instances", {
         "name": "e2e-" + case["name"],
         "selector": {"files": [case["config"]]},
         "flags": {"mode": "k8s", "monitor_mem": False,
-                  "monitor_urma": False}}).get("instance", {}).get("id")
+                  "monitor_urma": False, "image_tag": image_tag}}).get(
+                      "instance", {}).get("id")
     assert iid, "实例创建失败"
     rid = _req("POST", MP + "/api/instances/%s/run" % iid,
                {}).get("run", {}).get("id")

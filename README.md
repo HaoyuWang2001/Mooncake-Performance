@@ -1235,6 +1235,10 @@ run 级异常值台账 `outputs/<ts>/profiling/outliers.json` 与时间窗切片
 - **触发策略**：单元层默认跑模块相关子集；**E2E**（重资源，见 `webui/tests/e2e/`）默认不跑，
   批次触及 E2E 登记行为时**询问用户**；全量单测仅用户主动要求排查时执行（见
   `~/.config/opencode/skills/where-it-all-began/` 的测试触发策略）。
+- **E2E 镜像策略**：镜像唯一来源是 lab 沙箱 `configs/_k8s/cluster.json` 的
+  `k8s.image`，且必须是 `<name>:latest`（日期 tag/stub 直接硬失败）——集群重启与
+  bench client 消费同一值，READY 后核对 rank pods；`check_image_consistency` 再断言
+  bench 日志镜像 = rank pods 镜像 = `:latest`。构建流水线只保证 `latest` 指向最新。
 - **沉淀**：真实事故修复后回写 registry 一条规则（必要时附 E2E 检查），防止同类回归靠人脑回忆。
 
 ## 11. 注意事项与待验证项

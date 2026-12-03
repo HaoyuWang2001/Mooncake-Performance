@@ -252,6 +252,37 @@ def check_throughput_formal_bytes(art):
     assert checked >= 1, "无角色摘要可校验（非 pipeline run？）"
 
 
+def _controller_ssh(remote_cmd):
+    """以 E2E 部署配置的 controller 为目标执行只读命令（返回 stdout）。"""
+    from .image_policy import controller_info
+    ctl, key = controller_info()
+    return subprocess.run(
+        ["ssh", "-i", key, "-o", "StrictHostKeyChecking=no",
+         "-o", "ConnectTimeout=8", "-o", "LogLevel=ERROR",
+         "haoyu@%s" % ctl, remote_cmd],
+        capture_output=True, text=True, timeout=60).stdout
+
+
+def check_image_consistency(art):
+    """集群（mooncake-rank）与 bench client 必须跑同一个 ``<name>:latest``。
+
+    构建流水线只保证 latest 指向最新；带日期 tag 会把测试钉在旧构建
+    （事故 20261203：集群/客户端仍在 11-26 镜像，节点 latest 已是 12-03）。
+    来源：E2E 配置（集群重启用它）+ run 冻结的 cluster 快照（bench 实际用）
+    + 运行中 rank pod 的 spec。"""
+    from .image_policy import latest_image, snapshot_image, target_image
+    want = target_image()
+    bench = snapshot_image(art.ts_dir)
+    assert latest_image(bench) == want, ("bench 镜像不符合 latest 策略",
+                                         bench, want)
+    raw = _controller_ssh(
+        "kubectl -n mooncake-rank get pods -o jsonpath="
+        "'{.items[*].spec.containers[*].image}'")
+    rank = sorted(set(raw.split()))
+    assert rank == [want], ("集群镜像与 bench/E2E 目标不一致",
+                            rank, want, bench)
+
+
 def check_embed_skeleton_complete(art):
     """内嵌骨架完整性（20261128 报表残缺回归）：report.html 的内嵌副本
     必须覆盖 data.js 的全部 node/client/role 结构行（端到端对象树与

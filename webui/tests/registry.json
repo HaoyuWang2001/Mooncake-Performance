@@ -7491,6 +7491,24 @@
     "test_e2e_ns_gate_ignores_kubectl_notfound_text"
    ],
    "e2e": []
+  },
+  {
+   "id": "E-445",
+   "module": "kvtest",
+   "desc": "E2E 镜像钉死在旧 tag（事故 20261203）：_runtime_image 优先读运行中 pod 的镜像，集群/bench client 一直跑 202611261740.c12ff76d，而节点 latest 已指向 202612030938.68a4f9c94。修复：镜像唯一来源=沙箱 cluster.json k8s.image 且必须 :latest（日期 tag/stub 硬失败）；重启集群与创建实例（image_tag=latest）消费同一值，READY 后核对 rank pods 镜像；新增 E2E check_image_consistency 校验 run 冻结快照的 bench 镜像 == rank pods 镜像 == :latest",
+   "req": "",
+   "unit": [
+    "test_latest_image_accepts_latest_tag",
+    "test_latest_image_rejects_non_latest",
+    "test_target_image_reads_deployment_config",
+    "test_target_image_rejects_dated_tag",
+    "test_target_image_missing_or_stub_config",
+    "test_snapshot_image_reads_run_frozen_cluster",
+    "test_controller_info_reads_cluster_config"
+   ],
+   "e2e": [
+    "check_image_consistency"
+   ]
   }
  ]
 }
