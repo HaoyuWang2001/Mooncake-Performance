@@ -11,6 +11,7 @@ import hashlib
 import importlib.util
 import json
 import os
+import re
 import sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(
@@ -312,6 +313,10 @@ def _normalize_text(path, tmp):
         pass
     for form in _tmp_forms(tmp):
         text = text.replace(form, "__TMP__")
+    # 报表体积自引用（volume_out.report_html = 自身文件字节数）会随临时路径
+    # 长度变化；与视觉无关，归一化后再算哈希。
+    text = re.sub(r'"volume_out":\{"data_js":\d+,"report_html":\d+\}',
+                  '"volume_out":{"data_js":0,"report_html":0}', text)
     return text
 
 
