@@ -7,6 +7,43 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspa
 import benchmark as bm
 
 
+def test_vsegment_usage_overrides_legacy_and_drives_cleanup(monkeypatch):
+    gauges = ["master_total_capacity_bytes 9000000",
+              "segment_allocated_bytes 0",
+              "mooncake_vsegment_total_capacity_bytes 1000000",
+              "mooncake_vsegment_allocated_bytes 500000"]
+    monkeypatch.setattr(bm, "_http_get_text",
+                        lambda *a, **k: "\n".join(gauges))
+    g = {"master_metrics_url": "http://m:1/metrics"}
+    assert bm.discover_store_capacity(None, g) == 1000000
+    assert g["_store_free_auto"] == 500000
+    assert not bm._remove_keys_precheck(None, g, "cfg", "test")
+    gauges[-1] = "mooncake_vsegment_allocated_bytes 0"
+    assert bm._store_snapshot_is_clean(bm._store_usage_snapshot(None, g))
+    gauges.pop()
+    assert bm._store_usage_snapshot(None, g) is None
+    assert not bm._remove_keys_precheck(None, g, "cfg", "test")
+
+
+def test_usage_missing_allocated_does_not_skip_cleanup(monkeypatch):
+    monkeypatch.setattr(bm, "_http_get_text",
+                        lambda *a, **k: "master_total_capacity_bytes 1000000")
+    assert bm._store_usage_snapshot(
+        None, {"master_metrics_url": "http://m:1/metrics"}) is None
+
+
+def test_usage_legacy_vsegment_names_and_inactive_fallback():
+    assert bm._store_metric_usage({
+        "mooncake_vsegment_logical_capacity_bytes": [1000],
+        "mooncake_vsegment_logical_free_bytes": [600],
+        "master_allocated_bytes": [0]}) == (1000, 400)
+    assert bm._store_metric_usage({
+        "mooncake_vsegment_total_capacity_bytes": [0],
+        "mooncake_vsegment_allocated_bytes": [0],
+        "master_total_capacity_bytes": [1000],
+        "segment_allocated_bytes": [200]}) == (1000, 200)
+
+
 def test_store_total_bytes_parsing():
     assert bm._store_total_bytes({}) is None
     assert bm._store_total_bytes({"store_total_size": ""}) is None

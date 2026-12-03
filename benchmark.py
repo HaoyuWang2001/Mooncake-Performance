@@ -495,6 +495,8 @@ _STORE_METRICS = (
     "segment_allocated_bytes",
     "master_total_capacity_bytes",
     "master_allocated_bytes",
+    "mooncake_vsegment_total_capacity_bytes",
+    "mooncake_vsegment_allocated_bytes",
     "mooncake_vsegment_logical_capacity_bytes",
     "mooncake_vsegment_logical_free_bytes",
 )
@@ -540,6 +542,27 @@ def _metric_total(vals, name):
     if not series:
         return None
     return sum(series)
+
+
+def _store_metric_usage(vals):
+    """Select matching capacity/usage gauges, preferring active vsegments."""
+    for name in ("mooncake_vsegment_total_capacity_bytes",
+                 "mooncake_vsegment_logical_capacity_bytes"):
+        total = _metric_total(vals, name)
+        if total is not None and total > 0:
+            allocated = _metric_total(vals, "mooncake_vsegment_allocated_bytes")
+            if allocated is None:
+                free = _metric_total(vals, "mooncake_vsegment_logical_free_bytes")
+                if free is not None:
+                    allocated = total - free
+            return total, allocated
+    total = _metric_total(vals, "master_total_capacity_bytes")
+    if not total:
+        total = _metric_total(vals, "segment_total_capacity_bytes")
+    allocated = _metric_total(vals, "segment_allocated_bytes")
+    if allocated is None:
+        allocated = _metric_total(vals, "master_allocated_bytes")
+    return total, allocated
 
 
 def _http_get_text(url, timeout=5):
@@ -697,19 +720,12 @@ def discover_store_capacity(cluster, globals_cfg):
             k, " ({} series summed)".format(n_series) if n_series > 1 else "",
             _fmt_gib(t)))
     log_detail("store metrics ({}): {}".format(source, ", ".join(printed)))
-    total = _metric_total(vals, "master_total_capacity_bytes")
-    if total is None:
-        total = _metric_total(vals, "segment_total_capacity_bytes")
-    if not total:
-        total = _metric_total(vals, "mooncake_vsegment_logical_capacity_bytes")
+    total, allocated = _store_metric_usage(vals)
     if not total:
         log("[WARN] store capacity probe: total capacity gauge missing in "
             "{}; set store_total_size manually".format(source))
         return None
     globals_cfg["_store_total_auto"] = int(total)
-    allocated = _metric_total(vals, "segment_allocated_bytes")
-    if allocated is None:
-        allocated = _metric_total(vals, "master_allocated_bytes")
     free = (total - allocated) if allocated is not None else None
     globals_cfg["_store_free_auto"] = int(free) if free is not None else None
     log_detail("store capacity (probed): total={}{}".format(
@@ -823,15 +839,9 @@ def _store_usage_snapshot(cluster, globals_cfg):
     if text is None:
         return None
     vals = _parse_prometheus_metrics(text)
-    total = _metric_total(vals, "master_total_capacity_bytes")
-    if not total:
-        total = _metric_total(vals, "segment_total_capacity_bytes")
-    if not total:
-        total = _metric_total(vals, "mooncake_vsegment_logical_capacity_bytes")
-    allocated = _metric_total(vals, "segment_allocated_bytes")
+    total, allocated = _store_metric_usage(vals)
+    # Unknown usage must not be interpreted as an empty store.
     if allocated is None:
-        allocated = _metric_total(vals, "master_allocated_bytes")
-    if total is None and allocated is None:
         return None
     total = total or 0.0
     allocated = allocated or 0.0
@@ -874,7 +884,7 @@ def _verify_store_clean(cluster, globals_cfg, cfg_name, when):
                snap["pct"] * 100.0, len(nonzero), len(snap["seg_alloc"])))
     if detail:
         msg += ": " + detail
-    if snap["pct"] > _STORE_CLEAN_TOLERANCE:
+    if not _store_snapshot_is_clean(snap):
         if _require_clean_store(globals_cfg):
             raise RuntimeError(
                 "{} — store is NOT clean after remove-keys ({:.1f}% > {:.0f}% "
