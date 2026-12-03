@@ -5189,7 +5189,8 @@ def run_basic_scenario(cluster, globals_cfg, cfg, ts, args):
                     _profiling_targets(cluster, matrix, involved_nodes, ts,
                                        cfg_name, dry),
                     cfg_name,
-                    remote_profiling_dir(remote_log_dir, cfg_name))
+                    remote_profiling_dir(remote_log_dir, cfg_name),
+                    service_targets=_spdiag_service_targets(cluster, matrix))
             except Exception as exc:
                 log("[WARN] [profile] start failed: {}".format(exc))
         log_phase("基准测试", level=2)
@@ -5618,15 +5619,129 @@ def _k8s_pod_host_ip(controller, ns, pod):
     return ip
 
 
+def _spdiag_service_targets(cluster, matrix):
+    """Discover the master/store targets that run spdiag alongside the clients.
+
+    Configuration is channel-specific and explicit (no fallback):
+      k8s: ``tools.spdiag.namespace`` + ``tools.spdiag.pod_selectors``
+      ssh: ``tools.spdiag.service_nodes``
+    Missing/invalid required keys only skip the service targets ([WARN]); the
+    client spdiag still runs.  Service Pods are NOT registered as benchmark
+    workers.  No result count cap: every Pod matching the selector is included.
+    """
+    cfg = ((matrix or {}).get("tools") or {}).get("spdiag") or {}
+    if not cfg.get("enabled"):
+        return {}
+    result = {}
+    controller = cluster.get("_controller")
+    if controller is not None:
+        # k8s channel: ssh-only key must never be inferred.
+        if cfg.get("service_nodes"):
+            log("[WARN] [profile] spdiag service: service_nodes only applies "
+                "to configs/_ssh -> ignored")
+        namespace = str(cfg.get("namespace") or "").strip()
+        if not namespace:
+            log("[WARN] [profile] spdiag service: namespace is required in "
+                "configs/_k8s (no fallback) -> service targets skipped")
+            return result
+        selectors = cfg.get("pod_selectors")
+        if selectors is None:
+            log("[WARN] [profile] spdiag service: pod_selectors is required in "
+                "configs/_k8s -> service targets skipped")
+            return result
+        if not isinstance(selectors, dict):
+            log("[WARN] [profile] spdiag service: pod_selectors must be a "
+                "role->selector object -> service targets skipped")
+            return result
+        if not selectors:
+            return result  # explicit off
+        seen = set()
+        for role in sorted(selectors):
+            selector = str(selectors[role] or "").strip()
+            if not selector:
+                log("[WARN] [profile] spdiag service role={}: empty selector "
+                    "-> role skipped".format(role))
+                continue
+            try:
+                out, rc = controller_run(
+                    controller, ["-n", namespace, "get", "pods", "-l", selector,
+                                 "-o", "json"], check=False)
+                if rc != 0:
+                    raise RuntimeError(out.strip()[:300])
+                found = 0
+                for item in json.loads(out).get("items", []):
+                    metadata = item.get("metadata") or {}
+                    status = item.get("status") or {}
+                    ready = any(c.get("type") == "Ready" and c.get("status") == "True"
+                                for c in status.get("conditions", []))
+                    if (metadata.get("deletionTimestamp")
+                            or status.get("phase") != "Running"
+                            or not ready or not status.get("podIP")):
+                        continue
+                    pod = metadata.get("name")
+                    if not pod or pod in seen:
+                        continue
+                    seen.add(pod)
+                    key = "service-{}-{}".format(role, pod)
+                    result[key] = {
+                        "kind": "k8s-pod", "_pod": pod, "_ns": namespace,
+                        "_ctx": controller.get("_ctx", ""),
+                        "_controller": controller,
+                        "_controller_workspace": (cluster.get("k8s") or {}).get(
+                            "controller_workspace", ""),
+                        "ip": status["podIP"], "fabric_ip": status["podIP"],
+                        "_service": True, "_role": role,
+                        "_node_name": (item.get("spec") or {}).get("nodeName", ""),
+                    }
+                    log_detail("[profile] spdiag service target {}: {}/{}".format(
+                        role, namespace, pod))
+                    found += 1
+                if not found:
+                    log("[WARN] [profile] spdiag service role={}: no Running/Ready "
+                        "pods for selector {!r} in {}".format(
+                            role, selector, namespace))
+            except Exception as exc:
+                log("[WARN] [profile] spdiag service role={}: {}".format(
+                    role, exc))
+        return result
+    # ssh channel: k8s-only keys must never be inferred.
+    for key in ("namespace", "pod_selectors"):
+        if cfg.get(key):
+            log("[WARN] [profile] spdiag service: {} only applies to "
+                "configs/_k8s -> ignored".format(key))
+    names = cfg.get("service_nodes")
+    if names is None:
+        log("[WARN] [profile] spdiag service: service_nodes is required in "
+            "configs/_ssh (no fallback) -> service targets skipped")
+        return result
+    if not isinstance(names, list):
+        log("[WARN] [profile] spdiag service: service_nodes must be a list "
+            "-> service targets skipped")
+        return result
+    known = cluster.get("nodes") or {}
+    for name in dict.fromkeys(names):
+        if name in known:
+            result[name] = get_node(cluster, name)
+            log_detail("[profile] spdiag service target: {}".format(name))
+        else:
+            log("[WARN] [profile] spdiag service: unknown node {!r} in "
+                "service_nodes -> skipped".format(name))
+    return result
+
+
 def _node_display(cluster, node, name):
     """报表/产物的节点显示名 = **节点 IP**：
     - k8s-pod → 宿主节点 IP（status.hostIP）；同主机多 pod 共用同一显示名
       （节点视角合并，符合「节点级」语义）；
+    - 服务端 spdiag 目标 → svc-<role>-<pod>（每个 Pod 单独一份，形态可读）；
     - ssh → 节点管理 IP；若多个节点共用同一 IP（示例配置常见 127.0.0.1）
       则回退原节点名，避免误合并；
     - 取不到 IP 时回退名称（绝不丢节点）。"""
     if not node:
         return name
+    if node.get("_service"):
+        return "svc-{}-{}".format(node.get("_role", "svc"),
+                                  node.get("_pod", name))
     if node.get("kind") == "k8s-pod":
         return node.get("host_ip") or name
     ip = node.get("ip")
@@ -6391,7 +6506,8 @@ def run_pipeline_scenario(cluster, globals_cfg, cfg, ts, args):
                                                involved_nodes, ts, cfg_name,
                                                dry),
                             cfg_name,
-                            remote_profiling_dir(remote_log_dir, cfg_name))
+                            remote_profiling_dir(remote_log_dir, cfg_name),
+                            service_targets=_spdiag_service_targets(cluster, matrix))
                     except Exception as exc:
                         log("[WARN] [profile] start failed: {}".format(exc))
             if plan.get("dual"):
@@ -6627,7 +6743,8 @@ def run_pipeline_scenario(cluster, globals_cfg, cfg, ts, args):
                                                involved_nodes, ts, cfg_name,
                                                dry),
                             cfg_name,
-                            remote_profiling_dir(remote_log_dir, cfg_name))
+                            remote_profiling_dir(remote_log_dir, cfg_name),
+                            service_targets=_spdiag_service_targets(cluster, matrix))
                     except Exception as exc:
                         log("[WARN] [profile] start failed: {}".format(exc))
                 stage = "launch writers ({})".format(ds)
@@ -8531,7 +8648,8 @@ def run_kvtest_scenario(cluster, globals_cfg, cfg, ts, args):
                                            ts, cfg_name, dry),
                         cfg_name,
                         remote_profiling_dir(remote_log_dir, cfg_name),
-                        epoch_base=time.time())
+                        epoch_base=time.time(),
+                        service_targets=_spdiag_service_targets(cluster, matrix))
                 except Exception as exc:
                     log("[WARN] [profile] start failed: {}".format(exc))
             if plan.get("dual"):
@@ -8619,7 +8737,8 @@ def run_kvtest_scenario(cluster, globals_cfg, cfg, ts, args):
                                            ts, cfg_name, dry),
                         cfg_name,
                         remote_profiling_dir(remote_log_dir, cfg_name),
-                        epoch_base=time.time())
+                        epoch_base=time.time(),
+                        service_targets=_spdiag_service_targets(cluster, matrix))
                 except Exception as exc:
                     log("[WARN] [profile] start failed: {}".format(exc))
             stage = "/start ({})".format(ds)

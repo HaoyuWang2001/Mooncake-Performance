@@ -1,10 +1,15 @@
 {
-  "_note": "k8s 通道 profiling 矩阵模板（复制为 configs/_k8s/profile.json，gitignored）。spdiag/perf/runqlat/offcputime 在 involved benchmark client pod 内跑（与 mem/urma 同时开启也不会被派到 monitor DaemonSet：两者按 _monitor 标记分流），工具取决于镜像（sudo 字段在 k8s 下无意义，pod 内即 root）；spdiag 启动为 status 驱动（`spdiag status`：not running → start / is running → restart）。mem/urma 由每 run 的 monitor DaemonSet 以节点级方式采样（hostPID + 宿主工具经 nsenter/chroot 借用；镜像无需 mdcli）：urma 需节点上装有 mdcli（先按 profiling/README.md 的可达性烟测验证），否则自动跳过；mem 的 proc_pattern 在 kvtest 场景自动改用 kvtest 二进制名。nodes=auto 表示本配置涉及的宿主节点。",
+  "_note": "k8s 通道 profiling 矩阵模板（复制为 configs/_k8s/profile.json，gitignored）。spdiag/perf/runqlat/offcputime 在 involved benchmark client pod 内跑，另按 tools.spdiag.namespace + tools.spdiag.pod_selectors 发现 master/store 服务端 Pod（只跑 spdiag，不加入 worker）；两者按 _monitor 标记分流，不会互相串台。namespace 与 pod_selectors 开启 spdiag 时必填、无回退：缺失即告警并跳过服务端目标；pod_selectors 用 {} 显式关闭服务端，选择器按 Pod 标签控制范围（命中多少测多少，不设上限）。工具取决于镜像（sudo 字段在 k8s 下无意义，pod 内即 root）；spdiag 启动为 status 驱动（`spdiag status`：not running → start / is running → restart）。mem/urma 由每 run 的 monitor DaemonSet 以节点级方式采样（hostPID + 宿主工具经 nsenter/chroot 借用；镜像无需 mdcli）：urma 需节点上装有 mdcli（先按 profiling/README.md 的可达性烟测验证），否则自动跳过；mem 的 proc_pattern 在 kvtest 场景自动改用 kvtest 二进制名。nodes=auto 表示本配置涉及的宿主节点。",
   "nodes": "auto",
   "trigger": "whole_run",
   "tools": {
     "spdiag": {
-      "enabled": true
+      "enabled": true,
+      "namespace": "mooncake-rank",
+      "pod_selectors": {
+        "master": "role=master",
+        "store": "role=store"
+      }
     },
     "perf": {
       "enabled": false,

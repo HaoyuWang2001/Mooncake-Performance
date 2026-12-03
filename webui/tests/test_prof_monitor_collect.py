@@ -117,7 +117,7 @@ def test_spdiag_show_uses_per_pod_cfg_dir(tmp_path, monkeypatch):
     def fake_run(ip, node, cmd, quiet=True):
         if " show > " in cmd:
             shows[node.get("_pod") or "ssh"] = cmd
-        return ""
+        return "OK" if "test -s" in cmd else ""
 
     def fake_pull(ip, node, remote, local_dir, dry_run=False):
         pulls[node.get("_pod") or "ssh"] = remote
@@ -160,14 +160,14 @@ def test_collect_console_fold_one_summary_line(tmp_path, capsys, monkeypatch):
         assert pulled == {"10.0.0.1", "10.0.0.2"}
         out = capsys.readouterr().out
         # one summary line, zero per-file lines
-        collect_lines = [l for l in out.splitlines() if "] collected" in l]
+        collect_lines = [l for l in out.splitlines() if "] collect:" in l]
         per_file = [l for l in out.splitlines()
-                    if "collected n" in l and "files from" not in l]
+                    if "collected n" in l and "targets" not in l]
         assert len(collect_lines) == 1, out
         assert not per_file, out
         import re
-        assert re.search(r"\[profile\] collected 8 files from 2 nodes: "
-                         r"mem\.\*×2, monitor\.config\.json×2", out), out
+        assert re.search(r"\[profile\] collect: 2 targets \(client 2, service 0\), "
+                         r"8 files: mem\.\*×2, monitor\.config\.json×2", out), out
         # benchmark.log keeps all 8 raw lines verbatim + the summary digest
         text = logf.read_text(encoding="utf-8")
         for node in ("n1", "n2"):
@@ -175,7 +175,7 @@ def test_collect_console_fold_one_summary_line(tmp_path, capsys, monkeypatch):
                       "monitor.config.json"):
                 assert "collected {}/{}".format(node, f) in text, \
                     "benchmark.log lost a raw line: {}/{}".format(node, f)
-        assert "collected 8 files from 2 nodes" in text
+        assert "collect: 2 targets (client 2, service 0)" in text
     finally:
         utils.close_detail_log()
 
@@ -210,8 +210,8 @@ def test_collect_failure_warn_stays_on_console(tmp_path, capsys, monkeypatch):
         out = capsys.readouterr().out
         assert "[WARN] [profile] collect n2/mem.proc.csv: scp size mismatch" in out
         import re
-        m = re.search(r"\[profile\] collected 7 files from 2 nodes: "
-                      r"mem\.\*: (.+), monitor\.config\.json×2"
+        m = re.search(r"\[profile\] collect: 2 targets \(client 2, service 0\), "
+                      r"7 files: mem\.\*: (.+), monitor\.config\.json×2"
                       r"; 1 collect error \(see \[WARN\] above\)", out)
         assert m, out
         assert "mem.host.csv×2, mem.proc.csv×1, mem.err.log×2" == m.group(1)
@@ -256,8 +256,8 @@ def test_start_profiling_injects_epoch_base(monkeypatch, tmp_path):
 
 
 def test_started_line_console_compact_log_full(tmp_path, capsys, monkeypatch):
-    """started 行压缩：console 只有一条紧凑汇总（N nodes × [tools]），
-    benchmark.log 保留完整 node -> tools 映射。所有节点工具集一致。"""
+    """started 行压缩：console 只有一条「动作 + 数量」汇总，
+    benchmark.log 保留完整 node -> tools 映射。"""
     import utils
 
     def fake_run(ip, node, cmd, quiet=True):
@@ -282,9 +282,9 @@ def test_started_line_console_compact_log_full(tmp_path, capsys, monkeypatch):
                                          ["n1", "n2"], "cfg", "/remote/out")
         assert sess and len(sess["tools"]) == 2
         out = capsys.readouterr().out
-        started = [l for l in out.splitlines() if "[profile] started" in l]
+        started = [l for l in out.splitlines() if "[profile] start:" in l]
         assert len(started) == 1, out
-        assert started[0].endswith("2 nodes × ['mem', 'urma']"), started[0]
+        assert started[0].endswith("2/2 targets (client 2/2: mem,urma)"), started[0]
         assert "n1" not in started[0] and "n2" not in started[0]
         text = logf.read_text(encoding="utf-8")
         assert "'n1': ['mem', 'urma']" in text

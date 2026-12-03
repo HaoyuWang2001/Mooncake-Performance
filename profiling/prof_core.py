@@ -133,10 +133,14 @@ def _ledger_row(ip, node_name, pid, label, marker, cfg_name):
 
 
 def start_profiling(cluster, matrix, involved_nodes, cfg_name, remote_out_dir,
-                    epoch_base=None):
+                    epoch_base=None, service_targets=None):
     """Start every enabled tool on every profiling node. Returns the session
     dict (or None when nothing could start). Per-tool failures are isolated:
     one broken tool only skips itself ([WARN]) and never aborts the rest.
+
+    service_targets: extra master/store nodes discovered by the orchestrator
+    (``benchmark._spdiag_service_targets``). They run spdiag ONLY and are never
+    registered as benchmark workers.
 
     epoch_base: orchestrator clock (epoch seconds) at sampler start. When
     given, the mem/urma samplers stamp samples as
@@ -148,8 +152,14 @@ def start_profiling(cluster, matrix, involved_nodes, cfg_name, remote_out_dir,
     based), so they pass None."""
     import benchmark as bm  # .state ledger helpers
     nodes = _profiling_nodes(cluster, matrix, involved_nodes)
+    extra_nodes = service_targets or {}
+    service_only = set(extra_nodes) - set(nodes)
+    cluster = dict(cluster, nodes=dict(cluster.get("nodes", {}), **extra_nodes))
+    nodes += [name for name in extra_nodes if name not in nodes]
     session = {"nodes": nodes, "tools": {}, "remote_out_dir": remote_out_dir,
-               "cfg": cfg_name, "matrix_tools": matrix["tools"]}
+               "cfg": cfg_name, "matrix_tools": matrix["tools"],
+               "service_nodes": set(service_only), "spdiag_start": {},
+               "node_configs": {name: get_node(cluster, name) for name in nodes}}
     # k8s mixed target lists: the monitor DaemonSet pseudo-nodes (``_monitor``)
     # host ONLY the node-level samplers (mem/urma); the involved benchmark pods
     # run ONLY the in-container tools (spdiag/perf/runqlat/offcputime). Without
@@ -198,6 +208,10 @@ def start_profiling(cluster, matrix, involved_nodes, cfg_name, remote_out_dir,
                     node_name, exc))
         started = {}
         for tool, tcfg in matrix["tools"].items():
+            # master/store targets are spdiag-only: never start samplers,
+            # perf or bpftrace on a service Pod.
+            if node_name in service_only and tool != "spdiag":
+                continue
             if not tcfg.get("enabled"):
                 continue
             # split routing (see has_monitor above): node-level samplers stay
@@ -227,8 +241,10 @@ def start_profiling(cluster, matrix, involved_nodes, cfg_name, remote_out_dir,
                 else:
                     present = _run(ip, n, "command -v {} >/dev/null 2>&1 && echo OK || echo MISSING".format(probe))
                 if present != "OK":
-                    log_agg("profile.avail", "[profile] {} unavailable on {} -> skipped".format(
-                        tool, node_name))
+                    # Failure path: every failing target is printed with its
+                    # identity (never folded into a generic summary).
+                    log_agg("profile.avail", "[WARN] [profile] {} unavailable "
+                            "on {} -> skipped".format(tool, node_name))
                     continue
                 if tcfg.get("sudo"):
                     # privilege probe: without NOPASSWD the tool would die
@@ -241,12 +257,11 @@ def start_profiling(cluster, matrix, involved_nodes, cfg_name, remote_out_dir,
                 if tool == "spdiag":
                     # status-driven start: `restart` expects a running
                     # collector, `start` a stopped one — probe first and pick
-                    # the matching subcommand so the log always shows what
-                    # actually ran (the old `restart || start` blind fallback
-                    # could not be told apart afterwards). status may exit
-                    # non-zero when the collector is down, hence `|| true`;
-                    # an unrecognized status output skips this target with a
-                    # WARN and never fails the scenario.
+                    # the matching subcommand so the session records what
+                    # actually ran. status may exit non-zero when the collector
+                    # is down, hence `|| true`; an unrecognized status output
+                    # skips this target with a WARN and never fails the
+                    # scenario.
                     status = _run(ip, n, "{} status 2>/dev/null || true".format(
                         _bin(tcfg)))
                     if "not running" in status:
@@ -258,11 +273,12 @@ def start_profiling(cluster, matrix, involved_nodes, cfg_name, remote_out_dir,
                             "unrecognized {!r} -> skipped".format(
                                 node_name, status.strip()[:120]))
                         continue
-                    out = _run(ip, n, "{} {}".format(_bin(tcfg), sub))
-                    log("[profile] spdiag {} on {} (status: {}; {})".format(
-                        sub, node_name, status.strip() or "?",
-                        out or "ok"))
+                    _run(ip, n, "{} {}".format(_bin(tcfg), sub))
                     started[tool] = None
+                    session["spdiag_start"][node_name] = {
+                        "cmd": sub, "status": status.strip(),
+                        "service": node_name in service_only,
+                        "at": time.time()}
                 elif tool == "perf":
                     out_file = "{}/{}".format(remote_out_dir, tcfg.get("output", "perf.data"))
                     err_file = "{}/perf.data.err".format(remote_out_dir)
@@ -345,21 +361,54 @@ def start_profiling(cluster, matrix, involved_nodes, cfg_name, remote_out_dir,
                 log("[WARN] [profile] start {} on {}: {}".format(tool, node_name, exc))
         if started:
             session["tools"][node_name] = started
-    # fold the per-node "unavailable -> skipped" lines (console only;
-    # benchmark.log keeps each one)
+    # fold the per-node "unavailable -> skipped" lines: every line is a
+    # failure and was already printed with its target identity, so the fold
+    # prints no success summary.
     flush_agg("profile.avail")
     if not session["tools"]:
+        log("[WARN] [profile] start: no profiling target started")
         return None
-    # console: one compact line ("N nodes × [tools]"); benchmark.log keeps
-    # the full node -> tools mapping (log_detail is console-silent unless
-    # --verbose). Every profiling target runs the same enabled tool set, so
-    # one node's list describes all of them.
+    # Console contract: exactly one line for this operation, "action + count".
+    # benchmark.log keeps the full node -> tools mapping (log_detail is
+    # console-silent unless --verbose).
+    def _kind(name):
+        if name in service_only:
+            return "service"
+        try:
+            if get_node(cluster, name).get("_monitor"):
+                return "monitor"
+        except Exception:
+            pass
+        return "client"
+
+    groups = {}
+    for name in nodes:
+        kind = _kind(name)
+        g = groups.setdefault(kind, {"targeted": 0, "started": 0,
+                                     "tools": set(), "roles": {}})
+        g["targeted"] += 1
+        if name in session["tools"]:
+            g["started"] += 1
+            g["tools"].update(session["tools"][name])
+        if kind == "service":
+            role = str((get_node(cluster, name) or {}).get("_role") or "?")
+            g["roles"][role] = g["roles"].get(role, 0) + 1
+    parts = []
+    for kind in ("client", "monitor", "service"):
+        g = groups.get(kind)
+        if not g:
+            continue
+        text = "{} {}/{}".format(kind, g["started"], g["targeted"])
+        if g["tools"]:
+            text += ": {}".format(",".join(sorted(g["tools"])))
+        if g["roles"]:
+            text += " [{}]".format(", ".join(
+                "{} {}".format(r, c) for r, c in sorted(g["roles"].items())))
+        parts.append(text)
     tools_by_node = {k: list(v.keys()) for k, v in session["tools"].items()}
     log_detail("[profile] started: {}".format(tools_by_node))
-    started_tools = next(iter(tools_by_node.values()))
-    log("[profile] started: {} node{} × {}".format(
-        len(tools_by_node), "" if len(tools_by_node) == 1 else "s",
-        started_tools))
+    log("[profile] start: {}/{} targets ({})".format(
+        len(session["tools"]), len(nodes), "; ".join(parts)))
     return session
 
 
@@ -433,18 +482,21 @@ def _spdiag_show_file(remote_out_dir, session, node):
         log_dir, pod, session.get("cfg", ""))
 
 
-def _collect_summary(results):
-    """One console line summarizing stop_and_collect pulls from the per-node
+def _collect_summary(results, service_nodes=None):
+    """One console line summarizing stop_and_collect pulls from the per-target
     results [(node_name, ok_files, fail_count), ...].
 
-    monitor artifacts group per tool (mem.* / urma.*), everything else lists
-    per file with its node count; uneven counts inside a tool (a file failed
-    on one node) degrade to the explicit per-file form. Returns None for an
-    empty result list (caller falls back to the generic fold)."""
+    Normal path contract: a single line = action ("collect") + counts
+    (targets / files / client-service split).  Failures were already printed
+    verbatim by the caller; this line only carries their count.  Returns None
+    for an empty result list (caller falls back to the generic fold)."""
     if not results:
         return None
+    service_nodes = set(service_nodes or ())
     total = sum(len(files) for _n, files, _f in results)
-    nodes = len(results)
+    targets = len(results)
+    service_targets = sum(1 for n, _files, _f in results if n in service_nodes)
+    client_targets = targets - service_targets
     fails = sum(f for _n, _files, f in results)
     counts = {}
     for _node, files, _f in results:
@@ -465,8 +517,11 @@ def _collect_summary(results):
         known.update(fl)
     for fname in sorted(f for f in counts if f not in known):
         parts.append("{}×{}".format(fname, counts[fname]))
-    msg = "[profile] collected {} files from {} node{}: {}".format(
-        total, nodes, "" if nodes == 1 else "s", ", ".join(parts))
+    msg = "[profile] collect: {} targets (client {}, service {}), {} file{}".format(
+        targets, client_targets, service_targets, total,
+        "" if total == 1 else "s")
+    if parts:
+        msg += ": " + ", ".join(parts)
     if fails:
         msg += "; {} collect error{} (see [WARN] above)".format(
             fails, "" if fails == 1 else "s")
@@ -478,6 +533,11 @@ def stop_and_collect(cluster, session, local_prof_dir):
     if not session:
         return
     import benchmark as bm
+    # Service targets only exist in the start-time snapshot: the caller's
+    # cluster never registered them as workers (they must not leak into it).
+    if session.get("node_configs"):
+        cluster = dict(cluster or {}, nodes=dict(
+            (cluster or {}).get("nodes", {}), **session["node_configs"]))
     items = list(session["tools"].items())
     # local artifact dir per target: node display name (= node IP in the
     # report), so a human browsing logs/<cfg>/profiling/ sees hosts, not pod
@@ -512,6 +572,7 @@ def stop_and_collect(cluster, session, local_prof_dir):
         remote_out = session["remote_out_dir"]
         collected = []
         remote_paths = {}
+        pre_fails = 0
         for tool, pid in tools.items():
             tcfg = session["matrix_tools"].get(tool, {})
             try:
@@ -520,6 +581,16 @@ def stop_and_collect(cluster, session, local_prof_dir):
                     _run(ip, n, "mkdir -p {}".format(
                         out_file.rsplit("/", 1)[0]))
                     _run(ip, n, "{} show > {}".format(_bin(tcfg), out_file))
+                    # Validation: a 0-byte table means the collector never
+                    # attached to the instrumented process. Never report it
+                    # as a successful collection.
+                    check = _run(ip, n, "test -s {} && echo OK || echo EMPTY"
+                                 .format(shlex.quote(out_file)))
+                    if str(check).strip() != "OK":
+                        pre_fails += 1
+                        log("[WARN] [profile] spdiag show empty on {}: {}".format(
+                            dir_names.get(node_name, node_name), out_file))
+                        continue
                     collected.append("spdiag.show.txt")
                     remote_paths["spdiag.show.txt"] = out_file
                 elif tool in MONITOR_ARTIFACTS:
@@ -593,7 +664,7 @@ def stop_and_collect(cluster, session, local_prof_dir):
             except Exception as exc:
                 log("[WARN] [profile] spdiag tree on {}: {}".format(node_name, exc))
         bm.state_remove([{"ip": ip, "pid": p} for p in tools.values() if p])
-        return (node_name, ok_files, fails)
+        return (node_name, ok_files, fails + pre_fails)
 
     from concurrent.futures import ThreadPoolExecutor
     results = []
@@ -602,14 +673,18 @@ def stop_and_collect(cluster, session, local_prof_dir):
             results = list(pool.map(_one, items))
     except Exception as exc:
         log("[WARN] [profile] stop_and_collect: {}".format(exc))
-    # fold the per-file console lines into one structured summary (N nodes x
-    # M files would otherwise bury the rest of the console output). A summary
-    # build failure degrades to the generic "(+N similar)" fold, never raises.
+    # fold the per-file console lines into one structured summary (one line =
+    # action + counts per the benchmark-rules log contract). A summary build
+    # failure degrades to the generic fold, never raises.
     try:
-        summary = _collect_summary(results)
+        summary = _collect_summary(results, session.get("service_nodes"))
     except Exception:
         summary = None
-    flush_agg("profile.collect", summary)
+    # One normal-path line per collect operation, even when every target
+    # failed before producing a successful pull (no log_agg group exists then).
+    st = flush_agg("profile.collect", summary)
+    if summary and not (st and st.get("count")):
+        log(summary)
     flush_agg("profile.tree")
 
 

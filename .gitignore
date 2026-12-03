@@ -8,6 +8,7 @@ outputs/*
 
 scripts/env.sh
 configs/*
+!configs/README.md
 !configs/cluster.example.json
 !configs/global.example.json
 !configs/basic

@@ -1,0 +1,88 @@
+# configs 目录结构与约束
+
+本目录按 **运行通道** 和 **配置用途** 分层。所有文件遵守
+`.opencode/skills/benchmark-rules/SKILL.md` 的硬规则：配置显式、禁止静默回退、
+通道隔离、日志两态、产物必校验。
+
+## 目录职责
+
+```text
+configs/
+  _k8s/            k8s 通道专属模板与实例（cluster / global / profile / templates）
+  _ssh/            ssh 通道专属模板与实例（cluster / global / profile）
+  basic/           basic 场景配置
+  pipeline/        pipeline 场景配置
+  kvtest/          kvtest 场景配置
+  _spdiag_trees/   spdiag 文本打点树定义
+  _trace_trees/    trace 阶段树定义
+  cluster.json     共享运行时上下文（gitignored）
+  global.json      共享运行时上下文（gitignored）
+```
+
+- `*.example.json` 入库，作为模板；复制为同目录 `*.json` 后使用。
+- `cluster.json` / `global.json` / `profile.json` 实例文件被 gitignore。
+- 具体目录以文件系统为准；新增通道时在 `_<channel>/` 下放置同名模板。
+
+## 通道隔离（硬约束）
+
+| 配置目录 | 只能出现 | 禁止出现 |
+| --- | --- | --- |
+| `configs/_k8s/**` | k8s 专属键（namespace、Pod 选择器、Deployment/DaemonSet 模板） | ssh 专属键 |
+| `configs/_ssh/**` | ssh 专属键（节点名、SSH 参数） | k8s 专属键 |
+
+程序检测到对方通道的键时会打印 `[WARN]` 并忽略该键，不会据此推断或回退。
+
+## profiling：`tools.spdiag`
+
+`enabled` 是总开关。开启后默认范围 = benchmark client + master/store。
+服务端目标只运行 spdiag，不加入 benchmark worker 集合。
+
+### k8s（`configs/_k8s/profile.json`）
+
+```json
+"spdiag": {
+  "enabled": true,
+  "namespace": "mooncake-rank",
+  "pod_selectors": {
+    "master": "role=master",
+    "store": "role=store"
+  }
+}
+```
+
+- `namespace`：**必填**，服务端 Pod 所在 namespace；未配置 → `[WARN]` 并跳过服务端目标。
+  不从 `master_addr` / `master_metrics_url` 推导。
+- `pod_selectors`：**必填**，角色 → 标准 `kubectl get pods -l` 选择器。
+  - 每个 key 是一个逻辑角色，value 决定该角色测哪些 Pod；
+  - 只测 master：删掉 `store` 键；
+  - 不测服务端：`{}`（显式关闭，不产生告警）；
+  - 收窄范围：给 Pod 打标签后在选择器里筛选，例如
+    `{"store": "role=store,spdiag-enabled=true"}`；
+  - 命中多少测多少，不设数量上限；只选择未删除、Running、Ready、有 podIP 的 Pod。
+
+### ssh（`configs/_ssh/profile.json`）
+
+```json
+"spdiag": {
+  "enabled": true,
+  "service_nodes": ["master_node", "store_node"]
+}
+```
+
+- `service_nodes`：**必填**，要运行 spdiag 的服务节点名列表。
+- 不测服务端：`[]`（显式关闭）。
+- 未知节点名 → `[WARN]` 并跳过该节点。
+- 不再从 `mooncake_store_nodes` 或 `master_addr` 自动匹配。
+
+## 日志与产物
+
+- 启动/收集各只打印一条「动作 + 数量」汇总；失败按节点/Pod 逐条 `[WARN]`。
+- `spdiag show` 为空、不可读或截断 → 按失败处理，不写入成功汇总。
+- 服务端产物目录为 `logs/<配置名>/profiling/svc-<role>-<pod>/`。
+
+## 新增配置项的自查
+
+1. 是否只属于一个通道？是 → 放进对应 `_<channel>/` 模板。
+2. 是否必填？是 → 缺失时 `[WARN]` + 跳过，不设隐式默认值。
+3. 是否有“省略即关闭”的歧义？改为显式空集合。
+4. 是否更新了 `webui/tests/registry.json` 的规则与测试映射？

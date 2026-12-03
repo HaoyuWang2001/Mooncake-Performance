@@ -21,7 +21,7 @@ python profiling/profiling.py --trace outputs/<ts> [--at HH:MM:SS.micro] [--thre
 
 | 工具 | 覆盖 | 命令形态 | 权限 |
 | --- | --- | --- | --- |
-| `spdiag` | 侵入式代码段耗时聚合（GetReplicaList 等） | `spdiag status` → `not running`→`start` / `is running`→`restart` → 运行 → `spdiag show > spdiag.show.txt` | ssh：节点级全局；k8s：benchmark client pod 内（每 pod 独立 SHM） |
+| `spdiag` | 侵入式代码段耗时聚合（GetReplicaList 等） | `spdiag status` → `not running`→`start` / `is running`→`restart` → 运行 → `spdiag show > spdiag.show.txt` | ssh：节点级全局；k8s：benchmark client pod 内（每 pod 独立 SHM）+ 显式配置的 master/store 服务端 Pod |
 | `perf` | on-CPU 任意函数火焰图（系统级 `-a`） | `sudo -n perf record -F 99 -a -g --call-graph fp -o perf.data`，SIGINT 后轮询落盘再收集；stderr 存 `perf.data.err` 一并收集 | sudo（可关） |
 | `runqlat` | 调度延迟直方图（bt/runqlat.bt，周期输出带时间戳） | `sudo -n env INTERVAL=10 bpftrace runqlat.bt`（.bt 启动时推送到远端 profiling 目录） | sudo（可关） |
 | `offcputime` | off-CPU/持锁等待（bt/offcputime.bt，大事件明细带时间戳） | `sudo -n env MIN_BLOCK_US=1000 bpftrace offcputime.bt`（同上） | sudo（可关） |
@@ -50,6 +50,33 @@ python profiling/profiling.py --trace outputs/<ts> [--at HH:MM:SS.micro] [--thre
 三个场景（basic / pipeline / kvtest）都接入了同一套生命周期；kvtest 会把 mem 的
 `proc_pattern` 默认值自动改成 kvtest 二进制名（`mooncake_kvtest`），profile.json
 里显式写了的 pattern 优先。
+
+## master / store 的 spdiag（服务端目标）
+
+`tools.spdiag.enabled=true` 时，默认范围 = benchmark client + master/store。
+服务端 Pod 只运行 spdiag，不会加入 benchmark worker 集合，也不会被 pod 清理流程删除。
+配置按通道分离、显式必填、无回退（见 `configs/README.md`）：
+
+- **k8s**：`tools.spdiag.namespace`（必填）+ `tools.spdiag.pod_selectors`
+  （必填，角色 → `kubectl get pods -l` 选择器）。缺失任一键 → `[WARN]` 并跳过服务端目标。
+  `pod_selectors` 用 `{}` 显式关闭；按 Pod 标签控制范围，命中多少测多少，不设数量上限。
+  例：`{"master": "role=master", "store": "role=store,spdiag=enabled"}`。
+- **ssh**：`tools.spdiag.service_nodes`（必填，节点名列表）。`[]` 显式关闭；
+  未知节点名 `[WARN]` 跳过。不再从 `mooncake_store_nodes` / `master_addr` 推断。
+
+正常路径控制台只打印一条「动作 + 数量」汇总（client / service 拆分），
+失败按节点/Pod 逐条 `[WARN]`：
+
+```text
+[profile] start: 7/7 targets (client 3/3: spdiag,mem; service 4/4: spdiag [master 1, store 3])
+[profile] collect: 7 targets (client 3, service 4), 8 files: spdiag.show.txt×7, monitor.config.json×1
+[WARN] [profile] spdiag show empty on svc-store-pod-1: /.../spdiag.show.txt
+```
+
+`spdiag show` 为空/不可读 → 按失败处理，不计入成功汇总。服务端产物目录：
+
+- k8s：`logs/<配置名>/profiling/svc-<role>-<pod>/spdiag.show.txt`
+- ssh：`logs/<配置名>/profiling/<节点名>/spdiag.show.txt`
 
 ## k8s 节点级监控（monitor DaemonSet）
 

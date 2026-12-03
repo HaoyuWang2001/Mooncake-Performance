@@ -2180,10 +2180,37 @@
   {
    "id": "C18.V10",
    "module": "profiling",
-   "desc": "started 行 console 压缩为一条 `N nodes × [tools]`（同一次启动所有节点工具集一致），benchmark.log 仍保留完整 node -> tools 映射",
+   "desc": "start 正常路径 console 仅一条「动作 + 数量」：`start: S/T targets (client a/b: tools; service c/d: spdiag [role N])`，benchmark.log 仍保留完整 node -> tools 映射",
    "req": "R-MON-1",
    "unit": [
     "test_started_line_console_compact_log_full"
+   ],
+   "e2e": []
+  },
+  {
+   "id": "C18.V16",
+   "module": "profiling",
+   "desc": "spdiag 服务端目标配置显式且通道隔离：k8s 必须 namespace + pod_selectors、ssh 必须 service_nodes；缺失/跨通道告警并跳过，禁止回退；不设数量上限",
+   "req": "R-MON-1",
+   "unit": [
+    "test_k8s_namespace_is_required_and_never_derived",
+    "test_k8s_pod_selectors_are_required",
+    "test_k8s_all_matching_pods_are_included_without_a_cap",
+    "test_k8s_empty_pod_selectors_is_explicit_off",
+    "test_ssh_service_nodes_required_and_explicit",
+    "test_cross_channel_keys_are_warned_and_ignored"
+   ],
+   "e2e": []
+  },
+  {
+   "id": "C18.V17",
+   "module": "profiling",
+   "desc": "spdiag 服务端目标只跑 spdiag、不注册为 worker；正常路径 start/collect 各一条汇总，服务端计数单列；spdiag show 为空走失败路径且不计入成功",
+   "req": "R-MON-1",
+   "unit": [
+    "test_service_targets_run_only_spdiag_and_stay_out_of_workers",
+    "test_empty_spdiag_show_is_a_failure",
+    "test_collect_summary_counts_client_and_service_separately"
    ],
    "e2e": []
   },
