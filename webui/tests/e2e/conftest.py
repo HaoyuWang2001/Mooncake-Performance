@@ -1,10 +1,16 @@
-"""E2E 驱动（lab 门控）：真跑一个 30s kvtest 用例，产物供全部契约检查复用。
+"""E2E 驱动（格矩阵 × 基底）：只门控、不重启栈（Q9/Q17/Q19/Q20/Q24）。
 
-触发：pytest -m e2e（marker 门控）；lab 不可用（mp 后端/k8s 栈未就绪）时自动 skip。
-重资源：整批只跑一次 run；每轮只允许一个 run（lab 规则），前置校验 mc-bench 命名空间不存在。
+- 基底：`k8s-lab`（WebUI API + k8s 栈，只做门控）与 `mock`（本地 mock 集群，
+  真实 ssh/scp + 真实客户端代码）。`contract-only` 格跳过（真机验证走阶段边界）。
+- 每个格只跑一次 run；checks 只读产物，不接触 lab。
+- 被执行的代码在 lab 沙箱（mp root）里，而不是本工作树：记录 sandbox HEAD，
+  与工作树不一致时打印警告（e2e 前需先把沙箱 git pull 到目标分支）。
 """
 import json
 import os
+import re
+import subprocess
+import sys
 import time
 import urllib.request
 
@@ -15,12 +21,18 @@ ROOT = os.path.dirname(os.path.dirname(os.path.dirname(_HERE)))
 MP = "http://127.0.0.1:8500"
 
 
+def _matrix():
+    with open(os.path.join(_HERE, "matrix.json"), encoding="utf-8") as f:
+        return json.load(f)
+
+
 class RunArtifacts(object):
     """一次真实 run 的产物集合（checks 只读它，不接触 lab）。"""
-    def __init__(self, ts_dir, cfg_name, meta):
+    def __init__(self, ts_dir, cfg_name, meta=None, cell=None):
         self.ts_dir = ts_dir
         self.cfg_name = cfg_name
-        self.meta = meta
+        self.meta = meta or {}
+        self.cell = cell or {}
         self.benchmark_log = os.path.join(ts_dir, "benchmark.log")
         self.detail_csv = os.path.join(ts_dir, "benchmark_detail.csv")
         self.cfg_csv = os.path.join(ts_dir, cfg_name + ".csv")
@@ -51,13 +63,8 @@ def _req(method, url, payload=None):
         return json.load(r)
 
 
-def _sd_url():
-    return os.environ.get("MC_E2E_SD_URL", "http://127.0.0.1:8499")
-
-
 def _ssh(ctl, key, remote_cmd):
-    import subprocess as _sp
-    return _sp.run(
+    return subprocess.run(
         ["ssh", "-i", key, "-o", "StrictHostKeyChecking=no",
          "-o", "ConnectTimeout=6", "-o", "LogLevel=ERROR",
          "haoyu@%s" % ctl, remote_cmd],
@@ -69,50 +76,6 @@ def _rank_images(key, ctl):
     out = _ssh(ctl, key, "kubectl -n mooncake-rank get pods -o jsonpath="
                          "'{.items[*].spec.containers[*].image}'")
     return sorted(set(out.split()))
-
-
-def _restart_stack():
-    """按 lab 规则每轮开跑前重启 Mooncake 栈（k8s-3 stop→start）。
-
-    镜像 = 沙箱 cluster.json 的 k8s.image，且必须是 ``:latest``（见
-    image_policy）。README 的 stub 示例配置在这里会硬失败。
-    MC_E2E_NO_RESTART=1 时跳过重启（调用方保证栈干净，镜像检查仍执行）。"""
-    from .image_policy import controller_info, target_image
-    ctl, key = controller_info()
-    img = target_image()
-    tag = img.rsplit(":", 1)[1]
-    if os.environ.get("MC_E2E_NO_RESTART") != "1":
-        sd = _sd_url()
-        _req("POST", sd + "/api/tasks", {
-            "service": "k8s-3-mooncake-deployment-rank", "action": "stop",
-            "nodes": ["node4-compile"]})
-        time.sleep(8)
-        _req("POST", sd + "/api/tasks", {
-            "service": "k8s-3-mooncake-deployment-rank", "action": "start",
-            "nodes": ["node4-compile"],
-            "variables": {"TAG": tag, "MOONCAKE_IMAGE": img}})
-        # 等待 READY
-        deadline = time.time() + 240
-        while time.time() < deadline:
-            time.sleep(6)
-            out = _ssh(ctl, key,
-                       "cat ~/k8s-ws/k8s-3-mooncake-deployment-rank/run/"
-                       "deploy.status 2>/dev/null")
-            if "READY" in out:
-                break
-        else:
-            raise RuntimeError("Mooncake 栈重启未就绪")
-    # READY 后核对集群实际镜像 = 目标镜像（防止 sd/模板忽略变量）
-    deadline = time.time() + 60
-    got = []
-    while time.time() < deadline:
-        got = _rank_images(key, ctl)
-        if got == [img]:
-            return
-        time.sleep(3)
-    raise RuntimeError(
-        "集群镜像与 E2E 目标不一致：pods={} target={}（E2E 只允许 :latest）"
-        .format(got, img))
 
 
 def _mp_ok():
@@ -133,40 +96,89 @@ def _ns_absent(out):
     return bool(lines) and lines[-1].strip() == "ABSENT"
 
 
-def _k8s_stack_ok():
+def _ns_status():
+    """返回 'ABSENT' / 'PRESENT' / ''（探测失败）。"""
     try:
-        # controller 上 mc-bench 命名空间应不存在（上一 run 已清理）
-        import subprocess
         from .image_policy import controller_info
         ctl, key = controller_info()
-        out = subprocess.run(
-            ["ssh", "-i", key, "-o", "StrictHostKeyChecking=no",
-             "-o", "ConnectTimeout=6", "-o", "LogLevel=ERROR",
-             "haoyu@%s" % ctl,
-             "kubectl get ns -o name 2>/dev/null | "
-             "grep -qx namespace/mc-bench && echo PRESENT || echo ABSENT"],
-            capture_output=True, text=True, timeout=30).stdout
-        return _ns_absent(out)
+        out = _ssh(ctl, key,
+                   "kubectl get ns -o name 2>/dev/null | "
+                   "grep -qx namespace/mc-bench && echo PRESENT || echo ABSENT")
+        return out.strip().splitlines()[-1].strip() if out.strip() else ""
     except Exception:
-        return False
+        return ""
 
 
-@pytest.fixture(scope="session")
-def run_artifacts():
-    """真跑 matrix 里的第一个用例，返回产物。lab 不可用则 skip。"""
+def _sandbox_root():
+    return _req("GET", MP + "/api/status").get("root") or ""
+
+
+def _sandbox_head(root):
+    if not root or not os.path.isdir(root):
+        return ""
+    try:
+        return subprocess.run(
+            ["git", "-C", root, "rev-parse", "--short", "HEAD"],
+            capture_output=True, text=True, timeout=10).stdout.strip()
+    except Exception:
+        return ""
+
+
+def _worktree_head():
+    try:
+        return subprocess.run(
+            ["git", "-C", ROOT, "rev-parse", "--short", "HEAD"],
+            capture_output=True, text=True, timeout=10).stdout.strip()
+    except Exception:
+        return ""
+
+
+def _stage_config(mp_root, rel_path):
+    """把仓库内的 e2e 负载配置投放到沙箱（mp root）的 gitignored 目录。
+
+    沙箱是独立 checkout，未合并到目标分支时仓库内新配置不存在；API 只接受
+    mp root 下的配置路径。投放目录 `configs/local/e2e/` 与 lab 本地配置同级，
+    不会被 git 跟踪。"""
+    src = os.path.join(ROOT, rel_path)
+    assert os.path.isfile(src), "e2e 配置缺失: " + src
+    dst_dir = os.path.join(mp_root, "configs", "local", "e2e")
+    os.makedirs(dst_dir, exist_ok=True)
+    name = os.path.basename(src)
+    dst = os.path.join(dst_dir, name)
+    with open(src, "rb") as f:
+        payload = f.read()
+    old = None
+    if os.path.isfile(dst):
+        with open(dst, "rb") as f:
+            old = f.read()
+    if old != payload:
+        with open(dst, "wb") as f:
+            f.write(payload)
+    return os.path.join("configs", "local", "e2e", name)
+
+
+def _run_k8s_lab(cell):
     if not _mp_ok():
         pytest.skip("mp 后端不可用（E2E 需要本地 lab :8500）")
-    if not _k8s_stack_ok():
-        pytest.skip("k8s 栈未就绪或 mc-bench 命名空间仍存在（每轮仅一个 run）")
-    _restart_stack()                      # lab 规则：每轮开跑前重启栈
-    matrix = json.load(open(os.path.join(_HERE, "matrix.json"),
-                            encoding="utf-8"))
-    case = matrix[0]
-    from .image_policy import target_image
-    image_tag = target_image().rsplit(":", 1)[1]   # 只允许 latest
+    status = _ns_status()
+    if status != "ABSENT":
+        pytest.skip("k8s 栈未就绪或 mc-bench 命名空间状态未知/仍存在"
+                    "（每轮仅一个 run；status={!r}）".format(status))
+    from .image_policy import target_image, snapshot_image  # noqa: F401
+    want = target_image()
+    from .image_policy import controller_info
+    ctl, key = controller_info()
+    got = _rank_images(key, ctl)
+    if got != [want]:
+        pytest.skip("Mooncake 栈镜像与 E2E 目标不一致：pods={} target={}"
+                    "（先按 lab 流程把栈拉到目标镜像，E2E 不负责重启）"
+                    .format(got, want))
+    mp_root = _sandbox_root()
+    rel = _stage_config(mp_root, cell["config"])
+    image_tag = want.rsplit(":", 1)[1]
     iid = _req("POST", MP + "/api/instances", {
-        "name": "e2e-" + case["name"],
-        "selector": {"files": [case["config"]]},
+        "name": "e2e-" + cell["id"],
+        "selector": {"files": [rel]},
         "flags": {"mode": "k8s", "monitor_mem": False,
                   "monitor_urma": False, "image_tag": image_tag}}).get(
                       "instance", {}).get("id")
@@ -174,22 +186,110 @@ def run_artifacts():
     rid = _req("POST", MP + "/api/instances/%s/run" % iid,
                {}).get("run", {}).get("id")
     assert rid, "run 启动失败"
-    deadline = time.time() + 480
-    status = ts_dir = None
+    deadline = time.time() + 600
+    status_v = ts_dir = None
     while time.time() < deadline:
         time.sleep(6)
         r = _req("GET", MP + "/api/runs/%s" % rid)
-        r = r.get("run") or r                      # 响应可能带 run 包装
-        status = r.get("status")
+        r = r.get("run") or r
+        status_v = r.get("status")
         ts_dir = r.get("ts_dir")
-        if status in ("done", "failed", "stopped", "error"):
+        if status_v in ("done", "failed", "stopped", "error"):
             break
-    assert status == "done", "run 未成功完成（status=%s）" % status
+    assert status_v == "done", "run 未成功完成（status=%s）" % status_v
     assert ts_dir, "无 ts_dir"
     if not os.path.isabs(ts_dir):
-        # mp 返回的 ts_dir 相对其 root（沙箱），不是工作树
-        _root = _req("GET", MP + "/api/status").get("root") or ROOT
-        ts_dir = os.path.join(_root, ts_dir)
-    meta = {"run_id": rid, "ts": os.path.basename(ts_dir)}
-    return RunArtifacts(ts_dir, case["name"].replace(
-        "kvtest_pipeline_dual_30s", "kvtest_pipeline_dual_30s"), meta)
+        ts_dir = os.path.join(mp_root, ts_dir)
+    head = _sandbox_head(mp_root)
+    local = _worktree_head()
+    if head and local and head != local:
+        print("[e2e][WARN] 沙箱 HEAD {} != 工作树 HEAD {}（e2e 执行的是沙箱代码；"
+              "阶段验收前先 git -C {} pull 到目标分支）".format(
+                  head, local, mp_root))
+    cfg_name = os.path.splitext(os.path.basename(cell["config"]))[0]
+    return RunArtifacts(ts_dir, cfg_name,
+                        {"run_id": rid, "substrate": "k8s-lab",
+                         "sandbox_head": head}, cell)
+
+
+_RUN_DIR_RE = re.compile(r"^\d{8}-\d{4}$")
+
+
+def _newest_run(since):
+    base = os.path.join(ROOT, "outputs")
+    if not os.path.isdir(base):
+        return None
+    cands = []
+    for name in os.listdir(base):
+        p = os.path.join(base, name)
+        if os.path.isdir(p) and _RUN_DIR_RE.match(name) \
+                and os.path.getmtime(p) >= since - 1:
+            cands.append((os.path.getmtime(p), p))
+    return max(cands)[1] if cands else None
+
+
+def _mock_ready():
+    cluster = os.path.join(ROOT, "mock", "cluster.json")
+    if not os.path.isfile(cluster):
+        return False, ("缺少 mock/cluster.json（cp mock/cluster.example.json "
+                       "mock/cluster.json）")
+    try:
+        with open(cluster, encoding="utf-8") as f:
+            cfg = json.load(f)
+    except (OSError, ValueError) as exc:
+        return False, "mock/cluster.json 不可读: {}".format(exc)
+    venv = (cfg.get("venvs") or {}).get("mock") or ""
+    if not venv or not os.path.isfile(venv):
+        return False, ("mock venv 未就绪（{}）：按 mock/README.md 注入 mock/mooncake"
+                       .format(venv or "未配置"))
+    probe = subprocess.run([venv, "-c", "import mooncake.store"],
+                           capture_output=True, text=True, timeout=30)
+    if probe.returncode != 0:
+        return False, "mock venv 无法 import mooncake.store: " + probe.stderr[-200:]
+    return True, cluster
+
+
+def _run_mock(cell):
+    ok, info = _mock_ready()
+    if not ok:
+        pytest.skip(info)
+    cluster = info
+    cfg = os.path.join(ROOT, cell["config"])
+    assert os.path.isfile(cfg), "e2e 配置缺失: " + cfg
+    started = time.time()
+    cmd = [sys.executable, "benchmark.py", "--ssh", "--config", cfg,
+           "--cluster", cluster]
+    proc = subprocess.run(cmd, cwd=ROOT, capture_output=True, text=True,
+                          timeout=900)
+    if proc.returncode != 0:
+        raise AssertionError(
+            "mock run 失败（{}）\nSTDOUT:\n{}\nSTDERR:\n{}".format(
+                " ".join(cmd), proc.stdout[-4000:], proc.stderr[-4000:]))
+    ts_dir = _newest_run(started)
+    assert ts_dir, "mock run 未产出 outputs/<ts>"
+    cfg_name = os.path.splitext(os.path.basename(cfg))[0]
+    return RunArtifacts(ts_dir, cfg_name,
+                        {"run_id": None, "substrate": "mock"}, cell)
+
+
+def _cells():
+    return _matrix()["cells"]
+
+
+@pytest.fixture(scope="session", params=_cells(), ids=lambda c: c["id"])
+def cell(request):
+    return request.param
+
+
+@pytest.fixture(scope="session")
+def cell_run(cell):
+    if not cell.get("supported"):
+        pytest.skip(cell.get("reason") or "declared unsupported")
+    substrate = cell.get("substrate")
+    if substrate == "k8s-lab":
+        return _run_k8s_lab(cell)
+    if substrate == "mock":
+        return _run_mock(cell)
+    if substrate == "contract-only":
+        pytest.skip(cell.get("reason") or "contract-only（真机验证走阶段边界）")
+    pytest.skip("未知基底: {}".format(substrate))

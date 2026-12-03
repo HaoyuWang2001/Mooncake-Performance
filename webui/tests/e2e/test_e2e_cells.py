@@ -1,6 +1,6 @@
-"""E2E：真跑 30s kvtest 用例，对产物做契约断言（每个 check_id = 一条规则）。
+"""E2E：按格矩阵 × 契约检查（每 check_id = 一条规则，每个 supported 格跑一次）。
 
-门控：pytest -m e2e；lab 不可用自动 skip（见 e2e/conftest.py）。
+门控：pytest -m e2e；lab/mock 不就绪时按格 skip（见 e2e/conftest.py）。
 """
 import json
 import os
@@ -25,7 +25,7 @@ def _checks():
 
 @pytest.mark.e2e
 @pytest.mark.parametrize("check_id", _checks())
-def test_e2e(check_id, run_artifacts):
+def test_e2e(check_id, cell_run):
     fn = getattr(checks, check_id, None)
     assert fn is not None, "未实现的 E2E 检查: " + check_id
-    fn(run_artifacts)
+    fn(cell_run)

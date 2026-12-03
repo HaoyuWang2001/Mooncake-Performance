@@ -1,0 +1,14 @@
+{
+  "scenario": "pipeline",
+  "protocol": "tcp",
+  "key_prefix": "mc_k8s_e2e",
+  "notify_pipeline": ["get_buffer"],
+  "duration": 15,
+  "warmup": {"duration": 3},
+  "batch_size": 1,
+  "work_mode": "rank",
+  "base_qps": 105,
+  "data_size": ["128KB"],
+  "writer": {"count_per_node": 1, "operation": "put"},
+  "reader": {"operation": "get_buffer", "num_threads": 1}
+}

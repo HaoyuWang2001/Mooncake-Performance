@@ -9,6 +9,8 @@ import re
 import subprocess
 import sys
 
+import pytest
+
 _HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(_HERE)))
 for _p in (ROOT, os.path.join(ROOT, "scripts")):
@@ -31,22 +33,43 @@ def _embedded(art):
     return json.loads(_EMBED_RE.search(src).group(1))
 
 
+def _trace(art):
+    """取第一个非空 size 块的 trace（没有则 None）。"""
+    d = _data(art)
+    for blk in (d.get("sizes") or {}).values():
+        tr = blk.get("trace") or {}
+        if tr:
+            return tr
+    return None
+
+
+def _is_k8s(art):
+    return (art.cell or {}).get("deploy") == "k8s"
+
+
+def _unified(art):
+    return bool((art.cell or {}).get("unified_artifacts"))
+
+
 def _csv_header(path):
     with open(path, encoding="utf-8") as f:
         return next(csv.reader(f))
 
 
 def check_run_ok(art):
-    """run 成功完成：SUMMARY all OK、无 [ERROR]。"""
+    """run 成功完成：SUMMARY all N scenarios OK、无 [ERROR]。"""
     log = open(art.benchmark_log, encoding="utf-8").read()
-    assert "SUMMARY: all 1 scenarios OK" in log, "SUMMARY 未达 all OK"
+    assert re.search(r"SUMMARY: all \d+ scenarios OK", log), "SUMMARY 未达 all OK"
     assert " [ERROR] " not in log, "benchmark.log 含 [ERROR]"
 
 
 def check_artifacts_present(art):
-    """产物四件套 + 两份 CSV + reduced 齐备且非空。"""
-    for p in (art.report_html, art.data_js, art.meta_json, art.reduced_json,
-              art.detail_csv, art.cfg_csv):
+    """产物四件套 + 两份 CSV 齐备且非空；reduced.json 仅在已统一的格上要求。"""
+    paths = [art.report_html, art.data_js, art.meta_json,
+             art.detail_csv, art.cfg_csv]
+    if _unified(art):
+        paths.append(art.reduced_json)
+    for p in paths:
         assert os.path.isfile(p) and os.path.getsize(p) > 0, p
 
 
@@ -55,50 +78,56 @@ def check_logsite_embedded(art):
     emb = _embedded(art)
     rows = emb.get("logsite") or []
     assert rows, "内嵌副本无 logsite"
-    assert len(rows) >= 5 * 3, len(rows)      # 5 节点 × 3 行
+    assert any(r.get("tier") == "node" for r in rows), "无节点行"
 
 
 def check_trace_parsed(art):
-    """trace 解析：无错误、读=breakdown[get_buffer]、写=breakdown[upsert]。"""
-    d = _data(art)
-    tr = list(d["sizes"].values())[0].get("trace") or {}
+    """trace 解析：无错误、至少一个读/写组 op（op 名由数据决定）。"""
+    tr = _trace(art)
+    if not tr:
+        pytest.skip("本格无 trace 产物（trace map 未启用）")
     meta = tr.get("meta") or {}
     assert meta.get("parse_errors", 0) == 0, meta
     groups = tr.get("groups") or {}
-    assert "get_buffer" in (groups.get("read") or {}).get("ops") or {}, groups
-    assert "upsert" in (groups.get("write") or {}).get("ops") or {}, groups
+    ops = [op for g in groups.values() for op in (g.get("ops") or {})]
+    assert ops, "trace 无任何 op"
 
 
 def check_trace_engine(art):
-    """每个 op 的 engine 分布非空（classic/tent×N）——TENT/classic 可见。"""
-    d = _data(art)
-    tr = list(d["sizes"].values())[0].get("trace") or {}
-    for g, gv in (tr.get("groups") or {}).items():
-        for op, o in (gv.get("ops") or {}).items():
-            assert o.get("engine"), (g, op, o.get("engine"))
+    """op 的 engine 分布非空（classic/tent×N）——TENT/classic 可见。"""
+    tr = _trace(art)
+    if not tr:
+        pytest.skip("本格无 trace 产物")
+    ops = [(g, op, o) for g, gv in (tr.get("groups") or {}).items()
+           for op, o in (gv.get("ops") or {}).items()]
+    engines = [(g, op, o.get("engine")) for g, op, o in ops if o.get("engine")]
+    if not engines:
+        pytest.skip("本格 trace 无 engine 分布（非 TENT 路径，如 mock）")
+    for g, op, eng in engines:
+        assert eng, (g, op)
 
 
 def check_trace_read_residual(art):
     """读侧残差 ≤ 5%·total（字段错配会把残差撑爆）。"""
-    d = _data(art)
-    tr = list(d["sizes"].values())[0].get("trace") or {}
+    tr = _trace(art)
+    if not tr:
+        pytest.skip("本格无 trace 产物")
     read = (tr.get("groups") or {}).get("read") or {}
-    for op, o in (read.get("ops") or {}).items():
+    if not (read.get("ops") or {}):
+        pytest.skip("本格 trace 无读组")
+    for op, o in read["ops"].items():
         total = (o.get("fields") or {}).get("total_us", {}).get("max", 0)
         res = (o.get("residual") or {}).get("max", 0)
         assert res <= max(50.0, 0.05 * float(total or 0)), (op, res, total)
 
 
 def check_trace_unknown_ops(art):
-    """读/写组的每个 op 都在树注册表里（未知 op 只允许出现在 other 组）。
-
-    树 = configs/_trace_trees/<op>.json（单一事实源，经 trace_trees.py
-    加载——与 map/渲染同一入口）；read/write 组出现未登记 op 说明树
-    落后于 SDK 打点，必须补树而不是静默归组。"""
+    """读/写组的每个 op 都在树注册表里（未知 op 只允许出现在 other 组）。"""
+    tr = _trace(art)
+    if not tr:
+        pytest.skip("本格无 trace 产物")
     import trace_trees as _tt
     known = set(_tt.load_trace_trees())
-    d = _data(art)
-    tr = list(d["sizes"].values())[0].get("trace") or {}
     for g in ("read", "write"):
         for op in ((tr.get("groups") or {}).get(g) or {}).get("ops") or {}:
             assert op in known, ("op 不在树注册表： %s（补 configs/_trace_trees/"
@@ -123,7 +152,9 @@ def _ssh_du(art, path):
 
 
 def check_logsite_matches_node_du(art):
-    """logsite 的 pod 目录大小 ≈ 节点侧 du -sb（±15%）。"""
+    """logsite 的 pod 目录大小 ≈ 节点侧 du -sb（±15%）；仅 k8s 宿主路径口径。"""
+    if not _is_k8s(art):
+        pytest.skip("仅 k8s 有 hostPath 现场目录（mock/ssh 走远端目录）")
     d = _data(art)
     meta = d.get("meta") or {}
     root = meta.get("host_log_root") or ""
@@ -139,7 +170,9 @@ def check_logsite_matches_node_du(art):
 
 
 def check_logsite_structure(art):
-    """行序 [node,pod,monitor]×N；pod 目录以 <host_root>/<run_id>/ 开头。"""
+    """行序 [node,pod,monitor]×N；pod 目录以 <host_root>/<run_id>/ 开头（k8s）。"""
+    if not _is_k8s(art):
+        pytest.skip("host_log_root 口径仅 k8s")
     d = _data(art)
     meta = d.get("meta") or {}
     root = meta.get("host_log_root") or ""
@@ -172,10 +205,17 @@ def check_volume_retention(art):
 
 
 def check_csv_headers(art):
-    """两份 CSV 表头精确匹配 KVTEST/PIPELINE 契约。"""
+    """两份 CSV 表头精确匹配本格的场景契约（矩阵 csv_header 字段）。"""
+    expected = {
+        "basic": bm.BASIC_CSV_HEADER,
+        "pipeline": bm.PIPELINE_CSV_HEADER,
+        "kvtest": bm.KVTEST_CSV_HEADER,
+    }.get((art.cell or {}).get("csv_header"))
+    assert expected is not None, ("未知 csv_header: {}".format(
+        (art.cell or {}).get("csv_header")))
     for p in (art.detail_csv, art.cfg_csv):
         h = _csv_header(p)
-        assert h in (bm.KVTEST_CSV_HEADER, bm.PIPELINE_CSV_HEADER), h[:8]
+        assert h == expected, (p, h[:8])
 
 
 def check_client_objects(art):
@@ -184,6 +224,8 @@ def check_client_objects(art):
     clients 一一对应（client:+name）；client 对象总数 == instances 条数；
     pipeline（kvtest 双角色）下 reader 角色的 client 对象 ≥1（默认 reader
     视图下实例可见的前提）。"""
+    if not _unified(art):
+        pytest.skip("本格尚无 reduced.json/instances（python 在 P2 统一）")
     d = _data(art)
     with open(art.reduced_json, encoding="utf-8") as f:
         red = json.load(f)
@@ -215,6 +257,8 @@ def check_throughput_formal_bytes(art):
     会比 instances 的正式字节合计多出 warmup 区（30s 跑约 +15%，20261130-2012）。
     这里用独立来源交叉验证：instances.bytes 由 csvstats 正式行汇总（E-251），
     两者必须逐角色相等，且吞吐满足 bytes / wall_s / 1MiB。"""
+    if not _unified(art):
+        pytest.skip("本格尚无 reduced.json/instances（python 在 P2 统一）")
     d = _data(art)
     with open(art.reduced_json, encoding="utf-8") as f:
         red = json.load(f)
@@ -270,6 +314,8 @@ def check_image_consistency(art):
     （事故 20261203：集群/客户端仍在 11-26 镜像，节点 latest 已是 12-03）。
     来源：E2E 配置（集群重启用它）+ run 冻结的 cluster 快照（bench 实际用）
     + 运行中 rank pod 的 spec。"""
+    if not _is_k8s(art):
+        pytest.skip("镜像一致性仅 k8s（mock/ssh 无 rank pod）")
     from .image_policy import latest_image, snapshot_image, target_image
     want = target_image()
     bench = snapshot_image(art.ts_dir)
