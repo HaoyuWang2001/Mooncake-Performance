@@ -43,8 +43,9 @@ digest。digest 模式只支持全程或运行时指定的区间，事后更换�
 逐请求时序图需要开启原始记录。已有旧版原始 CSV 仍可用于重算旧报告。
 
 `scenario: "kvtest"` 调用 mooncake-store 仓库 `benchmarks/kvtest` 编译出的
-`mooncake_kvtest` C++ 二进制：Writer→Reader 通知使用 YLT `coro_rpc`，HTTP
-仅保留控制接口；通知队列、Mooncake 调用与指标采集全部留在 C++ 内（无
+`mooncake_kvtest` C++ 二进制：Writer→Reader 通知由 `kvtest.notify_transport`
+选择，`http`（默认）使用 HTTP keep-alive，`rpc` 使用 YLT `coro_rpc`；控制接口
+始终使用 HTTP。通知队列、Mooncake 调用与指标采集全部留在 C++ 内（无
 Python 请求路径），用于对照 Python client 的 pipeline（rank/recall）结果。
 
 > 需要包含 `start_paused`、`POST /start|pause|drain|reset|arm|resume` 和 summary
@@ -191,6 +192,7 @@ writer/reader 的 NUMA 节点。runner 使用 `numactl` 的 `--cpunodebind=<node
 | `reader.num_threads` | 每进程 C++ 通知消费 worker 数（默认 4；纯 reader 进程同理） |
 | `writer.notify_threads` | 出站 RPC 任务线程池大小 |
 | `kvtest.notify_rpc_port_offset` | YLT RPC 端口相对 HTTP 控制端口的偏移，默认 10000 |
+| `kvtest.notify_transport` | Writer→Reader 通知协议，可填小写 `http`（默认，HTTP keep-alive）或 `rpc`（YLT `coro_rpc`）；公共默认配置位于 `_configs.json`，场景可覆盖；不改变 Mooncake 数据传输协议 |
 | `kvtest.notify_rpc_threads` | 每实例 YLT RPC server 的 I/O 线程数，默认 4 |
 | `kvtest.notify_rpc_connections_per_peer` | 每个 Reader 的 YLT 长连接缓存容量，默认 4；突发时 YLT 可临时创建额外连接 |
 | `kvtest.notify_rpc_reuse_limit` | YLT 连接开始 pipeline 复用的并发阈值，默认 4 |

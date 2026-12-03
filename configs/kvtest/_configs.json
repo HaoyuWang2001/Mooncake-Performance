@@ -13,6 +13,8 @@
   "kvtest": {
     "binary": "/home/Mooncake/outputs/bin/mooncake_kvtest",
     "key_pool_size": "auto",
+    "_notify_transport_comment": "Writer→Reader 通知协议：可填小写 http（HTTP keep-alive，默认）或 rpc（YLT coro_rpc）；仅影响 pipeline 通知，控制接口仍使用 HTTP，Mooncake 数据传输协议由 protocol 配置。",
+    "notify_transport": "http",
     "notify_queue_max": 65536,
     "verify_level": "size",
     "metrics_interval_ms": 0,
