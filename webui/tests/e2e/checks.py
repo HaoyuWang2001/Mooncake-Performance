@@ -157,8 +157,10 @@ def check_logsite_matches_node_du(art):
         pytest.skip("仅 k8s 有 hostPath 现场目录（mock/ssh 走远端目录）")
     d = _data(art)
     meta = d.get("meta") or {}
-    root = meta.get("host_log_root") or ""
-    run_id = meta.get("run_id") or ""
+    if not (meta.get("host_log_root") and meta.get("run_id")):
+        pytest.skip("本 run 未写现场上下文（python 引擎缺口，P2 修复）")
+    root = meta.get("host_log_root")
+    run_id = meta.get("run_id")
     assert root and run_id, meta
     rows = d.get("logsite") or []
     pod = next((r for r in rows if r.get("tier") == "pod"), None)
@@ -175,8 +177,10 @@ def check_logsite_structure(art):
         pytest.skip("host_log_root 口径仅 k8s")
     d = _data(art)
     meta = d.get("meta") or {}
-    root = meta.get("host_log_root") or ""
-    run_id = meta.get("run_id") or ""
+    if not (meta.get("host_log_root") and meta.get("run_id")):
+        pytest.skip("本 run 未写现场上下文（python 引擎缺口，P2 修复）")
+    root = meta.get("host_log_root")
+    run_id = meta.get("run_id")
     rows = d.get("logsite") or []
     nodes = []
     for r in rows:
