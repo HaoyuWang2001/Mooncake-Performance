@@ -45,7 +45,7 @@
    "deploy": "ssh",
    "substrate": "mock",
    "supported": true,
-   "config": "mock/smoke/pipeline.json",
+   "config": "webui/tests/e2e/configs/mock_pipeline_smoke.json",
    "csv_header": "pipeline",
    "unified_artifacts": false,
    "reason": ""

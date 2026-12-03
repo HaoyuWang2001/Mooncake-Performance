@@ -1,0 +1,17 @@
+{
+  "scenario": "pipeline",
+  "protocol": "tcp",
+  "key_prefix": "mc_mock_e2e",
+  "notify_pipeline": ["get_buffer"],
+  "duration": 5,
+  "warmup": {"duration": 2},
+  "batch_size": 1,
+  "work_mode": "rank",
+  "base_qps": 50,
+  "qps_multiple": 1,
+  "notify_count": 1,
+  "writer": {"count_per_node": 1, "operation": "put"},
+  "reader": {"count_per_node": 1, "operation": "get_buffer",
+             "num_threads": 1},
+  "data_size": ["64KB"]
+}

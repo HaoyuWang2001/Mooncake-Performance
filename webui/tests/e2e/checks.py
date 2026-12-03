@@ -90,7 +90,10 @@ def check_trace_parsed(art):
     assert meta.get("parse_errors", 0) == 0, meta
     groups = tr.get("groups") or {}
     ops = [op for g in groups.values() for op in (g.get("ops") or {})]
-    assert ops, "trace 无任何 op"
+    if not ops:
+        if (art.cell or {}).get("substrate") == "mock":
+            pytest.skip("mock store 不产生 SDK 打点：trace 块存在但无 op")
+        assert ops, "trace 无任何 op"
 
 
 def check_trace_engine(art):

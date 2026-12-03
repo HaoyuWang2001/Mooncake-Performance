@@ -212,7 +212,7 @@ def _run_k8s_lab(cell):
                          "sandbox_head": head}, cell)
 
 
-_RUN_DIR_RE = re.compile(r"^\d{8}-\d{4}$")
+_RUN_DIR_RE = re.compile(r"^\d{8}-\d{4}(-\d+)?$")
 
 
 def _newest_run(since):
@@ -249,27 +249,98 @@ def _mock_ready():
     return True, cluster
 
 
-def _run_mock(cell):
+def _mock_overlay(base, etcd_port):
+    """mock 基底的显式 e2e 覆盖（只写临时文件，不改用户 mock 配置）：
+
+    - 单节点 ``store1``：mock 的全部节点都是 127.0.0.1，而 ssh 模式的 pipeline
+      端口按节点编号（同一端口、不同 IP），多节点会撞端口；单节点下 writer
+      (9101) 与 reader (9201) 端口基址不同即可；
+    - 去掉 ``exclude_cpus``：开发机核心数少时会把 CPU 绑定池清空，与 mock 无关；
+    - global 补 ``etcd_endpoints``（mock/etcd_server.py）与 ``store_total_size``
+      （mock store 无容量探测；显式配置，不静默回退）。
+    """
+    with open(os.path.join(ROOT, "mock", "cluster.json"), encoding="utf-8") as f:
+        cluster = json.load(f)
+    cluster.pop("exclude_cpus", None)
+    nodes = cluster.get("nodes") or {}
+    if "store1" in nodes:
+        cluster["nodes"] = {"store1": nodes["store1"]}
+    cpath = os.path.join(base, "cluster.mock.json")
+    with open(cpath, "w", encoding="utf-8") as f:
+        json.dump(cluster, f, ensure_ascii=False, indent=1)
+    src_g = os.path.join(ROOT, "configs", "_ssh", "global.json")
+    if not os.path.isfile(src_g):
+        return cpath, None
+    with open(src_g, encoding="utf-8") as f:
+        glob = json.load(f)
+    if not glob.get("store_total_size"):
+        glob["store_total_size"] = "1GB"
+    glob["etcd_endpoints"] = "etcd://127.0.0.1:{}".format(etcd_port)
+    gpath = os.path.join(base, "global.mock.json")
+    with open(gpath, "w", encoding="utf-8") as f:
+        json.dump(glob, f, ensure_ascii=False, indent=1)
+    return cpath, gpath
+
+
+def _free_port():
+    import socket
+    s = socket.socket()
+    try:
+        s.bind(("127.0.0.1", 0))
+        return s.getsockname()[1]
+    finally:
+        s.close()
+
+
+def _wait_health(url, timeout=6.0):
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        try:
+            with urllib.request.urlopen(url, timeout=1) as r:
+                if r.status == 200:
+                    return True
+        except Exception:
+            time.sleep(0.2)
+    return False
+
+
+def _run_mock(cell, base):
     ok, info = _mock_ready()
     if not ok:
         pytest.skip(info)
-    cluster = info
-    cfg = os.path.join(ROOT, cell["config"])
-    assert os.path.isfile(cfg), "e2e 配置缺失: " + cfg
-    started = time.time()
-    cmd = [sys.executable, "benchmark.py", "--ssh", "--config", cfg,
-           "--cluster", cluster]
-    proc = subprocess.run(cmd, cwd=ROOT, capture_output=True, text=True,
-                          timeout=900)
-    if proc.returncode != 0:
-        raise AssertionError(
-            "mock run 失败（{}）\nSTDOUT:\n{}\nSTDERR:\n{}".format(
-                " ".join(cmd), proc.stdout[-4000:], proc.stderr[-4000:]))
-    ts_dir = _newest_run(started)
-    assert ts_dir, "mock run 未产出 outputs/<ts>"
-    cfg_name = os.path.splitext(os.path.basename(cfg))[0]
-    return RunArtifacts(ts_dir, cfg_name,
-                        {"run_id": None, "substrate": "mock"}, cell)
+    port = _free_port()
+    etcd = subprocess.Popen(
+        [sys.executable, os.path.join(ROOT, "mock", "etcd_server.py"),
+         str(port)],
+        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    try:
+        if not _wait_health("http://127.0.0.1:{}/health".format(port)):
+            pytest.skip("mock/etcd_server.py 未就绪")
+        cluster, glob = _mock_overlay(base, port)
+        cfg = os.path.join(ROOT, cell["config"])
+        assert os.path.isfile(cfg), "e2e 配置缺失: " + cfg
+        started = time.time()
+        cmd = [sys.executable, "benchmark.py", "--ssh", "--config", cfg,
+               "--cluster", cluster]
+        if glob:
+            cmd += ["--global", glob]
+        proc = subprocess.run(cmd, cwd=ROOT, capture_output=True, text=True,
+                              timeout=900)
+        if proc.returncode != 0:
+            raise AssertionError(
+                "mock run 失败（{}）\nSTDOUT:\n{}\nSTDERR:\n{}".format(
+                    " ".join(cmd), proc.stdout[-4000:], proc.stderr[-4000:]))
+        ts_dir = _newest_run(started)
+        assert ts_dir, "mock run 未产出 outputs/<ts>"
+        cfg_name = os.path.splitext(os.path.basename(cfg))[0]
+        return RunArtifacts(ts_dir, cfg_name,
+                            {"run_id": None, "substrate": "mock"}, cell)
+    finally:
+        etcd.terminate()
+        try:
+            etcd.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            etcd.kill()
 
 
 def _cells():
@@ -282,14 +353,15 @@ def cell(request):
 
 
 @pytest.fixture(scope="session")
-def cell_run(cell):
+def cell_run(cell, tmp_path_factory):
     if not cell.get("supported"):
         pytest.skip(cell.get("reason") or "declared unsupported")
     substrate = cell.get("substrate")
     if substrate == "k8s-lab":
         return _run_k8s_lab(cell)
     if substrate == "mock":
-        return _run_mock(cell)
+        base = str(tmp_path_factory.mktemp("e2e-mock"))
+        return _run_mock(cell, base)
     if substrate == "contract-only":
         pytest.skip(cell.get("reason") or "contract-only（真机验证走阶段边界）")
     pytest.skip("未知基底: {}".format(substrate))
