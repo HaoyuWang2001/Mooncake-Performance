@@ -181,6 +181,20 @@ def test_ssh_env_ub_auto_vs_explicit():
     assert 'SETUP_UB_DEVICE="bonding_dev_2"' in explicit
 
 
+def test_ssh_env_sets_tent_rpc_hostname():
+    """TENT reads rpc_server_hostname from MOONCAKE_LOCAL_HOSTNAME; the ssh
+    flavor must pin it to the node's fabric IP (bare IP, no port)."""
+    out = bm.build_env_content({"BENCH_SCENARIO": "basic"}, _session(),
+                               "10.0.0.1")
+    assert 'export MOONCAKE_LOCAL_HOSTNAME="10.0.0.1"' in out
+
+
+def test_k8s_env_sets_tent_rpc_hostname():
+    """k8s flavor late-binds the pod IP (downward API) for the same reason."""
+    out = bm.build_k8s_env_content({"BENCH_SCENARIO": "basic"}, _session())
+    assert 'export MOONCAKE_LOCAL_HOSTNAME="$POD_IP"' in out
+
+
 def test_namespace_lifecycle(monkeypatch, tmp_path):
     c = _cluster()
     c["_controller"] = bm.build_controller(c)

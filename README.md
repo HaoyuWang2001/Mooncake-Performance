@@ -409,7 +409,7 @@ demo/ 另有 2 个传统分离角色冒烟配置。
 | --- | --- |
 | venvs | 服务器端 Python 虚拟环境**字典**（名称 → 解释器路径，如 `{"mooncake-benchmark": "/root/venvs/mooncake-benchmark/bin/python"}`），供 global.json 的 `venv` 按名称选用；旧版字符串形式 `"venv": "路径"` 仍兼容 |
 | exclude_cpus | **保留核**（系统进程/其他用户专用）：从本节点所有 client 的绑核结果中剔除（`--numa-node` 核集与 `--cpu-bind` 列表都生效，空集报错）；per-node 注入 `MC_EXCLUDE_CPUS`，节点级 `nodes.<name>.exclude_cpus` 覆盖全局值；如 `"0-7,64-71"` |
-| nodes | 可用节点列表，每个节点含 `ip`（仅用于 ssh/scp 登录，管理网地址）、`fabric_ip`（内网高性能网卡地址，作为 `MC_FABRIC_IP`（客户端 local_hostname）与 `MC_TCP_BIND_ADDRESS`（TCP transport 绑定地址）注入该节点 env.sh，**必填**——缺省时 transport 绑定错误地址会导致 client 初始化挂死，可省略则回退到 ip）、`ssh_user`、`ssh_port`、`ssh_key`（空 = 默认密钥 + agent）、`passwd`（可选 = SSH 密码登录，paramiko 原生支持） |
+| nodes | 可用节点列表，每个节点含 `ip`（仅用于 ssh/scp 登录，管理网地址）、`fabric_ip`（内网高性能网卡地址，作为 `MC_FABRIC_IP`（客户端 local_hostname）与 `MC_TCP_BIND_ADDRESS`（TCP transport 绑定地址）以及 `MOONCAKE_LOCAL_HOSTNAME`（TENT RPC 通告地址）注入该节点 env.sh，**必填**——缺省时 transport 绑定错误地址会导致 client 初始化挂死，可省略则回退到 ip）、`ssh_user`、`ssh_port`、`ssh_key`（空 = 默认密钥 + agent）、`passwd`（可选 = SSH 密码登录，paramiko 原生支持） |
 
 节点示例：
 
@@ -544,11 +544,12 @@ device plugin 按集群自行维护。
 
 ### 7.2.0 env.sh 环境变量前缀分类
 
-env.sh 生成的环境变量按**消费者**分四组（各用独立前缀，Mooncake C++ 进程仅读取 `MC_` 前缀）：
+env.sh 生成的环境变量按**消费者**分五组（各用独立前缀，Mooncake C++ 进程仅读取 `MC_` 前缀）：
 
 | 前缀 | 组 | 读者 | 说明 |
 |---|---|---|---|
 | `MC_` | Mooncake C++ 进程直读 | C++ SDK `getenv` | 仅 `MC_TCP_BIND_ADDRESS`、`MC_YLT_LOG_PATH`（runner 逐 client inline 注入） |
+| `MOONCAKE_` | Mooncake legacy 身份变量 | C++ SDK `getenv` | `MOONCAKE_LOCAL_HOSTNAME`：TENT 的 `rpc_server_hostname`（钉死通告地址） |
 | `SETUP_` | wrapper→setup() 传参 | mooncake_benchmark_client.py 读取后显式传给 `store.setup()` | `SETUP_PROTOCOL/MASTER_TYPE/MASTER_ADDR/METADATA_SERVER/ETCD_ENDPOINTS/FABRIC_IP/UB_DEVICE/LOCAL_BUFFER_SIZE/TENANT_ID/RANDOM_SEED` |
 | `BENCH_` | 仓库基准逻辑自用 | 仅本仓库 | `BENCH_SCENARIO/WORK_MODE/OPERATION/KEY_PREFIX/KEY_COUNT/DATA_SIZE/BATCH_SIZE/PUT_RATIO/DURATION/WARMUP_DURATION/REMOTE_DATA_DIR/EXCLUDE_CPUS` + pipeline 族（`BENCH_NOTIFY_*`、`BENCH_GIL_SWITCH_INTERVAL`） |
 | `ORCH_` | 编排/runner 传输层 | runner 脚本 | `ORCH_VENV`（python 解释器）、`ORCH_CPU_SHARD`（绑核分片） |
@@ -556,8 +557,9 @@ env.sh 生成的环境变量按**消费者**分四组（各用独立前缀，Moo
 env.mooncake.sh（面板）全部为 `MC_` 前缀（Mooncake 进程直读），与 env.sh 无同名冲突。
 `LD_LIBRARY_PATH` 不再生成——如需注入请手写 env.mooncake.sh（在 env.sh 后 source，优先级正确）。
 
-**k8s 通道差异**：env.sh 共享同一份（ConfigMap 挂载）；`SETUP_FABRIC_IP` 和
-`MC_TCP_BIND_ADDRESS` 写 `$POD_IP`（晚绑定，pod spec downward API 提供）；
+**k8s 通道差异**：env.sh 共享同一份（ConfigMap 挂载）；`SETUP_FABRIC_IP`、
+`MC_TCP_BIND_ADDRESS` 和 `MOONCAKE_LOCAL_HOSTNAME` 写 `$POD_IP`（晚绑定，pod spec
+downward API 提供；后者是 TENT 的 `rpc_server_hostname`）；
 `SETUP_UB_DEVICE` 由容器内 `urma_admin show` 自动探测（取首个 bonding_dev_*，
 仅 ub 协议时）；绑核相关变量不注入（容器不做 numactl）。
 
@@ -586,8 +588,8 @@ deployment/pod ready、每个 stage 的 `running.../done rc=…`（标签带引�
 
 **client 启动环境快照**：每个 benchmark client 进程启动的最开始会打印一行
 `[client-env] pid=... argv=...`，包含 `POD_IP / NODE_NAME / LD_LIBRARY_PATH /
-SETUP_FABRIC_IP / MC_FABRIC_IP / MC_TCP_BIND_ADDRESS / SETUP_UB_DEVICE /
-MC_URMA_TRANS_MODE / SETUP_PROTOCOL`（未设置为 `<unset>`）；runner 在启动每个
+SETUP_FABRIC_IP / MC_FABRIC_IP / MC_TCP_BIND_ADDRESS / MOONCAKE_LOCAL_HOSTNAME /
+SETUP_UB_DEVICE / MC_URMA_TRANS_MODE / SETUP_PROTOCOL`（未设置为 `<unset>`）；runner 在启动每个
 client 前也会 echo 同样的快照（实时进入编排日志）。
 
 ### 7.2.1 scripts/env.mooncake.sh（手工调优面板）

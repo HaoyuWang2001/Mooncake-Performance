@@ -7509,6 +7509,17 @@
    "e2e": [
     "check_image_consistency"
    ]
+  },
+  {
+   "id": "E-446",
+   "module": "benchmark",
+   "desc": "benchmark pod 的 TENT RPC 通告地址未钉死：env.sh 只设 MC_TCP_BIND_ADDRESS（classic TE 读），TENT 的 rpc_server_hostname 只能来自 MC_TENT_CONF 或 MOONCAKE_LOCAL_HOSTNAME，缺省走 auto-discovery，可能通告 CNI/容器地址导致对端握手失败。修复：生成的 env.sh 两种 flavor 都设 MOONCAKE_LOCAL_HOSTNAME（ssh=fabric_ip，k8s=$POD_IP，裸 IP）；env 快照同步打印该值",
+   "req": "",
+   "unit": [
+    "test_ssh_env_sets_tent_rpc_hostname",
+    "test_k8s_env_sets_tent_rpc_hostname"
+   ],
+   "e2e": []
   }
  ]
 }

@@ -65,11 +65,12 @@ mkdir -p "$MC_LOG_DIR"
 
 # Print the inherited transport/env snapshot before each client starts.
 print_client_env() {
-  printf '[client-env] %s POD_IP=%s NODE_NAME=%s LD_LIBRARY_PATH=%s SETUP_FABRIC_IP=%s MC_FABRIC_IP=%s MC_TCP_BIND_ADDRESS=%s SETUP_UB_DEVICE=%s MC_URMA_TRANS_MODE=%s SETUP_PROTOCOL=%s MC_LOG_DIR=%s\n' \
+  printf '[client-env] %s POD_IP=%s NODE_NAME=%s LD_LIBRARY_PATH=%s SETUP_FABRIC_IP=%s MC_FABRIC_IP=%s MC_TCP_BIND_ADDRESS=%s MOONCAKE_LOCAL_HOSTNAME=%s SETUP_UB_DEVICE=%s MC_URMA_TRANS_MODE=%s SETUP_PROTOCOL=%s MC_LOG_DIR=%s\n' \
     "$1" \
     "${POD_IP:-<unset>}" "${NODE_NAME:-<unset>}" "${LD_LIBRARY_PATH:-<unset>}" \
     "${SETUP_FABRIC_IP:-<unset>}" "${MC_FABRIC_IP:-<unset>}" \
-    "${MC_TCP_BIND_ADDRESS:-<unset>}" "${SETUP_UB_DEVICE:-<unset>}" \
+    "${MC_TCP_BIND_ADDRESS:-<unset>}" "${MOONCAKE_LOCAL_HOSTNAME:-<unset>}" \
+    "${SETUP_UB_DEVICE:-<unset>}" \
     "${MC_URMA_TRANS_MODE:-<unset>}" "${SETUP_PROTOCOL:-<unset>}" \
     "${MC_LOG_DIR:-<unset>}"
 }

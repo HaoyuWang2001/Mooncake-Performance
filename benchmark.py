@@ -2511,6 +2511,8 @@ def base_scenario_params(cfg, work_mode, topology, primary_node_name):
 ENV_GROUPS = [
     ("MC_", "mooncake runtime: read IN-PROCESS by the C++ SDK (MC_ prefix); "
              "MC_YLT_LOG_PATH is injected per-client by the runner (inline wins)"),
+    ("MOONCAKE_", "mooncake legacy identity env: read IN-PROCESS by the "
+                  "store/TENT SDK (MOONCAKE_ prefix)"),
     ("SETUP_", "setup params: read by mooncake_benchmark_client.py and passed "
                "to store.setup() explicitly (SETUP_ prefix)"),
     ("BENCH_", "benchmark logic: repo-only, NOT read by the Mooncake process "
@@ -2553,6 +2555,11 @@ def build_env_content(scenario_params, cluster_session, fabric_ip,
     # (observed on the real cluster: readers hung unresponsive to /health and
     # /shutdown). Same value for all processes on the node -> per-node env.sh.
     session["MC_TCP_BIND_ADDRESS"] = fabric_ip
+    # TENT RPC server identity: MC_TCP_BIND_ADDRESS is classic-TE only, while
+    # TENT reads rpc_server_hostname from MOONCAKE_LOCAL_HOSTNAME (it also
+    # overrides MC_TENT_CONF). Without this, TENT auto-discovers a local IP
+    # and may advertise a CNI/container address to peers.
+    session["MOONCAKE_LOCAL_HOSTNAME"] = fabric_ip
     # reserved cores (system / other users), subtracted from every binding
     # mode on this node (see client apply_cpu_binding)
     if exclude_cpus:
@@ -2602,6 +2609,10 @@ def build_k8s_env_content(scenario_params, cluster_session):
     # late binding + zeroing for the k8s flavor
     merged["SETUP_FABRIC_IP"] = "$POD_IP"
     merged["MC_TCP_BIND_ADDRESS"] = "$POD_IP"
+    # TENT reads rpc_server_hostname from MOONCAKE_LOCAL_HOSTNAME (MC_TCP_
+    # BIND_ADDRESS is classic-TE only). Late-bound bare pod IP so the TENT
+    # RPC server binds/advertises exactly this pod, not a CNI/host name.
+    merged["MOONCAKE_LOCAL_HOSTNAME"] = "$POD_IP"
     merged.pop("BENCH_EXCLUDE_CPUS", None)
     merged.pop("ORCH_CPU_SHARD", None)
     lines = ["#!/usr/bin/env bash", "",

@@ -251,7 +251,8 @@ def _reader_log_handle():
 # Environment snapshot printed once at process start (per client), before
 # argparse / SDK import. <unset> keeps missing values explicit.
 _ENV_LOG_KEYS = ("POD_IP", "NODE_NAME", "LD_LIBRARY_PATH", "SETUP_FABRIC_IP",
-                 "MC_FABRIC_IP", "MC_TCP_BIND_ADDRESS", "SETUP_UB_DEVICE",
+                 "MC_FABRIC_IP", "MC_TCP_BIND_ADDRESS",
+                 "MOONCAKE_LOCAL_HOSTNAME", "SETUP_UB_DEVICE",
                  "MC_URMA_TRANS_MODE", "SETUP_PROTOCOL")
 
 

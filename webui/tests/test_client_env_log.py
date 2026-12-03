@@ -7,8 +7,8 @@ import sys
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 CLIENT = os.path.join(ROOT, "scripts", "mooncake_benchmark_client.py")
 KEYS = ("POD_IP", "NODE_NAME", "LD_LIBRARY_PATH", "SETUP_FABRIC_IP",
-        "MC_FABRIC_IP", "MC_TCP_BIND_ADDRESS", "SETUP_UB_DEVICE",
-        "MC_URMA_TRANS_MODE", "SETUP_PROTOCOL")
+        "MC_FABRIC_IP", "MC_TCP_BIND_ADDRESS", "MOONCAKE_LOCAL_HOSTNAME",
+        "SETUP_UB_DEVICE", "MC_URMA_TRANS_MODE", "SETUP_PROTOCOL")
 
 
 def _run(extra_env):
@@ -24,6 +24,7 @@ def test_client_env_snapshot_values():
         "POD_IP": "10.0.0.9", "NODE_NAME": "node-a",
         "LD_LIBRARY_PATH": "/tmp/mc-ld", "SETUP_FABRIC_IP": "10.0.0.9",
         "MC_FABRIC_IP": "10.0.0.9", "MC_TCP_BIND_ADDRESS": "10.0.0.9",
+        "MOONCAKE_LOCAL_HOSTNAME": "10.0.0.9",
         "SETUP_UB_DEVICE": "bonding_dev_1", "MC_URMA_TRANS_MODE": "RM",
         "SETUP_PROTOCOL": "ub"})
     assert "[client-env]" in out
@@ -31,6 +32,7 @@ def test_client_env_snapshot_values():
                  "LD_LIBRARY_PATH=/tmp/mc-ld",
                  "SETUP_FABRIC_IP=10.0.0.9", "MC_FABRIC_IP=10.0.0.9",
                  "MC_TCP_BIND_ADDRESS=10.0.0.9",
+                 "MOONCAKE_LOCAL_HOSTNAME=10.0.0.9",
                  "SETUP_UB_DEVICE=bonding_dev_1",
                  "MC_URMA_TRANS_MODE=RM", "SETUP_PROTOCOL=ub"):
         assert item in out, item
