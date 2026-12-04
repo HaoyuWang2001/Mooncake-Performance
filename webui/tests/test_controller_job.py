@@ -64,7 +64,8 @@ def _job(d, instances, out=None):
             "out": out or os.path.join(d, "partial.json.gz"),
             "ds": "8MB",
             "meta": {"config": "cfg", "mode": "pipeline",
-                     "engine": "kvtest", "unit": "8MB"},
+                     "scenario": "pipeline", "engine": "kvtest",
+                     "deploy": "ssh", "unit": "8MB"},
             "instances": instances}
 
 

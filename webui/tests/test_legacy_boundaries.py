@@ -1,10 +1,8 @@
-"""P5 B2 边界：旧产物（mode=kvtest，无 scenario/engine）的兼容读取。
-
-这些测试先锁定「删除前」的行为：旧 meta 仍被归一化为 pipeline 形态 +
-kvtest 引擎。B2 删除归一化时，本文件应改为显式拒绝（旧 run 不迁移，Q14）。
-"""
+"""P5.2：报表 meta 两轴严格——缺 scenario 或 engine 直接 ValueError。"""
 import os
 import sys
+
+import pytest
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, ROOT)
@@ -13,19 +11,24 @@ sys.path.insert(0, os.path.join(ROOT, "scripts"))
 import report as rp  # noqa: E402
 
 
-def test_legacy_meta_mode_kvtest_is_not_inferred():
-    # 旧 run 不迁移：mode=kvtest 不再推断 pipeline/引擎，退化为 basic/python
-    assert rp._scenario_of({"mode": "kvtest"}) == "basic"
-    assert rp._engine_of({"mode": "kvtest"}) == "python"
-    # 只有 engine 没有 scenario 也不推断形态
-    assert rp._scenario_of({"engine": "kvtest"}) == "basic"
-    assert rp._engine_of({"engine": "kvtest"}) == "kvtest"
+@pytest.mark.parametrize("meta", [
+    {}, {"mode": "kvtest"}, {"mode": "pipeline"}, {"engine": "python"},
+    {"scenario": "basic"}, {"scenario": "kvtest", "engine": "kvtest"},
+])
+def test_meta_without_both_axes_is_rejected(meta):
+    if meta.get("scenario") not in ("basic", "pipeline"):
+        with pytest.raises(ValueError):
+            rp._scenario_of(meta)
+    if "engine" not in meta:
+        with pytest.raises(ValueError):
+            rp._engine_of(meta)
 
 
-def test_new_meta_shape_is_authoritative():
-    meta = {"scenario": "pipeline", "engine": "kvtest"}
-    assert rp._scenario_of(meta) == "pipeline"
-    assert rp._engine_of(meta) == "kvtest"
-    assert rp._scenario_of({"scenario": "basic", "engine": "python"}) == "basic"
-    # 旧 mode 不得覆盖显式 scenario
-    assert rp._scenario_of({"scenario": "basic", "mode": "kvtest"}) == "basic"
+def test_explicit_axes_are_authoritative():
+    base = {"scenario": "basic", "engine": "python"}
+    assert rp._scenario_of(base) == "basic"
+    assert rp._scenario_of({"scenario": "pipeline", "engine": "python"}) == \
+        "pipeline"
+    assert rp._engine_of(base) == "python"
+    assert rp._engine_of({"scenario": "pipeline", "engine": "kvtest"}) == \
+        "kvtest"

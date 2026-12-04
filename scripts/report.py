@@ -1394,29 +1394,26 @@ def canonical_meta(meta, where="artifact"):
     return m
 
 
-def _scenario_of(meta):
-    """Report format: basic | pipeline (legacy name "scenario").
+def normalize_meta(meta, where="report"):
+    """Validate the two report axes; never fill defaults."""
+    m = dict(meta or {})
+    if m.get("scenario") not in ("basic", "pipeline"):
+        raise ValueError(
+            "{}: report meta requires scenario=basic|pipeline "
+            "(legacy mode shapes are not supported)".format(where))
+    if m.get("engine") not in ("python", "kvtest"):
+        raise ValueError(
+            "{}: report meta requires engine=python|kvtest "
+            "(legacy meta without engine is not supported)".format(where))
+    return m
 
-    Old artifacts carry mode="kvtest" (engine written into the format slot):
-    treat them as pipeline, the shape kvtest has always produced."""
-    m = meta or {}
-    sc = m.get("scenario")
-    if sc in ("basic", "pipeline"):
-        return sc
-    mode = m.get("mode")
-    if mode in ("basic", "pipeline"):
-        return mode
-    # 旧 mode=kvtest（引擎写进形态槽）不再推断为 pipeline：旧 run 不迁移。
-    return "basic"
+
+def _scenario_of(meta):
+    return normalize_meta(meta, "_scenario_of")["scenario"]
 
 
 def _engine_of(meta):
-    m = meta or {}
-    eng = m.get("engine")
-    if eng in ("python", "kvtest"):
-        return eng
-    # 旧 meta 无 engine：不再从 mode=kvtest 反推引擎；徽记退化为 python。
-    return "python"
+    return normalize_meta(meta, "_engine_of")["engine"]
 
 
 def reduce_scenario(stats, meta, monitors=None, traces=None,

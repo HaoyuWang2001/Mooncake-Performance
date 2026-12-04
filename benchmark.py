@@ -10297,6 +10297,11 @@ def _rebuild_single_run(ts_dir, args=None):
             rows, scenario, mode = _rebuild_csv_unit(
                 cfg_name, log_dir, ts_dir, args)
         except Exception as exc:
+            if "requires report/<unit>/reduced.json" in str(exc):
+                # 旧 run 不迁移：没有 reduced 就保留既有 CSV，WARN 跳过
+                log("[WARN] {}: legacy run without reduced.json; CSV kept "
+                    "unchanged".format(cfg_name))
+                return
             log("[WARN] {}: CSV rebuild failed: {}".format(cfg_name, exc))
             csv_failures.append(cfg_name)
             return
@@ -10318,11 +10323,16 @@ def _rebuild_single_run(ts_dir, args=None):
             # kvtest units rebuild from the two-stage products only: the
             # orchestrator keeps partial (digests) + reduced (final); no
             # samples/map input exists locally by design.
-            try:
-                if _kv_partials:
+            if _kv_partials:
+                try:
                     _kvtest_finalize_stage(d)
-                for red in sorted(glob.glob(os.path.join(
-                        d, "report", "*", "reduced.json"))):
+                except Exception as exc:
+                    log("[WARN] {}: kvtest finalize skipped: {}".format(
+                        name, exc))
+            for red in sorted(glob.glob(os.path.join(
+                    d, "report", "*", "reduced.json"))):
+                unit = os.path.basename(os.path.dirname(red))
+                try:
                     with open(red, "r", encoding="utf-8") as f:
                         data = json.load(f)
                     out_d = os.path.dirname(red)
@@ -10330,14 +10340,14 @@ def _rebuild_single_run(ts_dir, args=None):
                         data, out_d, echarts,
                         rel_base=os.path.relpath(out_d, ROOT)
                         .replace(os.sep, "/"))
-                    accs.append({"data": data, "report_html": html,
-                                 "unit": os.path.basename(out_d)})
-                    log("[report] rebuilt {} · {} -> {}".format(
-                        name, os.path.basename(out_d),
-                        os.path.relpath(html, ROOT)))
-            except Exception as exc:
-                log("[WARN] {}: kvtest report rebuild failed: {}".format(
-                    name, exc))
+                except Exception as exc:
+                    log("[WARN] {}/{}: report rebuild skipped: {}".format(
+                        name, unit, exc))
+                    continue
+                accs.append({"data": data, "report_html": html,
+                             "unit": unit})
+                log("[report] rebuilt {} · {} -> {}".format(
+                    name, unit, os.path.relpath(html, ROOT)))
             # CSV needs reduced.json (finalize above); even a render failure
             # leaves it on disk, so regeneration is attempted regardless
             _csv_step(name, d)
