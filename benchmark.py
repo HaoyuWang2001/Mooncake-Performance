@@ -3083,8 +3083,7 @@ def _build_report_params(cfg, meta, nodes=0):
     list for the report's 参数配置 section. Empty fields are omitted."""
     meta = meta or {}
     cfg = cfg or {}
-    sc = (meta.get("scenario") or cfg.get("report_scenario")
-          or cfg.get("scenario"))
+    sc = meta.get("scenario") or cfg.get("scenario")
     eng = (meta.get("engine") or cfg.get("engine")
            or ("kvtest" if cfg.get("scenario") == "kvtest" else "python"))
     out = []
@@ -3415,11 +3414,11 @@ def _report_engine(cfg, explicit=None, mode_hint=None):
 def _report_scenario(cfg, explicit=None, engine="python"):
     """Report format (basic | pipeline). The old name "scenario" is kept.
 
-    Priority: explicit argument > cfg["report_scenario"] > cfg["scenario"]
-    when it is basic/pipeline > kvtest defaults to pipeline > basic.
+    Priority: explicit argument > cfg["scenario"] (basic/pipeline) >
+    engine default (kvtest -> pipeline, python -> basic).
     """
     cfg = cfg or {}
-    for cand in (explicit, cfg.get("report_scenario"), cfg.get("scenario")):
+    for cand in (explicit, cfg.get("scenario")):
         if cand in REPORT_SCENARIOS:
             return cand
     return "pipeline" if engine == "kvtest" else "basic"
@@ -7110,8 +7109,7 @@ def _verify_config_reports(log_dir):
     engine = meta.get("engine") or (
         "kvtest" if meta.get("mode") == "kvtest" else "python")
     scenario = _report_scenario(
-        {"report_scenario": meta.get("scenario"),
-         "scenario": meta.get("mode")}, None, engine)
+        {"scenario": meta.get("scenario") or meta.get("mode")}, None, engine)
     if reds:
         # reduced 的目录名就是单元身份（P2 起 python 也走 partial->finalize；
         # 无顶层 report/meta.json 时用 stats 推断 scenario 会误判 basic）。
@@ -7586,7 +7584,7 @@ def run_kvtest_scenario(cluster, globals_cfg, cfg, ts, args):
         numa_bind = False
         cpu_shard = 0
     log_phase("场景 {} (engine=kvtest, scenario={})".format(
-        cfg_name, cfg.get("report_scenario") or "pipeline"))
+        cfg_name, cfg.get("scenario") or "pipeline"))
     # ---- key pool per sweep size, resolved BEFORE any cluster resource is
     # touched (a missing store source or a too-small store fails in seconds
     # with zero leftovers) ----

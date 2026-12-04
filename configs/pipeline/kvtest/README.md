@@ -224,7 +224,7 @@ scenario 仅兼容旧页面；kvtest-pipeline 与 Python pipeline 同构，kvtes
    （`get*`/`exist`）两份产物（split-pod 的 writer/reader 进程各自一份）。
 2. **reduce**（同一进程内）：`report.py` 按 data_size 汇总这些 stats，生成
    `logs/<cfg>/report/<size>/report.html` + `data.js` + `meta.json`，并在 run 结束
-   时生成 `report/overview.html`。版式由 `report_scenario` 决定（缺省 pipeline）：
+   时生成 `report/overview.html`。版式由 `scenario` 决定：
    pipeline 为 writer/reader 角色单选 + 总计 + 角色化节点（同一节点每角色仅一行）、
    角色概要、QPS/时延曲线、客户端/节点对象树、错误分布、慢请求 Top-N、异常窗口；
    basic 为单「总览」、无角色分组；若 `.glog` 含 SDK trace 还会出现 C++ 全链路卡片。
