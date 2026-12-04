@@ -492,7 +492,9 @@ p999/p9999），位置在生成图表时即确定，不随所选 pod/node/实例
 - C20.B6 曾给 SDK 曲线控台引入「灰底+描边的 tconsole 盒」，凭空造出第三种容器形态（与端到端 plain toolbar + objtree-strip 不一致）→ 删除该样式，用测试锁死（CSS 不得含 tconsole；trace-cols 规则不得含 background/border）## 模板架构规范
 
 - 共享：`_PAGE_CSS`、`_APP_JS`、`_PAGE_ADAPTER_JS`、外壳 `_page_html()`、以及各区块片段常量（`_SEC_*`）。
-- 两套 body 模板：`_BODY_BASIC` / `_BODY_PIPELINE`，由片段常量组装；`render_scenario` 按 `meta.scenario`（旧产物回退 `meta.mode`；`mode="kvtest"` 视为 pipeline）选择，与 `meta.engine`（python/kvtest）无关；pipeline 页面标题为「Pipeline 场景报表」并带 `<!-- tpl:pipeline -->` 标记（basic 对应 `<!-- tpl:basic -->`）。
+- **恰好两套模板**：`TEMPLATES = {"basic": [...], "pipeline": [...]}`，清单是有序 section 标识，`_body_for(scenario)` 拼接并写 `<!-- tpl:<scenario> -->` 标记；新增场景 = 新增一个 manifest，不改渲染分支。
+- `render_scenario` 只认 `meta.scenario`（缺字段直接 `ValueError`，无 `mode`/引擎回退）；`meta.engine` 仅用于副标题徽记一次透传，**任何渲染逻辑不得按引擎分叉**。
+- `meta.deploy` 是「部署」参数行的唯一来源（`ssh`→真机、`k8s`→k8s），不得再用 `meta.mode` 充当部署。
 - JS 保持**单份共享**，模式差异只用 `D.meta.mode` 分支；禁止复制整份 JS。
 - 新增区块的流程：先抽 `_SEC_<NAME>` 片段 → 在两个 body 模板中显式引用 → 再写渲染 JS（用 `safe()` 隔离）→ 补测试。
 - 单元化产物：basic 目录 `c{C}_t{T}_{size}`，pipeline 目录 `{size}`；一个 size×参数组一份 report.html + data.js + meta.json。

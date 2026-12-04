@@ -325,8 +325,8 @@ def test_build_report_params_pipeline_and_basic():
            "reader": {"operation": "get", "count_per_node": 2,
                       "num_threads": 1},
            "client": {"count_per_node": 2}, "numa_bind": True}
-    meta = {"mode": "ssh", "launch_mode": "single", "clients": 8,
-            "started": "2026-11-12 10:00:00"}
+    meta = {"mode": "ssh", "deploy": "ssh", "launch_mode": "single",
+            "clients": 8, "started": "2026-11-12 10:00:00"}
     ps = dict(bm._build_report_params(cfg, meta, nodes=4))
     assert ps["场景"] == "pipeline"
     assert ps["数据大小"] == "8MB、16MB"
@@ -334,17 +334,18 @@ def test_build_report_params_pipeline_and_basic():
     assert ps["目标读 QPS"] == "400 × 3 读 = 1200"
     assert ps["writer.operation"] == "put_batch"
     assert ps["reader.count_per_node"] == 2
-    assert ps["运行模式"] == "真机"
+    assert ps["部署"] == "真机"
     assert ps["启动方式"] == "单任务"
     assert ps["节点数"] == 4 and ps["客户端总数"] == 8
     assert ps["numa_bind"] == "是"
     # basic 配置的关键字段
     basic = {"scenario": "basic", "operation": "get", "key_count": 1000,
              "target_qps": 1000, "data_size": ["64KB"], "duration": 10}
-    pb = dict(bm._build_report_params(basic, {"mode": "k8s", "clients": 1}))
+    pb = dict(bm._build_report_params(
+        basic, {"mode": "k8s", "deploy": "k8s", "clients": 1}))
     assert pb["操作"] == "get" and pb["key_count"] == 1000
     assert pb["目标 QPS"] == "1000 × 1 = 1000"
-    assert pb["运行模式"] == "k8s"
+    assert pb["部署"] == "k8s"
     # 空字段不输出
     empty = dict(bm._build_report_params({}, {}))
     assert "writer.operation" not in empty and "节点数" not in empty

@@ -3162,8 +3162,8 @@ def _build_report_params(cfg, meta, nodes=0):
     add("cpu_shard", cfg.get("cpu_shard"))
     add("numa_bind", cfg.get("numa_bind"))
     # 运行上下文
-    add("运行模式", {"ssh": "真机", "k8s": "k8s"}.get(
-        meta.get("mode"), meta.get("mode")))
+    add("部署", {"ssh": "真机", "k8s": "k8s"}.get(
+        meta.get("deploy"), meta.get("deploy")))
     add("启动方式", {"single": "单任务", "rank_recall": "Rank+Recall"}.get(
         meta.get("launch_mode"), meta.get("launch_mode")))
     if nodes:
