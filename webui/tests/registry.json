@@ -7707,18 +7707,6 @@
    "e2e": []
   },
   {
-   "id": "E-462",
-   "module": "benchmark",
-   "desc": "一次性 dual->split 迁移器：显式、kvtest 不动、端口冲突报错",
-   "req": "",
-   "unit": [
-    "test_migrate_dual_to_split",
-    "test_migrate_keeps_kvtest_split_pod_and_no_client",
-    "test_migrate_rejects_colliding_port_bases"
-   ],
-   "e2e": []
-  },
-  {
    "id": "E-463",
    "module": "benchmark",
    "desc": "部署为显式键：registry 8 格 + CLI/WebUI/meta deploy + 旧 mode 显式拒绝",
