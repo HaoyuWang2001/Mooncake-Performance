@@ -42,7 +42,7 @@
    "kvtest"
   ],
   [
-   "configs/kvtest/",
+   "configs/pipeline/kvtest/",
    "kvtest"
   ],
   [
