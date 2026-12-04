@@ -125,7 +125,7 @@
    "unit_size": "8MB",
    "volume_out": {
     "data_js": 42057,
-    "report_html": 1336053
+    "report_html": 1335769
    }
   },
   "monitors": {},
@@ -3645,5 +3645,5 @@
   ]
  },
  "datajs_sha256": "f8ae449398f919937010c5b5fea17c851382fe19f595ddc9c49883b7fd8ca18a",
- "html_sha256": "e83f03b077e606a8fa7c37e194b445fbf102a13bac7e420b2f7cf56d51204ffd"
+ "html_sha256": "0c09b60ff45b002bc0d5c3a64a37c16af915c0760aed6c6f02f0368d81988e3e"
 }
