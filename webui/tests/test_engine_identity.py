@@ -107,9 +107,8 @@ def test_dispatch_uses_engine_and_rejects_unsupported_cell():
     assert bm._scenario_runner("python", "pipeline") is bm.run_pipeline_scenario
     assert bm._scenario_runner("kvtest", "pipeline") is bm.run_kvtest_scenario
     assert bm._scenario_runner("python", "basic") is bm.run_basic_scenario
-    with pytest.raises(RuntimeError) as exc:
-        bm._scenario_runner("kvtest", "basic", "ssh")
-    assert "unsupported" in str(exc.value).lower()
+    assert bm._scenario_runner("kvtest", "basic", "ssh") is \
+        bm.run_kvtest_scenario
     with pytest.raises(RuntimeError):
         bm._scenario_runner("python", "unknown")
 

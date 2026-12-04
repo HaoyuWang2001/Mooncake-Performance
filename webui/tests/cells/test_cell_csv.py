@@ -40,8 +40,15 @@ def test_cell_csv_header(cell_csv, tmp_path, monkeypatch, fake_sketch):
         assert cell_support.csv_header(tmp, cfg_path) == bm.KVTEST_CSV_HEADER
         return
 
-    # kvtest pipeline：先走真实链路得到 reduced.json，再出 CSV
+    # kvtest：先走真实链路得到 reduced.json，再出 CSV
     cell_support.run_cell(cell_csv, tmp_path, monkeypatch)
+    if scenario == "basic":
+        cfg = cell_support.kvtest_basic_cfg()
+        cfg_path = _write_cfg(tmp, "kvtest_basic.json", cfg)
+        bm.write_scenario_csv(tmp, cfg, "20260101-0001", cfg_path,
+                              None, None, result_dir=tmp)
+        assert cell_support.csv_header(tmp, cfg_path) == bm.BASIC_CSV_HEADER
+        return
     cfg = cell_support.kvtest_cfg()
     cfg_path = _write_cfg(tmp, "kvtest_demo.json", cfg)
     bm.write_scenario_csv(tmp, cfg, "20260101-0001", cfg_path,

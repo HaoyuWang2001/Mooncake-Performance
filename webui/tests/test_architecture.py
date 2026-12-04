@@ -34,7 +34,7 @@ ALL_CELLS = {(e, s, d)
              for s in ("basic", "pipeline")
              for d in ("k8s", "ssh")}
 # P6 之前 kvtest×basic 没有 runner（Q16）；补齐后本集合变为空。
-UNSUPPORTED_CELLS = {("kvtest", "basic", "k8s"), ("kvtest", "basic", "ssh")}
+UNSUPPORTED_CELLS = set()
 
 CENSUS_FILES = [
     "benchmark.py",

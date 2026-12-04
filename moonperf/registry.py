@@ -10,11 +10,8 @@ ENGINES = ("python", "kvtest")
 SCENARIOS = ("basic", "pipeline")
 DEPLOYS = ("k8s", "ssh")
 
-# P6 之前 kvtest×basic 没有 runner（Q16）。
-_UNSUPPORTED = {
-    ("kvtest", "basic", "k8s"): "kvtest basic runner 尚未实现（Q16：P6 补齐）",
-    ("kvtest", "basic", "ssh"): "kvtest basic runner 尚未实现（Q16：P6 补齐）",
-}
+# P6：8 格全部支持。
+_UNSUPPORTED = {}
 
 
 def _cell(engine, scenario, deploy):

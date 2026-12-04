@@ -29,9 +29,8 @@ def test_registry_declares_eight_cells():
     assert len(reg.CELLS) == 8
     assert {(e, s, d) for e in reg.ENGINES for s in reg.SCENARIOS
             for d in reg.DEPLOYS} == set(reg.CELLS)
-    assert reg.unsupported_cells() == [
-        ("kvtest", "basic", "k8s"), ("kvtest", "basic", "ssh")]
-    assert len(reg.supported_cells()) == 6
+    assert reg.unsupported_cells() == []
+    assert len(reg.supported_cells()) == 8
 
 
 def test_cli_sets_explicit_deploy():

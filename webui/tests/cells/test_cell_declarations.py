@@ -28,5 +28,5 @@ def test_cell_set_is_the_complete_2x2x2():
     want = {(e, s, d) for e in ENGINES for s in SCENARIOS for d in DEPLOYS}
     assert got == want, sorted(want - got)
     unsupported = {c["id"] for c in cells if not c["supported"]}
-    # P6 之前 kvtest×basic 没有 runner（Q16）；补齐后本断言需同步收紧。
-    assert unsupported == {"kvtest-basic-k8s", "kvtest-basic-ssh"}, unsupported
+    # P6：8 格全部 supported
+    assert unsupported == set(), unsupported

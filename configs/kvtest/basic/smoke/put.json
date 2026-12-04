@@ -1,0 +1,6 @@
+{
+  "operation": "put",
+  "work_mode": "put",
+  "data_size": ["8KB"],
+  "writer": {"count_per_node": 1, "operation": "put", "num_threads": 4, "port_base": 9101}
+}

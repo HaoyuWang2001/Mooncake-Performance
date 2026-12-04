@@ -10493,7 +10493,7 @@ def _scenario_runner(engine, scenario, deploy=None):
     if scenario == "pipeline":
         return (run_kvtest_scenario if eng == "kvtest"
                 else run_pipeline_scenario)
-    return run_basic_scenario
+    return (run_kvtest_scenario if eng == "kvtest" else run_basic_scenario)
 
 
 def main(args, cfg_paths):

@@ -194,6 +194,18 @@ def kvtest_partial(tmp, products, cfg_meta):
     return out
 
 
+def kvtest_basic_cfg():
+    cfg = kvtest_cfg()
+    cfg.update({"scenario": "basic", "work_mode": "put", "operation": "put"})
+    cfg["writer"] = {"operation": "put", "num_threads": 4,
+                     "count_per_node": 1, "port_base": 9101}
+    cfg.pop("reader", None)
+    cfg.pop("client", None)
+    cfg["_writer_count"] = 1
+    cfg["_reader_count"] = 0
+    return cfg
+
+
 def kvtest_cfg():
     return {
         "scenario": "pipeline", "engine": "kvtest", "work_mode": "rank",
@@ -268,13 +280,14 @@ def run_cell(cell, tmp, monkeypatch):
                 "reduced": os.path.join(tmp, "report", unit, "reduced.json"),
                 "data": data, "html": html, "datajs": datajs, "unit": unit}
 
-    # kvtest（basic 未实现，supported=false 的格由调用方 skip）
     prods = kvtest_products(tmp, scenario)
-    cfg = kvtest_cfg()
-    meta = {"config": "cell-" + cell["id"], "mode": "pipeline",
-            "scenario": "pipeline", "engine": "kvtest", "unit": DS,
-            "run_id": "20260101-0001",
+    cfg = kvtest_basic_cfg() if scenario == "basic" else kvtest_cfg()
+    meta = {"config": "cell-" + cell["id"], "mode": scenario,
+            "scenario": scenario, "engine": "kvtest",
+            "unit": DS, "run_id": "20260101-0001",
             "host_log_root": "/var/lib/mooncake-bench"}
+    if scenario == "basic":
+        meta["deploy"] = cell["deploy"]
     partial = kvtest_partial(tmp, prods, meta)
     bm._kvtest_finalize_stage(tmp)
     red = os.path.join(tmp, "report", DS, "reduced.json")

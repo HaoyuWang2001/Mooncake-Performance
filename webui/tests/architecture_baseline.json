@@ -1,6 +1,6 @@
 {
  "benchmark.py": {
-  "kvtest": 378,
+  "kvtest": 379,
   "pipeline": 271,
   "basic": 90,
   "k8s": 504,

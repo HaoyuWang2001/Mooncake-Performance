@@ -91,6 +91,10 @@ def single_role_plan(cfg, base_plan, role):
         row["iid"] = i
         instances.append(row)
     plan = dict(base_plan)
+    plan["writer_threads"] = max(1, int(
+        (cfg.get("writer") or {}).get("num_threads", 1) or 1))
+    plan["reader_threads"] = int(
+        (cfg.get("reader") or {}).get("num_threads", 1) or 1)
     plan.update({
         "role": role,
         "instances": instances,

@@ -1,3 +1,13 @@
 {
-  "scenario": "basic"
+  "scenario": "basic",
+  "protocol": "tcp",
+  "duration": 10,
+  "batch_size": 1,
+  "warmup": {"duration": 2},
+  "key_prefix": "mc_bench",
+  "kvtest": {
+    "binary": "mooncake_kvtest",
+    "key_pool_size": 128,
+    "verify_level": "size"
+  }
 }

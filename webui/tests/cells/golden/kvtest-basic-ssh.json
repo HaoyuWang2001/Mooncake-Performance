@@ -1,0 +1,781 @@
+{
+ "data": {
+  "instances": [
+   {
+    "avg_ms": 1.5,
+    "bytes": 16777216,
+    "elapsed_seconds": 10.0,
+    "failure": 0,
+    "iid": 0,
+    "max_ms": 2.0,
+    "meta_bytes": 446,
+    "min_ms": 1.0,
+    "node": "10.0.0.1",
+    "notify": null,
+    "op": "get_buffer",
+    "pcts": {
+     "p50_ms": 0.935618,
+     "p90_ms": 1.003663,
+     "p95_ms": 1.012169,
+     "p9999_ms": 2.0,
+     "p999_ms": 2.0,
+     "p99_ms": 2.0
+    },
+    "pod": "pod-0",
+    "queue": null,
+    "role": "client",
+    "success": 2,
+    "thresholds": {
+     ">10000us": 0,
+     ">20000us": 0,
+     ">2000us": 0,
+     ">5000us": 0,
+     ">6000us": 0,
+     ">7000us": 0,
+     ">8000us": 0,
+     ">9000us": 0
+    },
+    "total": 2,
+    "verify_failures": null,
+    "wall_s": 8.0,
+    "warmup_s": 2.0
+   }
+  ],
+  "logsite": [
+   {
+    "bytes": 446,
+    "dir": "/var/lib/mooncake-bench/20260101-0001",
+    "files": 1,
+    "node": "10.0.0.1",
+    "pod": "",
+    "role": "",
+    "tier": "node"
+   },
+   {
+    "bytes": 446,
+    "dir": "/var/lib/mooncake-bench/20260101-0001/pod-0",
+    "files": 1,
+    "node": "10.0.0.1",
+    "pod": "pod-0",
+    "role": "client",
+    "tier": "pod"
+   },
+   {
+    "bytes": 0,
+    "dir": "",
+    "files": 0,
+    "node": "10.0.0.1",
+    "pod": "",
+    "role": "监控",
+    "tier": "monitor"
+   }
+  ],
+  "meta": {
+   "clients": 1,
+   "config": "cell-kvtest-basic-ssh",
+   "deploy": "ssh",
+   "early_stop": false,
+   "engine": "kvtest",
+   "host_log_root": "/var/lib/mooncake-bench",
+   "mode": "basic",
+   "run_id": "20260101-0001",
+   "scenario": "basic",
+   "started": "2025-11-20 08:00:02",
+   "unit": "8MB",
+   "unit_size": "8MB"
+  },
+  "monitors": {},
+  "nodes": [
+   {
+    "bytes": 446,
+    "node": "10.0.0.1",
+    "pods": 1
+   }
+  ],
+  "sizes": {
+   "8MB": {
+    "abnormal": [],
+    "anomalies": [],
+    "clients": [
+     {
+      "avg_ms": 1.5,
+      "bytes": 446,
+      "errors": {},
+      "fail": 0,
+      "map_bytes": 2380,
+      "max_depth": 0,
+      "max_ms": 2.0,
+      "name": "case.i0_p9100.kvtest_8MB",
+      "node": "10.0.0.1",
+      "ok": 2,
+      "p50_ms": 0.935618,
+      "p95_ms": 1.012169,
+      "p999_ms": 2.0,
+      "p99_ms": 2.0,
+      "pod": "pod-0",
+      "qw_avg_ms": null,
+      "qw_max_ms": null,
+      "remote_path": "/var/lib/mooncake-bench/20260101-0001/pod-0/client_0_p9100/case.i0_p9100.kvtest_8MB.stats.json.gz",
+      "role": "client",
+      "size_mode": "dir",
+      "slowest": [
+       {
+        "key": "req#1",
+        "lat_ms": 2.0,
+        "op": "get_buffer",
+        "qw_ms": null,
+        "status": "OK",
+        "ts": "2025-11-20 08:00:02.200000",
+        "ts_epoch": 1763596802.2
+       },
+       {
+        "key": "req#0",
+        "lat_ms": 1.0,
+        "op": "get_buffer",
+        "qw_ms": null,
+        "status": "OK",
+        "ts": "2025-11-20 08:00:02.000000",
+        "ts_epoch": 1763596802.0
+       }
+      ],
+      "source": "case.i0_p9100.kvtest_8MB.samples.csv",
+      "total": 2,
+      "verify_failures": 0
+     }
+    ],
+    "embed_step": 1,
+    "embed_tier": 1,
+    "embed_tiers": [
+     "1",
+     "cnt"
+    ],
+    "error_excerpt": null,
+    "error_excerpt_status": null,
+    "errors": {},
+    "objects": {
+     "all": {
+      "kind": "role",
+      "label": "总览",
+      "tiers": {
+       "1": {
+        "avg": [
+         1.5
+        ],
+        "c": [
+         2
+        ],
+        "fail": [
+         0
+        ],
+        "max": [
+         2.0
+        ],
+        "min": [
+         0.8506
+        ],
+        "ok": [
+         2
+        ],
+        "p50": [
+         0.9356
+        ],
+        "p99": [
+         1.019
+        ],
+        "p999": [
+         1.0205
+        ],
+        "p9999": [
+         1.0207
+        ],
+        "qw": [
+         0.0
+        ],
+        "qwmax": [
+         0.0
+        ],
+        "t": [
+         1763596802
+        ]
+       },
+       "cnt": {
+        "avg": [
+         1.5
+        ],
+        "c": [
+         2
+        ],
+        "fail": [
+         0
+        ],
+        "max": [
+         2.0
+        ],
+        "min": [
+         0.8506
+        ],
+        "ok": [
+         2
+        ],
+        "p50": [
+         0.9356
+        ],
+        "p99": [
+         1.019
+        ],
+        "p999": [
+         1.0205
+        ],
+        "p9999": [
+         1.0207
+        ],
+        "qw": [
+         0.0
+        ],
+        "qwmax": [
+         0.0
+        ],
+        "t": [
+         1763596802
+        ]
+       }
+      }
+     },
+     "client": {
+      "kind": "role",
+      "label": "client",
+      "tiers": {
+       "1": {
+        "avg": [
+         1.5
+        ],
+        "c": [
+         2
+        ],
+        "fail": [
+         0
+        ],
+        "max": [
+         2.0
+        ],
+        "min": [
+         0.8506
+        ],
+        "ok": [
+         2
+        ],
+        "p50": [
+         0.9356
+        ],
+        "p99": [
+         1.019
+        ],
+        "p999": [
+         1.0205
+        ],
+        "p9999": [
+         1.0207
+        ],
+        "qw": [
+         0.0
+        ],
+        "qwmax": [
+         0.0
+        ],
+        "t": [
+         1763596802
+        ]
+       },
+       "cnt": {
+        "avg": [
+         1.5
+        ],
+        "c": [
+         2
+        ],
+        "fail": [
+         0
+        ],
+        "max": [
+         2.0
+        ],
+        "min": [
+         0.8506
+        ],
+        "ok": [
+         2
+        ],
+        "p50": [
+         0.9356
+        ],
+        "p99": [
+         1.019
+        ],
+        "p999": [
+         1.0205
+        ],
+        "p9999": [
+         1.0207
+        ],
+        "qw": [
+         0.0
+        ],
+        "qwmax": [
+         0.0
+        ],
+        "t": [
+         1763596802
+        ]
+       }
+      }
+     },
+     "client:case.i0_p9100.kvtest_8MB": {
+      "kind": "client",
+      "label": "case.i0_p9100.kvtest_8MB",
+      "node": "10.0.0.1",
+      "p99_ms": 2.0,
+      "role": "client",
+      "tiers": {
+       "1": {
+        "avg": [
+         1.5
+        ],
+        "c": [
+         2
+        ],
+        "fail": [
+         0
+        ],
+        "max": [
+         2.0
+        ],
+        "min": [
+         0.8506
+        ],
+        "ok": [
+         2
+        ],
+        "p50": [
+         0.9356
+        ],
+        "p99": [
+         1.019
+        ],
+        "p999": [
+         1.0205
+        ],
+        "p9999": [
+         1.0207
+        ],
+        "qw": [
+         0.0
+        ],
+        "qwmax": [
+         0.0
+        ],
+        "t": [
+         1763596802
+        ]
+       },
+       "cnt": {
+        "avg": [
+         1.5
+        ],
+        "c": [
+         2
+        ],
+        "fail": [
+         0
+        ],
+        "max": [
+         2.0
+        ],
+        "min": [
+         0.8506
+        ],
+        "ok": [
+         2
+        ],
+        "p50": [
+         0.9356
+        ],
+        "p99": [
+         1.019
+        ],
+        "p999": [
+         1.0205
+        ],
+        "p9999": [
+         1.0207
+        ],
+        "qw": [
+         0.0
+        ],
+        "qwmax": [
+         0.0
+        ],
+        "t": [
+         1763596802
+        ]
+       }
+      }
+     },
+     "node:10.0.0.1": {
+      "bytes": 446,
+      "kind": "node",
+      "label": "10.0.0.1",
+      "node": "10.0.0.1",
+      "tiers": {
+       "1": {
+        "avg": [
+         1.5
+        ],
+        "c": [
+         2
+        ],
+        "fail": [
+         0
+        ],
+        "max": [
+         2.0
+        ],
+        "min": [
+         0.8506
+        ],
+        "ok": [
+         2
+        ],
+        "p50": [
+         0.9356
+        ],
+        "p99": [
+         1.019
+        ],
+        "p999": [
+         1.0205
+        ],
+        "p9999": [
+         1.0207
+        ],
+        "qw": [
+         0.0
+        ],
+        "qwmax": [
+         0.0
+        ],
+        "t": [
+         1763596802
+        ]
+       },
+       "cnt": {
+        "avg": [
+         1.5
+        ],
+        "c": [
+         2
+        ],
+        "fail": [
+         0
+        ],
+        "max": [
+         2.0
+        ],
+        "min": [
+         0.8506
+        ],
+        "ok": [
+         2
+        ],
+        "p50": [
+         0.9356
+        ],
+        "p99": [
+         1.019
+        ],
+        "p999": [
+         1.0205
+        ],
+        "p9999": [
+         1.0207
+        ],
+        "qw": [
+         0.0
+        ],
+        "qwmax": [
+         0.0
+        ],
+        "t": [
+         1763596802
+        ]
+       }
+      }
+     }
+    },
+    "outliers": [],
+    "pct_k": 24,
+    "pct_method": "hist+digest",
+    "role_summaries": {},
+    "slowest": [
+     {
+      "client": "case.i0_p9100.kvtest_8MB",
+      "key": "req#1",
+      "lat_ms": 2.0,
+      "node": "10.0.0.1",
+      "op": "get_buffer",
+      "qw_ms": null,
+      "role": "client",
+      "status": "OK",
+      "ts": "2025-11-20 08:00:02.200000",
+      "ts_epoch": 1763596802.2
+     },
+     {
+      "client": "case.i0_p9100.kvtest_8MB",
+      "key": "req#0",
+      "lat_ms": 1.0,
+      "node": "10.0.0.1",
+      "op": "get_buffer",
+      "qw_ms": null,
+      "role": "client",
+      "status": "OK",
+      "ts": "2025-11-20 08:00:02.000000",
+      "ts_epoch": 1763596802.0
+     }
+    ],
+    "span": 0.2,
+    "summary": {
+     "avg_ms": 1.5,
+     "bin_edges": [
+      0.0,
+      0.001,
+      0.001,
+      0.002,
+      0.002,
+      0.002,
+      0.003,
+      0.004,
+      0.004,
+      0.005,
+      0.006,
+      0.007,
+      0.009,
+      0.011,
+      0.013,
+      0.015,
+      0.018,
+      0.022,
+      0.027,
+      0.032,
+      0.038,
+      0.046,
+      0.055,
+      0.066,
+      0.079,
+      0.095,
+      0.114,
+      0.137,
+      0.165,
+      0.198,
+      0.237,
+      0.285,
+      0.342,
+      0.41,
+      0.492,
+      0.591,
+      0.709,
+      0.851,
+      1.021,
+      1.225,
+      1.47,
+      1.764,
+      2.116,
+      2.54,
+      3.048,
+      3.657,
+      4.389,
+      5.266,
+      6.32,
+      7.584,
+      9.1,
+      10.921,
+      13.105,
+      15.726,
+      18.871,
+      22.645,
+      27.174,
+      32.609,
+      39.13,
+      46.956,
+      56.348,
+      67.617,
+      81.14,
+      97.369,
+      116.842,
+      140.211,
+      168.253,
+      201.903,
+      242.284,
+      290.741,
+      348.889,
+      418.667,
+      502.4,
+      602.88,
+      723.456,
+      868.147,
+      1041.777,
+      1250.132,
+      1500.159,
+      1800.19,
+      2160.228,
+      2592.274,
+      3110.729,
+      3732.875,
+      4479.45,
+      5375.34,
+      6450.408,
+      7740.489,
+      9288.587,
+      11146.304,
+      13375.565,
+      16050.678,
+      19260.814,
+      23112.977,
+      27735.572,
+      33282.687,
+      39939.224,
+      47927.069,
+      57512.482,
+      69014.979,
+      82817.975,
+      99381.569,
+      119257.883,
+      143109.46,
+      171731.352,
+      206077.622,
+      247293.147,
+      296751.776
+     ],
+     "bytes": 16777216,
+     "clients": 1,
+     "combos": [],
+     "fail": 0,
+     "fail_rate": 0.0,
+     "hist_bins": [
+      [
+       37,
+       1
+      ],
+      [
+       41,
+       1
+      ]
+     ],
+     "max_depth": 0,
+     "max_ms": 2.0,
+     "min_ms": 1.0,
+     "ok": 2,
+     "p50_ms": 0.9356,
+     "p90_ms": 1.0037,
+     "p95_ms": 1.0122,
+     "p9999_ms": 2.0,
+     "p999_ms": 2.0,
+     "p99_ms": 2.0,
+     "pct_k": 24,
+     "pct_method": "hist+digest",
+     "qps": 10.0,
+     "qw_avg_ms": null,
+     "qw_max_ms": null,
+     "throughput_mb_s": 79.999981,
+     "total": 2,
+     "ts_from": 1763596802.0,
+     "ts_to": 1763596802.2,
+     "verify_failures": 0,
+     "wall_s": 0.2
+    },
+    "tiers": [
+     {
+      "key": "1",
+      "label": "1 秒",
+      "step": 1
+     },
+     {
+      "hint": "1 秒 ≈ 1 点",
+      "key": "cnt",
+      "label": "自适应",
+      "step": 1
+     }
+    ],
+    "volume": {
+     "inputs": {
+      "clients": 1,
+      "nodes": 1,
+      "ops": 2,
+      "reader_clients": 0,
+      "sample_rate": null,
+      "span_s": 0.2,
+      "trace_lines": 0,
+      "wall_s": 0.2,
+      "writer_clients": 0
+     },
+     "map": {
+      "bucket_cap": 8192,
+      "hist_bins": 120,
+      "list_cap": 200,
+      "stats_bytes": 2380,
+      "stats_per_client": 2380,
+      "top_n": 100,
+      "trace_bytes": 0,
+      "trace_files": 0,
+      "trace_per_client": 0,
+      "trace_top_n": 100
+     },
+     "output": {},
+     "rates": {
+      "rows_per_s": 10.0,
+      "trace_rows_per_s": 0.0
+     },
+     "ratio": {
+      "raw_to_pulled": 0
+     },
+     "raw": {
+      "dir_mode": true,
+      "glog_bytes": 0,
+      "other_python_bytes": 446,
+      "reader_bytes": 0,
+      "total_bytes": 446,
+      "writer_bytes": 0,
+      "ylt_bytes": null
+     },
+     "reduce": {
+      "pulled_bytes": 0
+     },
+     "site": {
+      "nodes": [
+       {
+        "node": "10.0.0.1",
+        "pods": 446,
+        "profiling": 0,
+        "total": 446
+       }
+      ],
+      "total": 446
+     }
+    },
+    "warmup_cutoff": 1763596802.0
+   }
+  },
+  "sources": [
+   {
+    "bytes": 446,
+    "kind": "log",
+    "node": "10.0.0.1",
+    "pod": "pod-0",
+    "remote_path": "/var/lib/mooncake-bench/20260101-0001/pod-0/client_0_p9100/case.i0_p9100.kvtest_8MB.stats.json.gz",
+    "role": "client",
+    "size_mode": "dir",
+    "source": "case.i0_p9100.kvtest_8MB.samples.csv"
+   }
+  ]
+ },
+ "datajs_sha256": "044113446d0d6b3c4297345b7259b39daf385a481026395c3f10091e4d460c1d",
+ "html_sha256": "566420d05a9d49faac31d41aab31c6998b5ebbefd3202e3043a388b71f89f71e"
+}

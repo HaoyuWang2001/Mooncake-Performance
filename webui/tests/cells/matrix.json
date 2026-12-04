@@ -61,18 +61,18 @@
    "engine": "kvtest",
    "scenario": "basic",
    "deploy": "k8s",
-   "supported": false,
-   "fixture": null,
-   "reason": "kvtest basic runner 尚未实现（Q16：P6 用新架构补齐；二进制原生支持 mode=basic）"
+   "supported": true,
+   "fixture": "kvtest_basic",
+   "reason": ""
   },
   {
    "id": "kvtest-basic-ssh",
    "engine": "kvtest",
    "scenario": "basic",
    "deploy": "ssh",
-   "supported": false,
-   "fixture": null,
-   "reason": "kvtest basic runner 尚未实现（Q16：P6 用新架构补齐；二进制原生支持 mode=basic）"
+   "supported": true,
+   "fixture": "kvtest_basic",
+   "reason": ""
   }
  ]
 }
