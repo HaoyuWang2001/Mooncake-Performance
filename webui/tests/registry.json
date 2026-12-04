@@ -7840,6 +7840,20 @@
     "test_kvtest_meta_base_has_identity"
    ],
    "e2e": []
+  },
+  {
+   "id": "E-474",
+   "module": "kvtest",
+   "desc": "P6 kvtest×basic 单角色契约：operation 判定 + 引擎只保留一种角色实例",
+   "req": "",
+   "unit": [
+    "test_basic_single_role_from_operation",
+    "test_kvtest_single_role_writer_plan",
+    "test_kvtest_single_role_reader_plan",
+    "test_single_role_rejects_unknown_role",
+    "test_kvtest_basic_plan_matches_benchmark_entrypoint"
+   ],
+   "e2e": []
   }
  ]
 }

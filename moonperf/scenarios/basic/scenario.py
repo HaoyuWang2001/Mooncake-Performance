@@ -32,6 +32,31 @@ def plan(cfg, node_count=1):
 def runs(cfg):
     return plan(cfg)["runs"]
 
+# basic 是单角色场景：operation 决定唯一角色（不涉及引擎名）。
+WRITER_OPS = frozenset({
+    "put", "put_batch", "put_from", "upsert", "upsert_from",
+    "batch_upsert_from", "setStringView", "batchUpsertFrom", "mSet",
+    "upsertFrom", "remove", "del",
+})
+READER_OPS = frozenset({
+    "get", "get_batch", "get_into", "get_buffer", "batch_get_buffer",
+    "batchGetBuffer", "mGet", "getBuffer", "exist", "isExist",
+})
+
+
+def single_role(cfg):
+    """The one role a basic run exercises, decided by ``operation``."""
+    op = (cfg or {}).get("operation")
+    if not op:
+        op = ((cfg or {}).get("writer") or {}).get("operation") or \
+            ((cfg or {}).get("reader") or {}).get("operation")
+    if op in WRITER_OPS:
+        return "writer"
+    if op in READER_OPS:
+        return "reader"
+    raise base.ScenarioError(
+        "basic requires operation in writer/reader sets (got {!r})".format(op))
+
 
 def unit_of(path):
     size, c, t = base.parse_unit(path)
