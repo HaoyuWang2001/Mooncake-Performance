@@ -7109,8 +7109,11 @@ def _verify_config_reports(log_dir):
         meta = {}
     engine = meta.get("engine") or (
         "kvtest" if meta.get("mode") == "kvtest" else "python")
-    scenario = _report_scenario(
-        {"scenario": meta.get("scenario") or meta.get("mode")}, None, engine)
+    _sc = meta.get("scenario") or meta.get("mode")
+    if _sc not in REPORT_SCENARIOS:
+        # 无顶层 meta：reduced 单元存在即 pipeline，否则 basic（按单元目录）
+        _sc = "pipeline" if reds else "basic"
+    scenario = _report_scenario({"scenario": _sc}, None, engine)
     if reds:
         # reduced 的目录名就是单元身份（P2 起 python 也走 partial->finalize；
         # 无顶层 report/meta.json 时用 stats 推断 scenario 会误判 basic）。
