@@ -119,3 +119,23 @@ def test_all_runners_reach_dry_run_complete(tmp_path, cfg):
     assert proc.returncode == 0, out[-3000:]
     assert "dry-run complete" in out, out[-3000:]
     assert "[FAIL]" not in out, out[-3000:]
+
+
+def test_core_path_layout_is_shared_and_unchanged():
+    from moonperf.core import paths as cp
+    # ssh 通道：remote_dir / remote_results_dir 原样拼接
+    assert cp.remote_layout(
+        {"remote_dir": "/r", "remote_results_dir": "/rr"}, "ts") == (
+            "/r", "/r/scripts", "/rr/ts/logs")
+    # pod 工作区：整轮隔离在 workspace 内
+    assert cp.remote_layout({"_pod_workspace": "/ws"}, "ts") == (
+        "/ws", "/ws/scripts", "/ws/logs/ts")
+    # benchmark 包装保持旧返回值（runner 脚本名仍由场景层提供）
+    assert bm.scenario_paths(
+        {"remote_dir": "/r", "remote_results_dir": "/rr"}, "ts", "cfg",
+        "/out") == (
+            "/r", "/r/scripts", "/rr/ts/logs",
+            "/r/scripts/run_benchmark_basic.sh",
+            "/r/scripts/run_benchmark_pipeline.sh", "/out/logs/cfg")
+    assert bm.remote_profiling_dir("/logs/ts", "cfg") == \
+        "/logs/ts/profiling/cfg"

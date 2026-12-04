@@ -64,6 +64,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "scr
 import bench_etcd
 
 from moonperf.deployments.base import deployment_for  # noqa: E402
+from moonperf.core import paths as core_paths  # noqa: E402
 from moonperf.core.stages import StageTracker  # noqa: E402
 from moonperf.engines import base as engine_base  # noqa: E402
 from moonperf.engines.kvtest import config as kvtest_config  # noqa: E402
@@ -1544,16 +1545,8 @@ def apply_cli_overrides(cfg, args):
 
 
 def scenario_paths(globals_cfg, ts, cfg_name, local_result_dir=None):
-    pod_ws = globals_cfg.get("_pod_workspace")
-    if pod_ws:
-        # k8s: paths inside the pod (workspace/scripts, workspace/logs/<ts>)
-        remote_dir = pod_ws
-        remote_scripts = pod_ws + "/scripts"
-        remote_log_dir = "{}/logs/{}".format(pod_ws, ts)
-    else:
-        remote_dir = globals_cfg["remote_dir"]
-        remote_scripts = remote_dir + "/scripts"
-        remote_log_dir = "{}/{}/logs".format(globals_cfg["remote_results_dir"], ts)
+    remote_dir, remote_scripts, remote_log_dir = core_paths.remote_layout(
+        globals_cfg, ts)
     remote_runner_basic = remote_scripts + "/run_benchmark_basic.sh"
     remote_runner_pipeline = remote_scripts + "/run_benchmark_pipeline.sh"
     # `ts` is also used as the remote/K8s/etcd run identifier.  Parallel
@@ -1562,7 +1555,7 @@ def scenario_paths(globals_cfg, ts, cfg_name, local_result_dir=None):
     # the local filesystem path.  The caller passes the real result directory
     # while standalone runs keep the historical outputs/<ts> fallback.
     result_dir = local_result_dir or os.path.join(RESULTS_DIR, ts)
-    local_log_dir = os.path.join(result_dir, "logs", cfg_name)
+    local_log_dir = core_paths.local_log_dir(result_dir, cfg_name)
     return (remote_dir, remote_scripts, remote_log_dir,
             remote_runner_basic, remote_runner_pipeline, local_log_dir)
 
@@ -1574,7 +1567,7 @@ def remote_profiling_dir(remote_log_dir, cfg_name):
     (SFTP) looks for a literal backslash name. The <cfg_name> subdirectory
     isolates each config's profiling artifacts so multi-config runs never
     overwrite each other."""
-    return "{}/profiling/{}".format(remote_log_dir, cfg_name)
+    return core_paths.remote_profiling_dir(remote_log_dir, cfg_name)
 
 
 def resolve_venv(cluster, globals_cfg):

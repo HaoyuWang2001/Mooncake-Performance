@@ -7814,6 +7814,16 @@
     "test_all_runners_reach_dry_run_complete"
    ],
    "e2e": []
+  },
+  {
+   "id": "E-470",
+   "module": "benchmark",
+   "desc": "core 路径布局（remote/local/profiling）三 runner 共用，行为不变",
+   "req": "",
+   "unit": [
+    "test_core_path_layout_is_shared_and_unchanged"
+   ],
+   "e2e": []
   }
  ]
 }
