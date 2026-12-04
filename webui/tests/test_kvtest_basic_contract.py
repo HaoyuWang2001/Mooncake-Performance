@@ -86,3 +86,26 @@ def test_kvtest_plan_routes_basic_to_single_role():
     plan = bm.kvtest_plan(cfg, node_count=2)
     assert plan["role"] == "reader" and plan["writers"] == []
     assert len(plan["instances"]) == 6
+
+
+def test_single_role_k8s_roles_skip_empty_side():
+    cfg = _cfg("put")
+    cfg["scenario"] = "basic"
+    plan = bm.kvtest_plan(cfg, node_count=2)
+    roles = bm._pipeline_k8s_roles(plan)
+    assert [r[0] for r in roles] == ["writer"]
+    assert all(r[1] for r in roles)
+    cfg["operation"] = "get_buffer"
+    cfg["reader"] = {"count_per_node": 2, "port_base": 9201}
+    plan = bm.kvtest_plan(cfg, node_count=2)
+    assert [r[0] for r in bm._pipeline_k8s_roles(plan)] == ["reader"]
+
+
+def test_kvtest_basic_meta_carries_basic_scenario():
+    from types import SimpleNamespace
+    args = SimpleNamespace(deploy="ssh", cluster="c", global_cfg="g",
+                           profile="p")
+    meta = bm._kvtest_report_meta_base(
+        {"scenario": "basic", "protocol": "tcp"}, args, "cfg", "8MB")
+    assert meta["scenario"] == "basic" and meta["mode"] == "basic"
+    assert meta["engine"] == "kvtest" and meta["deploy"] == "ssh"
