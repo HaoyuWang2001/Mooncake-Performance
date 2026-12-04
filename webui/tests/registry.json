@@ -7824,6 +7824,16 @@
     "test_core_path_layout_is_shared_and_unchanged"
    ],
    "e2e": []
+  },
+  {
+   "id": "E-471",
+   "module": "benchmark",
+   "desc": "core 多角色准备段：worker 节点集解析（k8s/ssh）+ 计划校验（notify/duration）",
+   "req": "",
+   "unit": [
+    "test_core_worker_set_and_multi_role_validation"
+   ],
+   "e2e": []
   }
  ]
 }

@@ -65,6 +65,7 @@ import bench_etcd
 
 from moonperf.deployments.base import deployment_for  # noqa: E402
 from moonperf.core import paths as core_paths  # noqa: E402
+from moonperf.core import workers as core_workers  # noqa: E402
 from moonperf.core.stages import StageTracker  # noqa: E402
 from moonperf.engines import base as engine_base  # noqa: E402
 from moonperf.engines.kvtest import config as kvtest_config  # noqa: E402
@@ -5788,38 +5789,17 @@ def run_pipeline_scenario(cluster, globals_cfg, cfg, ts, args):
     etcd_endpoints = _pipeline_etcd_endpoints(globals_cfg)
     rendezvous_timeout_s = int(globals_cfg.get("rendezvous_timeout_s", 120) or 120)
     run_id = "{}-{}".format(ts, cfg_name)
-    # ---- cluster-oriented node set: both roles run on EVERY cluster node ----
-    is_k8s = cluster.get("_controller") is not None
-    if is_k8s:
-        # k8s channel: N = ALL Ready cluster nodes; one Deployment per role
-        # (pod = process, replicas = count_per_node x N, spread maxSkew=1).
-        # Plan slots materialize to POD names after the Deployments roll out.
-        k8s_nodes = _k8s_pipeline_nodes(cluster, dry)
-        n_nodes = len(k8s_nodes)
-        plan = pipeline_plan(cfg, node_count=n_nodes)
-    else:
-        node_names = sorted(n for n in (cluster.get("nodes") or {})
-                            if not str(n).startswith("_"))
-        if not node_names:
-            raise RuntimeError(
-                "pipeline requires a non-empty cluster node set (N): put worker "
-                "nodes in cluster.json (ssh) or use a k8s cluster with Ready "
-                "nodes")
-        n_nodes = len(node_names)
-        plan = pipeline_plan(cfg, node_count=n_nodes)
-        pool = plan["writers"] + plan["readers"]
-        for entry in pool:
-            entry["node"] = node_names[entry["slot"]]
+    is_k8s, node_names = core_workers.cluster_workers(
+        cluster, dry, _k8s_pipeline_nodes)
+    n_nodes = len(node_names)
+    plan = pipeline_plan(cfg, node_count=n_nodes)
+    if not is_k8s:
+        core_workers.attach_nodes(plan, node_names)
     # record the REAL cluster-wide process counts for the CSV (client_count);
     # write_scenario_csv rebuilds a node_count=1 plan, so it cannot derive N.
     cfg["_writer_count"] = len(plan["writers"])
     cfg["_reader_count"] = len(plan["readers"])
-    if plan["notify_count"] < 1:
-        raise RuntimeError("pipeline config requires notify_count >= 1")
-    if plan["notify_count"] > len(plan["readers"]):
-        raise RuntimeError("notify_count={} exceeds reader count {} "
-                           "(reader.count_per_node x N)".format(
-                               plan["notify_count"], len(plan["readers"])))
+    core_workers.validate_multi_role_plan(plan, cfg, "pipeline")
     # pipeline has NO key_count: the per-writer key space is derived from
     # the store capacity (see _pipeline_key_budget); a leftover field in a
     # scenario is stripped by the loader with a WARN
@@ -7533,38 +7513,17 @@ def run_kvtest_scenario(cluster, globals_cfg, cfg, ts, args):
     is_k8s = cluster.get("_controller") is not None
     matrix = getattr(args, "_matrix", None)
     profile_sess = None  # profiling session (node monitors; started below)
-    # ---- cluster-oriented node set (same as pipeline) ----
-    if is_k8s:
-        k8s_nodes = _k8s_pipeline_nodes(cluster, dry)
-        n_nodes = len(k8s_nodes)
-        plan = kvtest_plan(cfg, node_count=n_nodes)
-    else:
-        node_names = sorted(n for n in (cluster.get("nodes") or {})
-                            if not str(n).startswith("_"))
-        if not node_names:
-            raise RuntimeError(
-                "kvtest requires a non-empty cluster node set (N): put worker "
-                "nodes in cluster.json (ssh) or use a k8s cluster with Ready "
-                "nodes")
-        n_nodes = len(node_names)
-        plan = kvtest_plan(cfg, node_count=n_nodes)
-        pool = plan["writers"] + plan["readers"]
-        for entry in pool:
-            entry["node"] = node_names[entry["slot"]]
+    is_k8s, node_names = core_workers.cluster_workers(
+        cluster, dry, _k8s_pipeline_nodes)
+    n_nodes = len(node_names)
+    plan = kvtest_plan(cfg, node_count=n_nodes)
+    if not is_k8s:
+        core_workers.attach_nodes(plan, node_names)
     # record the REAL cluster-wide process counts for the CSV
     cfg["_writer_count"] = len(plan["writers"])
     cfg["_reader_count"] = len(plan["readers"])
     # ---- validation (fail before any cluster resource is touched) ----
-    if plan["notify_count"] < 1:
-        raise RuntimeError("kvtest config requires notify_count >= 1")
-    if plan["notify_count"] > len(plan["readers"]):
-        raise RuntimeError("notify_count={} exceeds reader count {} "
-                           "(reader.count_per_node x N)".format(
-                               plan["notify_count"], len(plan["readers"])))
-    cfg_duration = cfg.get("duration", None)
-    if not cfg_duration or float(cfg_duration) <= 0:
-        raise RuntimeError("kvtest config requires duration > 0 "
-                           "(missing or invalid)")
+    core_workers.validate_multi_role_plan(plan, cfg, "kvtest")
     warmup_duration = _kvtest_warmup_duration(cfg, args)
     cfg["_kvtest_warmup_duration"] = warmup_duration
     cfg["_kvtest_digest_k"] = _quantile_k(globals_cfg)

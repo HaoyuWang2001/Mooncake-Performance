@@ -139,3 +139,27 @@ def test_core_path_layout_is_shared_and_unchanged():
             "/r/scripts/run_benchmark_pipeline.sh", "/out/logs/cfg")
     assert bm.remote_profiling_dir("/logs/ts", "cfg") == \
         "/logs/ts/profiling/cfg"
+
+
+def test_core_worker_set_and_multi_role_validation():
+    from moonperf.core import workers as cw
+    is_k8s, names = cw.cluster_workers(
+        {"nodes": {"b": {}, "a": {}, "_x": {}}}, False, lambda *a: [])
+    assert is_k8s is False and names == ["a", "b"]
+    is_k8s, names = cw.cluster_workers(
+        {"_controller": {}}, True, lambda c, d: ["n2", "n1"])
+    assert is_k8s is True and names == ["n2", "n1"]
+    with pytest.raises(RuntimeError):
+        cw.cluster_workers({"nodes": {}}, False, lambda *a: [])
+    plan = {"writers": [{"slot": 0}, {"slot": 1}],
+            "readers": [{"slot": 0}, {"slot": 1}], "notify_count": 1}
+    cw.attach_nodes(plan, ["n1", "n2"])
+    assert plan["writers"][1]["node"] == "n2"
+    assert plan["readers"][0]["node"] == "n1"
+    cw.validate_multi_role_plan(plan, {"duration": 30}, "pipeline")
+    for bad in (0, 5):
+        with pytest.raises(RuntimeError):
+            cw.validate_multi_role_plan(
+                dict(plan, notify_count=bad), {"duration": 30}, "pipeline")
+    with pytest.raises(RuntimeError):
+        cw.validate_multi_role_plan(plan, {"duration": 0}, "pipeline")
