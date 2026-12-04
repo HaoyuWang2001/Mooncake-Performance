@@ -1386,7 +1386,7 @@ def _scenario_of(meta):
     mode = m.get("mode")
     if mode in ("basic", "pipeline"):
         return mode
-    if mode == "kvtest" or m.get("engine") == "kvtest":
+    if "kvtest" in (mode, m.get("engine")):
         return "pipeline"
     return "basic"
 
@@ -1396,7 +1396,7 @@ def _engine_of(meta):
     eng = m.get("engine")
     if eng in ("python", "kvtest"):
         return eng
-    return "kvtest" if m.get("mode") == "kvtest" else "python"
+    return "kvtest" if m.get("mode") in ("kvtest",) else "python"
 
 
 def reduce_scenario(stats, meta, monitors=None, traces=None,
@@ -8044,14 +8044,33 @@ _MONITOR_CARD = """
 节点色与主图对象树同源；树勾选控制曲线显隐，图例仅说明颜色。</div></div>
 """
 
-_BODY_BASIC = "<!-- tpl:basic -->\n" + "".join([
-    _SEC_SUMMARY, _SEC_LATENCY, _SEC_HIST, _SEC_SLOW,
-    _SEC_TRACE, _SEC_ERRORS, _SEC_CLIENTSITE, "<!-- monitor -->",
-    _SEC_VOLUME, _SEC_FOOTER])
-_BODY_PIPELINE = "<!-- tpl:pipeline -->\n" + "".join([
-    _SEC_SUMMARY, _SEC_LATENCY, _SEC_HIST, _SEC_SLOW,
-    _SEC_TRACE, _SEC_ERRORS, _SEC_CLIENTSITE, "<!-- monitor -->",
-    _SEC_VOLUME, _SEC_FOOTER])
+# 有且仅有两种报表模板（按场景，部署不进模板层）。清单是
+# 有序的 section 标识，渲染时按清单拼接；新增场景 = 新增一个清单。
+TEMPLATES = {
+    "basic": [
+        "summary", "latency", "hist", "slow", "trace", "errors",
+        "clientsite", "monitor", "volume", "footer",
+    ],
+    "pipeline": [
+        "summary", "latency", "hist", "slow", "trace", "errors",
+        "clientsite", "monitor", "volume", "footer",
+    ],
+}
+_SECTIONS = {
+    "summary": _SEC_SUMMARY, "latency": _SEC_LATENCY, "hist": _SEC_HIST,
+    "slow": _SEC_SLOW, "trace": _SEC_TRACE, "errors": _SEC_ERRORS,
+    "clientsite": _SEC_CLIENTSITE, "monitor": "<!-- monitor -->",
+    "volume": _SEC_VOLUME, "footer": _SEC_FOOTER,
+}
+
+
+def _body_for(scenario):
+    parts = [_SECTIONS[name] for name in TEMPLATES[scenario]]
+    return "<!-- tpl:{} -->\n".format(scenario) + "".join(parts)
+
+
+_BODY_BASIC = _body_for("basic")
+_BODY_PIPELINE = _body_for("pipeline")
 
 
 
@@ -8165,7 +8184,7 @@ def render_scenario(data, out_dir, echarts_path, topk=TOPK_DEFAULT,
         meta_bits.append("⚠ 提前停止/异常，数据不完整")
     subtitle = " · ".join(meta_bits)
     is_pipe = _scenario_of(meta) == "pipeline"
-    body = _BODY_PIPELINE if is_pipe else _BODY_BASIC
+    body = _body_for(_scenario_of(meta))
     mon = data.get("monitors") or {}
     body = body.replace("<!-- monitor -->",
                         _MONITOR_CARD
