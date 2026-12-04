@@ -70,3 +70,19 @@ def test_kvtest_basic_plan_matches_benchmark_entrypoint():
     assert kv_plan.single_role_plan(cfg, base, "writer")["instances"] == \
         kv_plan.single_role_plan(cfg, bm.pipeline_plan(cfg, 2), "writer")[
             "instances"]
+
+
+def test_kvtest_plan_routes_basic_to_single_role():
+    cfg = {"scenario": "basic", "engine": "kvtest", "operation": "put",
+           "base_qps": 100, "writer": {"count_per_node": 2,
+                                       "port_base": 9101}}
+    plan = bm.kvtest_plan(cfg, node_count=2)
+    assert plan["role"] == "writer"
+    assert plan["process_mode"] == "single"
+    assert plan["readers"] == []
+    assert len(plan["instances"]) == 4
+    cfg["operation"] = "get_buffer"
+    cfg["reader"] = {"count_per_node": 3, "port_base": 9201}
+    plan = bm.kvtest_plan(cfg, node_count=2)
+    assert plan["role"] == "reader" and plan["writers"] == []
+    assert len(plan["instances"]) == 6

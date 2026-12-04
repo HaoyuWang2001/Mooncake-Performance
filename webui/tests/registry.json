@@ -7851,7 +7851,8 @@
     "test_kvtest_single_role_writer_plan",
     "test_kvtest_single_role_reader_plan",
     "test_single_role_rejects_unknown_role",
-    "test_kvtest_basic_plan_matches_benchmark_entrypoint"
+    "test_kvtest_basic_plan_matches_benchmark_entrypoint",
+    "test_kvtest_plan_routes_basic_to_single_role"
    ],
    "e2e": []
   }

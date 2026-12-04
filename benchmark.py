@@ -1483,10 +1483,13 @@ _KVTEST_PID_MARKER = "run_kvtest.sh"
 
 
 def kvtest_plan(cfg, node_count=1):
-    """kvtest process plan: pipeline load plan + engine-side split adaptation."""
+    """kvtest process plan: single-role for basic, split adaptation for pipeline."""
     base_cfg = dict(cfg)
     base_cfg.pop("client", None)
     plan = pipeline_plan(base_cfg, node_count)
+    if cfg.get("scenario") == "basic":
+        role = scenario_base.get("basic").single_role(cfg)
+        return kvtest_engine_plan.single_role_plan(cfg, plan, role)
     return kvtest_engine_plan.adapt_plan(cfg, plan, node_count)
 
 
@@ -7525,7 +7528,8 @@ def run_kvtest_scenario(cluster, globals_cfg, cfg, ts, args):
     cfg["_writer_count"] = len(plan["writers"])
     cfg["_reader_count"] = len(plan["readers"])
     # ---- validation (fail before any cluster resource is touched) ----
-    core_workers.validate_multi_role_plan(plan, cfg, "kvtest")
+    if plan.get("process_mode") != "single":
+        core_workers.validate_multi_role_plan(plan, cfg, "kvtest")
     warmup_duration = _kvtest_warmup_duration(cfg, args)
     cfg["_kvtest_warmup_duration"] = warmup_duration
     cfg["_kvtest_digest_k"] = _quantile_k(globals_cfg)
