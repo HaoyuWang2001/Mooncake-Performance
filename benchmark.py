@@ -2952,7 +2952,7 @@ def _report_module():
 
 
 _LOG_SIZE_RE = re.compile(r"_(\d+(?:\.\d+)?)(KB|MB|GB)(?=[._]|$)", re.I)
-_LOG_ROLE_RE = re.compile(r"\.(?:dual|writer|reader)_([^/]*?)_(?:c|w|r)\d+"
+_LOG_ROLE_RE = re.compile(r"\.(?:writer|reader)_([^/]*?)_(?:c|w|r)\d+"
                           r"(?:_p\d+)?(?:\.(?:writer|reader))?\.log$")
 
 
@@ -3416,16 +3416,13 @@ def _report_engine(cfg, explicit=None, mode_hint=None):
 
 
 def _report_scenario(cfg, explicit=None, engine="python"):
-    """Report format (basic | pipeline). The old name "scenario" is kept.
-
-    Priority: explicit argument > cfg["scenario"] (basic/pipeline) >
-    engine default (kvtest -> pipeline, python -> basic).
-    """
-    cfg = cfg or {}
-    for cand in (explicit, cfg.get("scenario")):
+    """Report format: explicit basic | pipeline only (no engine inference)."""
+    for cand in (explicit, (cfg or {}).get("scenario")):
         if cand in REPORT_SCENARIOS:
             return cand
-    return "pipeline" if engine == "kvtest" else "basic"
+    raise ValueError(
+        "report scenario requires scenario=basic|pipeline "
+        "(legacy/engine-derived shapes are not supported)")
 
 
 def _generate_reports(cfg, local_log_dir, args, early_stop=False,
