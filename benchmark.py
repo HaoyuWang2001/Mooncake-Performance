@@ -9453,7 +9453,21 @@ def write_scenario_csv(local_log_dir, cfg, ts, cfg_path, cluster=None,
                 row = dict(base_row_vals)
                 fill_basic_row(row, agg, op_label)
                 rows.append(row)
-    if is_pipeline or is_kvtest:
+    # kvtest×basic：单角色、每实例一行（B 口径：按实例看带宽/时延）。
+    # BASIC 表头没有 role/instance/key_pool_size，投影时显式补齐。
+    if is_kvtest and not is_pipeline:
+        projected = []
+        for r in rows:
+            if str(r.get("instance")) == "TOTAL":
+                continue
+            p = {k: r.get(k, "") for k in BASIC_CSV_HEADER}
+            p["num_clients"] = 1
+            p["num_threads"] = r.get("num_threads", "")
+            p["key_count"] = r.get("key_pool_size", "")
+            projected.append(p)
+        rows = projected
+
+    if is_pipeline or (is_kvtest and cfg.get("scenario") == "pipeline"):
         write_rows = collapse_config_name(rows)
         # 表头与数据来源匹配：统一 reduced 路径 -> KVTEST；旧 stats 聚合回退
         # （历史 run 重建）-> 原 PIPELINE 表头。
