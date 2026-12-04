@@ -7777,6 +7777,17 @@
     "test_kvtest_plan_builds_on_pipeline_base"
    ],
    "e2e": []
+  },
+  {
+   "id": "E-467",
+   "module": "kvtest",
+   "desc": "kvtest 引擎适配器拥有操作名映射/紧凑产物名/每实例配置；benchmark 仅委托",
+   "req": "",
+   "unit": [
+    "test_engine_adapter_owns_kvtest_artifacts_and_instance_config",
+    "test_build_instance_config_delegates_to_engine"
+   ],
+   "e2e": []
   }
  ]
 }
