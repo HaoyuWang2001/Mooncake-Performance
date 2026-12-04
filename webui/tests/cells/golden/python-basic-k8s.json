@@ -1,5 +1,46 @@
 {
  "data": {
+  "instances": [
+   {
+    "avg_ms": 1.195,
+    "bytes": 4096,
+    "elapsed_seconds": 10.0,
+    "failure": 0,
+    "iid": null,
+    "max_ms": 1.39,
+    "meta_bytes": 2173,
+    "min_ms": 1.0,
+    "node": "n1",
+    "notify": null,
+    "op": "put",
+    "pcts": {
+     "p50_ms": 1.189086,
+     "p90_ms": 1.39,
+     "p95_ms": 1.39,
+     "p9999_ms": 1.39,
+     "p999_ms": 1.39,
+     "p99_ms": 1.39
+    },
+    "pod": "",
+    "queue": null,
+    "role": "client",
+    "success": 40,
+    "thresholds": {
+     ">10000us": 0,
+     ">20000us": 0,
+     ">2000us": 0,
+     ">5000us": 0,
+     ">6000us": 0,
+     ">7000us": 0,
+     ">8000us": 0,
+     ">9000us": 0
+    },
+    "total": 40,
+    "verify_failures": null,
+    "wall_s": 10.0,
+    "warmup_s": 0.0
+   }
+  ],
   "logsite": [
    {
     "bytes": 2173,
@@ -30,14 +71,19 @@
    }
   ],
   "meta": {
+   "clients": 1,
    "config": "cell-python-basic-k8s",
+   "deploy": "k8s",
+   "early_stop": false,
    "engine": "python",
    "protocol": "tcp",
    "scenario": "basic",
-   "unit": "c1_t2_8MB",
+   "started": "2026-11-12 10:00:00",
+   "unit": "8MB",
+   "unit_size": "8MB",
    "volume_out": {
-    "data_js": 19505,
-    "report_html": 1313693
+    "data_js": 20104,
+    "report_html": 1313820
    }
   },
   "monitors": {},
@@ -58,7 +104,7 @@
       "bytes": 2173,
       "errors": {},
       "fail": 0,
-      "map_bytes": 7159,
+      "map_bytes": 7761,
       "max_depth": 0,
       "max_ms": 1.39,
       "name": "demo.benchmark_c1_t2_8MB",
@@ -1122,8 +1168,8 @@
      }
     },
     "outliers": [],
-    "pct_k": null,
-    "pct_method": "hist",
+    "pct_k": 24,
+    "pct_method": "hist+digest",
     "role_summaries": {},
     "slowest": [
      {
@@ -1756,8 +1802,8 @@
      "p9999_ms": 1.39,
      "p999_ms": 1.39,
      "p99_ms": 1.39,
-     "pct_k": null,
-     "pct_method": "hist",
+     "pct_k": 24,
+     "pct_method": "hist+digest",
      "qps": 4.0,
      "qw_avg_ms": null,
      "qw_max_ms": null,
@@ -1797,8 +1843,8 @@
       "bucket_cap": 8192,
       "hist_bins": 120,
       "list_cap": 200,
-      "stats_bytes": 7159,
-      "stats_per_client": 7159,
+      "stats_bytes": 7761,
+      "stats_per_client": 7761,
       "top_n": 100,
       "trace_bytes": 0,
       "trace_files": 0,
@@ -1811,7 +1857,7 @@
       "trace_rows_per_s": 0.0
      },
      "ratio": {
-      "raw_to_pulled": 0.3
+      "raw_to_pulled": 0
      },
      "raw": {
       "dir_mode": false,
@@ -1823,7 +1869,7 @@
       "ylt_bytes": null
      },
      "reduce": {
-      "pulled_bytes": 7159
+      "pulled_bytes": 0
      },
      "site": {
       "nodes": [
@@ -1853,6 +1899,6 @@
    }
   ]
  },
- "datajs_sha256": "85eb5e1aa32f816cf013f5756b1edcb04ad55f6a2d85add4d1296b52d66245f7",
- "html_sha256": "dcd0fdf4b86199f95825625641e8c128ef107644df73d6108d9e27074733e9b8"
+ "datajs_sha256": "22c3ecc7cee0e2b294003a0fb930fe329ba33c70c4d7746f59323bd258cfb09e",
+ "html_sha256": "17b1d5302e03b0631a3388c7d8ed985d9e312004745690b66f00e25dc046cbbf"
 }

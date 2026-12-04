@@ -246,6 +246,12 @@ def _mock_ready():
                            capture_output=True, text=True, timeout=30)
     if probe.returncode != 0:
         return False, "mock venv 无法 import mooncake.store: " + probe.stderr[-200:]
+    # P2：python map 强制 REQ digest（无直方图回退），mock venv 必须带 datasketches
+    probe = subprocess.run([venv, "-c", "import datasketches"],
+                           capture_output=True, text=True, timeout=30)
+    if probe.returncode != 0:
+        return False, ("mock venv 缺少 datasketches（python map 强制 digest）："
+                       "把 lab venv 的 datasketches 装进 mock venv")
     return True, cluster
 
 

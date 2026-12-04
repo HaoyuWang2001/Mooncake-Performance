@@ -1,13 +1,13 @@
 {
  "benchmark.py": {
-  "kvtest": 378,
-  "pipeline": 274,
-  "basic": 85,
-  "k8s": 509,
-  "pod": 542,
-  "ssh": 138,
-  "engine": 32,
-  "scenario": 239,
+  "kvtest": 384,
+  "pipeline": 286,
+  "basic": 86,
+  "k8s": 513,
+  "pod": 543,
+  "ssh": 139,
+  "engine": 64,
+  "scenario": 250,
   "dual": 4
  },
  "utils.py": {
@@ -33,11 +33,11 @@
   "dual": 42
  },
  "scripts/logstats.py": {
-  "kvtest": 44,
+  "kvtest": 46,
   "pipeline": 6,
   "basic": 4,
   "k8s": 0,
-  "pod": 15,
+  "pod": 19,
   "ssh": 0,
   "engine": 0,
   "scenario": 3,

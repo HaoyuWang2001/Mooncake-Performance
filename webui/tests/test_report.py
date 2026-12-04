@@ -2920,14 +2920,19 @@ def test_latency_metric_select_all_clear(tmp_path):
     assert [x["t"] for x in left] == [" avg"], left
 
 
-def test_report_started_time_uses_data_timestamp(tmp_path):
+def test_report_started_time_uses_data_timestamp(tmp_path, fake_sketch):
     """P1-B：页头「测试开始于」= 数据最早采样时刻（不是生成时刻）。"""
     logs = tmp_path / "logs"
     logs.mkdir()
-    (logs / "cfg.pipeline_c1_t1_8MB.dual_n1_c0_p9301.writer.log").write_text(
+    log = logs / "cfg.pipeline_c1_t1_8MB.dual_n1_c0_p9301.writer.log"
+    log.write_text(
         "".join("RESULT\t2026-11-12 10:00:{:02d}.{:06d}\tpipeline_write\t"
                 "k{}\t1.0\tOK\t4\n".format(10 + i // 10, i % 10, i)
                 for i in range(30)), encoding="utf-8")
+    st, cs = ls.python_map_instance(
+        str(log), role="writer", op="pipeline_write", size="8MB", digest_k=24)
+    (logs / (log.name + ".stats.json")).write_text(json.dumps(st))
+    (logs / (log.name + ".csvstats.json")).write_text(json.dumps(cs))
 
     class A:
         cluster = ""

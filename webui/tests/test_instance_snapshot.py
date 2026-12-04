@@ -199,13 +199,15 @@ def test_load_scenario_config_uses_snapshot_root(tmp_path):
     for base in (live, snap):
         (base / "basic").mkdir(parents=True)
         (base / "basic/_configs.json").write_text(
-            json.dumps({"scenario": "basic", "protocol": "tcp"}),
+            json.dumps({"scenario": "basic", "engine": "python",
+                        "protocol": "tcp"}),
             encoding="utf-8")
         (base / "basic/a.json").write_text(
             json.dumps({"duration": 5}), encoding="utf-8")
     # 实时根被改；快照根不受影响
     (live / "basic/_configs.json").write_text(
-        json.dumps({"scenario": "basic", "protocol": "rdma"}),
+        json.dumps({"scenario": "basic", "engine": "python",
+                        "protocol": "rdma"}),
         encoding="utf-8")
     live_cfg = bm.load_scenario_config(str(live / "basic/a.json"),
                                        configs_root=str(live))
@@ -222,7 +224,8 @@ def test_partition_configs_with_snapshot_root(tmp_path):
     (root / "pipeline/rank").mkdir(parents=True)
     (root / "pipeline/recall").mkdir()
     (root / "pipeline/_configs.json").write_text(
-        json.dumps({"scenario": "pipeline"}), encoding="utf-8")
+        json.dumps({"scenario": "pipeline", "engine": "python"}),
+        encoding="utf-8")
     (root / "pipeline/rank/_configs.json").write_text(
         json.dumps({"work_mode": "rank"}), encoding="utf-8")
     (root / "pipeline/recall/_configs.json").write_text(

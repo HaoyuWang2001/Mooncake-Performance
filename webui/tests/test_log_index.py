@@ -142,7 +142,8 @@ def test_resolve_glog_inputs_info_then_legacy(monkeypatch):
 
 def test_kvtest_config_declares_key_prefixes():
     """key 前缀由编排机下发：warmup 与测量必须不同前缀；并行角色分域。"""
-    cfg = {"scenario": "kvtest", "protocol": "tcp", "data_size": ["8KB"],
+    cfg = {"scenario": "pipeline", "engine": "kvtest", "protocol": "tcp",
+           "data_size": ["8KB"],
            "batch_size": 1, "duration": 30, "warmup": {"duration": 5},
            "writer": {"operation": "put", "count_per_node": 1},
            "reader": {"operation": "get_buffer", "count_per_node": 1},

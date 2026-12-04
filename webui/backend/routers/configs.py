@@ -19,13 +19,13 @@ ROUTES = []
 
 # ------------------------------------------------------------- 校验（复用编排器）
 
-INHERIT_CATS = ("basic", "pipeline", "kvtest")
+INHERIT_CATS = ("basic", "pipeline")
 
 
 def _inheritance_chain(path):
     """-> (scenario 类别 | None, [各级目录（场景根 -> 文件所在目录）])。
 
-    与 validate_config_content 的继承语义一致：basic/pipeline/kvtest 参与
+    与 validate_config_content 的继承语义一致：basic/pipeline 参与
     `_configs.json` 继承；其它（cluster/global/profile、_ssh/_k8s 等）不继承。
     """
     rp = os.path.realpath(path)
@@ -69,6 +69,21 @@ def validate_config_content(path, content):
             except ValueError:
                 pass
     bm._deep_merge(merged, cfg)
+    # engine identity: pinned engine (or the only declared block) selects the
+    # channel; engine-specific keys live under engines.<engine> (Q17).
+    engine = merged.get("engine")
+    if not engine and isinstance(merged.get("engines"), dict) \
+            and len(merged["engines"]) == 1:
+        engine = next(iter(merged["engines"]))
+    try:
+        engine = bm.engine_base.resolve_engine(None, engine)
+        if merged.get("engines"):
+            merged, _ignored = bm.engine_base.apply_engine_block(
+                merged, engine)
+        merged["engine"] = engine
+    except RuntimeError as exc:
+        errors.append(str(exc))
+        engine = None
     # required-field checks (same validators the orchestrator uses)
     try:
         bm.data_size_list(merged)
@@ -83,12 +98,12 @@ def validate_config_content(path, content):
             bm.basic_k8s_numa_node(merged)
         except RuntimeError as exc:
             errors.append(str(exc))
-    elif scenario_dir == "kvtest":
+    elif engine == "kvtest":
         try:
             bm.kvtest_plan(merged, 1)  # node_count=1: shape validation only
         except (RuntimeError, KeyError, ValueError) as exc:
             errors.append("kvtest plan invalid: {}".format(exc))
-    else:
+    elif engine == "python":
         try:
             bm.pipeline_plan(merged, 1)  # node_count=1: shape validation only
         except (RuntimeError, KeyError, ValueError) as exc:

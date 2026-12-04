@@ -5168,10 +5168,10 @@
   {
    "id": "E-231",
    "module": "benchmark",
-   "desc": "验证后处理先 CSV 后报表",
+   "desc": "验证后处理：pipeline 先报表链（reduced）再 CSV；basic/kvtest 维持原序",
    "req": "",
    "unit": [
-    "test_post_process_csv_then_report",
+    "test_post_process_pipeline_report_then_csv",
     "test_post_process_kvtest_uses_map_reduce_chain"
    ],
    "e2e": []
@@ -7745,6 +7745,21 @@
     "test_labels_and_names_are_k8s_safe",
     "test_render_pod_yaml_uses_repo_template",
     "test_fatal_event_lines_from_moved_constants"
+   ],
+   "e2e": []
+  },
+  {
+   "id": "E-465",
+   "module": "benchmark",
+   "desc": "引擎为显式键：--engine 与配置钉死一致、engines.<engine> 通道隔离、configs/kvtest 溶解、按格分派 runner",
+   "req": "",
+   "unit": [
+    "test_engine_resolution_is_explicit",
+    "test_engine_block_channels_are_isolated",
+    "test_engine_block_requires_selected_section",
+    "test_repo_configs_are_engine_neutral_pipeline_or_basic",
+    "test_cli_engine_must_agree_with_config_pin",
+    "test_dispatch_uses_engine_and_rejects_unsupported_cell"
    ],
    "e2e": []
   }

@@ -1,5 +1,6 @@
 {
   "scenario": "pipeline",
+  "engine": "python",
   "protocol": "ub",
   "key_prefix": "mc_bench",
   "notify_pipeline": [

@@ -4,7 +4,7 @@
 冻结范围（全部为“本次运行会读取”的文件）：
   - 生效的 cluster/global/profile（rank_recall：rank/recall 的 cluster+global + profile）
   - selector 目录递归展开的场景配置（与 benchmark --config-dir 同规则：跳过 `_` 前缀）
-  - 每个场景配置从 configs/<basic|pipeline|kvtest>/ 到其目录的每一级 _configs.json
+  - 每个场景配置从 configs/<basic|pipeline>/ 到其目录的每一级 _configs.json
   - k8s 部署模板（k8s.template / deployment_template / monitor_template，含缺省值）；
     快照版 cluster.json 会把这三个键改写为快照内路径，避免运行时回落到实时模板
 
@@ -30,7 +30,7 @@ from .paths import INSTANCES_DIR, ROOT
 
 SNAPSHOT_VERSION = 1
 DEPLOY_DIRS = {"ssh": "configs/_ssh", "k8s": "configs/_k8s"}
-INHERIT_CATS = ("basic", "pipeline", "kvtest")
+INHERIT_CATS = ("basic", "pipeline")
 K8S_TEMPLATE_KEYS = ("template", "deployment_template", "monitor_template")
 
 

@@ -108,9 +108,14 @@ def python_stats(logdir, stem, role, ds=DS, node="n1", n=40, lat=1.0):
         "max_depth": (3 if role == "reader" else 0),
         "start_ts": START,
     })
-    st = ls.compute_stats(p, node=node, role=role, size=ds)
+    op = ("pipeline_read" if role == "reader" else
+          "pipeline_write" if role == "writer" else "put")
+    st, cs = ls.python_map_instance(p, role=role, op=op, node=node,
+                                    size=ds, digest_k=24)
     with open(p + ".stats.json", "w", encoding="utf-8") as f:
         json.dump(st, f)
+    with open(p + ".csvstats.json", "w", encoding="utf-8") as f:
+        json.dump(cs, f)
     os.remove(p)
     return p + ".stats.json"
 
@@ -191,7 +196,8 @@ def kvtest_partial(tmp, products, cfg_meta):
 
 def kvtest_cfg():
     return {
-        "scenario": "kvtest", "work_mode": "rank", "protocol": "ub",
+        "scenario": "pipeline", "engine": "kvtest", "work_mode": "rank",
+        "protocol": "ub",
         "data_size": [DS], "duration": 10, "base_qps": 105,
         "qps_multiple": 1, "batch_size": 1, "notify_count": 10,
         "writer": {"operation": "upsert_from", "num_threads": 1,
@@ -245,13 +251,22 @@ def run_cell(cell, tmp, monkeypatch):
                              .format(rt), "reader"),
             ]
         meta = {"config": "cell-" + cell["id"], "scenario": scenario,
-                "engine": "python", "unit": unit, "protocol": "tcp"}
-        data = rp.reduce_scenario(rp.load(stats), meta)
+                "engine": "python", "deploy": cell["deploy"],
+                "unit": unit, "protocol": "tcp"}
+        data = bm._python_unit_reduce(
+            tmp, {"name": unit, "size": DS, "paths": stats}, meta)
+        with open(os.path.join(tmp, "report", unit, "meta.json"), "w",
+                  encoding="utf-8") as f:
+            json.dump(meta, f, ensure_ascii=False)
         html, datajs = render_fixed(data, os.path.join(tmp, "report", unit),
                                     monkeypatch)
-        return {"cell": cell, "stats": stats, "csvstats": [],
-                "partial": None, "reduced": None, "data": data,
-                "html": html, "datajs": datajs, "unit": unit}
+        return {"cell": cell, "stats": stats,
+                "csvstats": [s[:-len(".stats.json")] + ".csvstats.json"
+                             for s in stats],
+                "partial": os.path.join(tmp, "report", unit,
+                                        "partial.json.gz"),
+                "reduced": os.path.join(tmp, "report", unit, "reduced.json"),
+                "data": data, "html": html, "datajs": datajs, "unit": unit}
 
     # kvtest（basic 未实现，supported=false 的格由调用方 skip）
     prods = kvtest_products(tmp, scenario)
@@ -317,6 +332,9 @@ def _normalize_text(path, tmp):
     # 长度变化；与视觉无关，归一化后再算哈希。
     text = re.sub(r'"volume_out":\{"data_js":\d+,"report_html":\d+\}',
                   '"volume_out":{"data_js":0,"report_html":0}', text)
+    # partial.json.gz 的字节数随 gzip 头/时间戳有 ±1 字节噪声；与口径无关。
+    text = re.sub(r'"pulled_bytes":\d+', '"pulled_bytes":0', text)
+    text = re.sub(r'"raw_to_pulled":-?[0-9.]+', '"raw_to_pulled":0', text)
     return text
 
 
@@ -372,8 +390,15 @@ def golden_compare(name, payload):
 
 
 def golden_payload(out, tmp):
+    data = _canonical(out["data"], tmp)
+    for blk in (data.get("sizes") or {}).values():
+        vol = blk.get("volume") or {}
+        if vol.get("reduce"):
+            vol["reduce"]["pulled_bytes"] = 0
+        if vol.get("ratio"):
+            vol["ratio"]["raw_to_pulled"] = 0
     return {
-        "data": _canonical(out["data"], tmp),
+        "data": data,
         "html_sha256": digest(out["html"], tmp),
         "datajs_sha256": digest(out["datajs"], tmp),
     }

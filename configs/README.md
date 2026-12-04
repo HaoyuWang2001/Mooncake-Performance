@@ -10,9 +10,9 @@
 configs/
   _k8s/            k8s 通道专属模板与实例（cluster / global / profile / templates）
   _ssh/            ssh 通道专属模板与实例（cluster / global / profile）
-  basic/           basic 场景配置
-  pipeline/        pipeline 场景配置
-  kvtest/          kvtest 场景配置
+  basic/           basic 场景配置（engine=python）
+  pipeline/        pipeline 场景配置（engine=python）
+  pipeline/kvtest/ pipeline 负载 + engines.kvtest（C++ kvtest 引擎）
   _spdiag_trees/   spdiag 文本打点树定义
   _trace_trees/    trace 阶段树定义
   cluster.json     共享运行时上下文（gitignored）
@@ -22,6 +22,18 @@ configs/
 - `*.example.json` 入库，作为模板；复制为同目录 `*.json` 后使用。
 - `cluster.json` / `global.json` / `profile.json` 实例文件被 gitignore。
 - 具体目录以文件系统为准；新增通道时在 `_<channel>/` 下放置同名模板。
+
+## 引擎与场景（正交）
+
+- 身份 = `engine ∈ {python, kvtest}` × `scenario ∈ {basic, pipeline}` ×
+  `deploy ∈ {k8s, ssh}`；8 格唯一注册表见 `moonperf/registry.py`。
+- 运行用 `--engine {python,kvtest}` 显式选择；配置也可钉死 `"engine"`，
+  两者不一致直接报错，缺失则拒绝运行（无默认引擎）。
+- 引擎专属键放在 `engines.<engine>` 覆盖块；加载时只合并选中的引擎块，
+  其它块不生效（通道隔离）。`configs/kvtest/` 已溶解为
+  `configs/pipeline/kvtest/`（pipeline 负载 + `engines.kvtest`）。
+- 公共键（`scenario` / `protocol` / `duration` / `writer` / `reader` /
+  `client` 等）两引擎语义一致；`scenario` 只剩 basic / pipeline。
 
 ## 通道隔离（硬约束）
 

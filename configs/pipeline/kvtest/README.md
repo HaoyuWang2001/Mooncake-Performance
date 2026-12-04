@@ -1,6 +1,6 @@
-# configs/kvtest — mooncake_kvtest（C++ 原生压测）配置
+# configs/pipeline/kvtest — mooncake_kvtest（C++ 原生压测）配置
 
-`scenario: "kvtest"` 调用 mooncake-store 仓库 `benchmarks/kvtest` 编译出的
+`scenario: "pipeline" + engine: "kvtest"` 调用 mooncake-store 仓库 `benchmarks/kvtest` 编译出的
 `mooncake_kvtest` C++ 二进制：Writer→Reader 通知使用 YLT `coro_rpc`，HTTP
 仅保留控制接口；通知队列、Mooncake 调用与指标采集全部留在 C++ 内（无
 Python 请求路径），用于对照 Python client 的 pipeline（rank/recall）结果。
@@ -13,10 +13,10 @@ Python 请求路径），用于对照 Python client 的 pipeline（rank/recall�
 
 ```bash
 # k8s 通道
-python benchmark.py --k8s -f configs/kvtest/smoke/kvtest_smoke.json
+python benchmark.py --k8s -f configs/pipeline/kvtest/smoke/kvtest_smoke.json
 # ssh 通道
-python benchmark.py --ssh -f configs/kvtest/demo/simple_kvtest.json
-# WebUI：配置树选 configs/kvtest/ 下任一场景，launch mode = single
+python benchmark.py --ssh -f configs/pipeline/kvtest/demo/simple_kvtest.json
+# WebUI：配置树选 configs/pipeline/kvtest/ 下任一场景，launch mode = single
 ```
 
 ## rank+recall 并行
@@ -50,7 +50,7 @@ cp configs/_ssh/global.example.json configs/_ssh/global.recall.json
 
 ```bash
 python3 scripts/run_rank_recall.py --ssh \
-  -f configs/kvtest/smoke/kvtest_rank_smoke.json,configs/kvtest/smoke/kvtest_recall_smoke.json \
+  -f configs/pipeline/kvtest/smoke/kvtest_rank_smoke.json,configs/pipeline/kvtest/smoke/kvtest_recall_smoke.json \
   --rank-cluster configs/_ssh/cluster.json --rank-global configs/_ssh/global.rank.json \
   --recall-cluster configs/_ssh/cluster.json --recall-global configs/_ssh/global.recall.json \
   --profile configs/_ssh/profile.json
@@ -63,7 +63,7 @@ python3 scripts/run_rank_recall.py --ssh \
 
 ```bash
 python3 scripts/run_rank_recall.py --k8s \
-  -f configs/kvtest/smoke/kvtest_rank_smoke.json,configs/kvtest/smoke/kvtest_recall_smoke.json \
+  -f configs/pipeline/kvtest/smoke/kvtest_rank_smoke.json,configs/pipeline/kvtest/smoke/kvtest_recall_smoke.json \
   --rank-cluster configs/_k8s/cluster.16node-rank.json --rank-global configs/_k8s/global.rank.json \
   --recall-cluster configs/_k8s/cluster.16node-recall.json --recall-global configs/_k8s/global.recall.json \
   --profile configs/_k8s/profile.json
@@ -208,8 +208,8 @@ kvtest 与 Python 共用同一套报表链路，map 阶段把 C++ 的请求级�
 渲染单元报表。**格式只由形态决定，与引擎无关**：生成器写 `meta.scenario`
 （`basic`|`pipeline`）与 `meta.engine`（`python`|`kvtest`），`meta.mode` 镜像
 scenario 仅兼容旧页面；kvtest-pipeline 与 Python pipeline 同构，kvtest-basic
-与 Python basic 同构（单「总览」）。kvtest 配置可用顶层
-`"report_scenario": "pipeline"|"basic"` 声明形态（缺省 pipeline）；旧 run 的
+与 Python basic 同构（单「总览」）。形态由 `scenario`（basic|pipeline）声明，引擎由 `engine`（python|kvtest）
+声明；kvtest 负载位于 `configs/pipeline/kvtest/`。旧 run 的
 `mode="kvtest"` 在读取/重建时自动归一化为 `scenario="pipeline" + engine="kvtest"`，
 副标题显示「引擎 kvtest」。
 

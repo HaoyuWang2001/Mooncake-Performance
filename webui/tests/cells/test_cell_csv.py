@@ -32,12 +32,7 @@ def test_cell_csv_header(cell_csv, tmp_path, monkeypatch, fake_sketch):
         return
 
     if engine == "python" and scenario == "pipeline":
-        rt = 2
-        cell_support.python_stats(
-            tmp, "rank.benchmark_c1_t{}_8MB.writer_n1_w1".format(rt), "writer")
-        cell_support.python_stats(
-            tmp, "rank.benchmark_c1_t{}_8MB.reader_n1_r0_p9201".format(rt),
-            "reader")
+        cell_support.run_cell(cell_csv, tmp_path, monkeypatch)
         cfg = cell_support.pipeline_csv_cfg()
         cfg_path = _write_cfg(tmp, "rank.json", cfg)
         bm.write_scenario_csv(tmp, cfg, "20260101-0001", cfg_path,
