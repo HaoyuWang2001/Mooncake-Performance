@@ -921,6 +921,77 @@ def _dir_apparent_bytes(path):
     return total
 
 
+def python_map_instance(log_path, role=None, op=None, node=None, pod=None,
+                        size=None, digest_k=None, start_epoch=None,
+                        warmup_s=0.0, remote_path=None, iid=None):
+    """Python 引擎的 map：RESULT 日志 -> stats + csvstats（与 kvtest 同契约）。
+
+    - stats 与 `compute_stats` 完全一致（报表/契约共用）；
+    - csvstats 由 stats 派生：主 op 的计数/字节/均值/极值 + 队列等待 + notify
+      汇总（来自 client SUMMARY payload），供 partial reduce 的 instances 块；
+    - digest 强制：缺失 datasketches/REQ sketch 即报错（不回退直方图尾部）。
+    """
+    stats = compute_stats(log_path, node=node, pod=pod, role=role,
+                          size=size, remote_path=remote_path,
+                          digest_k=digest_k)
+    ops = stats.get("ops") or {}
+    if op not in ops:
+        op = (max(ops, key=lambda k: (ops[k].get("count") or 0))
+              if ops else None)
+    if not (stats.get("digest") or {}).get("global"):
+        raise RuntimeError(
+            "python map: missing REQ digest (datasketches is required; "
+            "install it on the node — no histogram fallback)")
+    if op:
+        stats.setdefault("meta", {})["op"] = op
+    opd = ops.get(op) or {}
+    payload = {}
+    for kind, p in (stats.get("summaries") or []):
+        if kind == "summary":
+            payload = p or {}
+    g = stats.get("global") or {}
+    ok = int(opd.get("ok") or 0)
+    bytes_total = int(payload.get("bytes") or 0)
+    if not bytes_total and size:
+        try:
+            bytes_total = int(g.get("ok") or 0) * int(parse_size(size))
+        except (TypeError, ValueError, NameError):
+            bytes_total = 0
+    notify = None
+    if any(k in payload for k in ("notify_submitted", "notify_ok",
+                                  "notify_fail")):
+        notify = {"submitted": int(payload.get("notify_submitted") or 0),
+                  "ok": int(payload.get("notify_ok") or 0),
+                  "fail": int(payload.get("notify_fail") or 0),
+                  "avg_ms": float(payload.get("notify_avg_ms") or 0.0),
+                  "max_ms": float(payload.get("notify_max_ms") or 0.0)}
+    elapsed = float(payload.get("wall_s") or
+                    (stats.get("meta") or {}).get("wall_s") or 0.0)
+    qn = int(g.get("qw_n") or 0)
+    csvstats = {
+        "instance_id": iid,
+        "node": node, "pod": pod, "role": role, "size": size,
+        "elapsed_seconds": elapsed,
+        "warmup_s": float(warmup_s or 0.0),
+        "meta_bytes": int((stats.get("meta") or {}).get("bytes") or 0),
+        "verify_failures": 0,
+        "notify": notify,
+        "queue": ({"avg_ms": float(g.get("qw_avg_ms") or 0.0),
+                   "max_ms": float(g.get("qw_max_ms") or 0.0),
+                   "n": qn} if qn else None),
+        "ops": ({op: {
+            "total": int(opd.get("count") or 0),
+            "success": ok,
+            "failure": int(opd.get("fail") or 0),
+            "bytes": bytes_total,
+            "avg_ms": float(opd.get("avg_ms") or 0.0),
+            "min_ms": float(opd.get("min_ms") or 0.0),
+            "max_ms": float(opd.get("max_ms") or 0.0),
+        }} if op else {}),
+    }
+    return stats, csvstats
+
+
 def kvtest_map_instance(samples, summary_path, role, node=None, pod=None,
                         size=None, start_epoch=None, warmup_s=None,
                         digest_k=None, remote_path=None, iid=None,
@@ -1146,6 +1217,9 @@ def main(argv=None):
     src.add_argument("--kvtest-map-instance", action="store_true",
                      help="kvtest: single-pass in-pod map over "
                           "latency_samples.csv (stats + csvstats)")
+    parser.add_argument("--python-map-instance", action="store_true",
+                        help="python: RESULT log -> stats + csvstats "
+                             "(same contract as the kvtest map)")
     parser.add_argument("--kvtest-samples", default=None,
                         help="kvtest map: latency_samples.csv path")
     parser.add_argument("--out", default=None,
@@ -1157,6 +1231,9 @@ def main(argv=None):
     parser.add_argument("--instance-dir", default=None,
                         help="kvtest map: per-process artifact dir "
                              "(meta.bytes = its apparent size, captured first)")
+    parser.add_argument("--op", default=None,
+                        help="python map: primary operation for csvstats "
+                             "(default: the op with the most samples)")
     parser.add_argument("--iid", type=int, default=None,
                         help="kvtest map: process instance id")
     parser.add_argument("--warmup-s", type=float, default=None,
@@ -1183,6 +1260,27 @@ def main(argv=None):
     parser.add_argument("--remote-path", default=None)
     parser.add_argument("--size", default=None)
     args = parser.parse_args(argv)
+    if args.python_map_instance:
+        missing = [flag for flag, val in (
+            ("--log", args.log), ("--out-stats", args.out_stats),
+            ("--out-csvstats", args.out_csvstats))
+            if val is None or val == ""]
+        if missing:
+            parser.error("--python-map-instance requires: "
+                         + ", ".join(missing))
+        stats, csvstats = python_map_instance(
+            args.log, role=args.role, op=args.op, node=args.node,
+            pod=args.pod, size=args.size, digest_k=args.digest_k,
+            start_epoch=args.start_epoch, warmup_s=args.warmup_s,
+            remote_path=args.remote_path, iid=args.iid)
+        for path, doc in ((args.out_stats, stats),
+                          (args.out_csvstats, csvstats)):
+            tmp = path + ".tmp"
+            with open(tmp, "w", encoding="utf-8") as f:
+                json.dump(doc, f, ensure_ascii=False,
+                          separators=(",", ":"))
+            os.replace(tmp, path)
+        return 0
     if args.kvtest_map_instance:
         missing = [flag for flag, val in (
             ("--kvtest-samples", args.kvtest_samples),

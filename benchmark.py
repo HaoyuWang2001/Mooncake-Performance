@@ -317,7 +317,10 @@ def _write_detail_csv(ts_dir, categories, all_rows):
     writer/reader TOTAL rows for pipeline/kvtest, collapse repeated
     config_name cells. Returns the written path."""
     if categories == {"pipeline"}:
-        detail_header = PIPELINE_CSV_HEADER
+        # P2：pipeline 的 per-config CSV 已是 KVTEST schema（两引擎统一）；
+        # 历史 rebuild 的旧行仍是 PIPELINE schema，按行键选择表头。
+        _kv_rows = any("key_pool_size" in r for r in all_rows)
+        detail_header = KVTEST_CSV_HEADER if _kv_rows else PIPELINE_CSV_HEADER
         detail_rows = collapse_config_name(all_rows)
     elif categories == {"kvtest"}:
         detail_header = KVTEST_CSV_HEADER
@@ -444,8 +447,24 @@ def _kvtest_push_cmd(inst_dir, payload, cfg_file):
             .format(d=inst_dir, b=payload, f=cfg_file))
 
 
+def _report_context(cluster, ts, remote_log_dir):
+    """报表「现场索引」的通用运行上下文（两引擎共用）。
+
+    k8s：额外带 host_log_root / namespace（Dashboard 的登录提示与 pod 目录映射）；
+    ssh：只带 run_id / remote_log_dir（节点侧绝对目录）。"""
+    ctx = {"run_id": ts or "", "remote_log_dir": remote_log_dir or ""}
+    if cluster is not None and cluster.get("_controller") is not None:
+        try:
+            ks = k8s_settings(cluster)
+            ctx["host_log_root"] = ks.get("host_log_root") or ""
+            ctx["k8s_namespace"] = ks.get("namespace") or ""
+        except Exception:
+            pass
+    return ctx
+
+
 def _kvtest_report_context(cluster, ts, remote_log_dir, is_k8s):
-    """报表「现场索引」所需的运行上下文（host 目录 + run id + 登录提示）。"""
+    """kvtest 侧沿用 (is_k8s) 签名；k8s 时补 host 目录 + namespace。"""
     ctx = {"run_id": ts, "remote_log_dir": remote_log_dir}
     if is_k8s:
         try:
@@ -2971,7 +2990,8 @@ def _resolve_glog_inputs(cluster, node_entry, glog_dir, legacy_file,
 
 def run_logstats_map(cluster, node, log_paths, remote_scripts, globals_cfg,
                      dry=False, node_name=None, role=None, size=None,
-                     roles=None, digest_k=None):
+                     roles=None, digest_k=None, csvstats=False, op=None,
+                     role_ops=None):
     """map 阶段：在节点/pod 内对每个 RESULT 日志执行 logstats，就地生成
     <log>.stats.json（编排器默认只回传统计产物，原始日志留在节点上）。
     产物 meta 里写入 node/pod/role/远程路径，供报表分节点统计与现场索引。"""
@@ -2998,6 +3018,16 @@ def run_logstats_map(cluster, node, log_paths, remote_scripts, globals_cfg,
             _pod_path_to_site(cluster, log_path)))
         if digest_k is not None:
             cmd += " --digest-k {}".format(int(digest_k))
+        out_csvstats = None
+        if csvstats:
+            out_csvstats = log_path + ".csvstats.json"
+            cmd += (" --python-map-instance --out-stats {}"
+                    " --out-csvstats {}").format(
+                        shlex.quote(stats_file),
+                        shlex.quote(out_csvstats))
+            file_op = (role_ops or {}).get(file_role) or op
+            if file_op:
+                cmd += " --op {}".format(shlex.quote(str(file_op)))
         ok = True
         t0 = time.time()
         if dry:
@@ -3025,6 +3055,8 @@ def run_logstats_map(cluster, node, log_paths, remote_scripts, globals_cfg,
                 os.path.basename(log_path), time.time() - t0))
         if ok:
             stats.append(stats_file)   # never request a file that wasn't made
+            if out_csvstats:
+                stats.append(out_csvstats)
     return stats
 
 
@@ -3054,7 +3086,10 @@ def _map_and_pull_logs(cluster, groups, local_log_dir, dry, globals_cfg,
         stats = run_logstats_map(cluster, node, result_logs, remote_scripts,
                                  globals_cfg, dry=dry, node_name=name,
                                  role=role, size=size, roles=roles,
-                                 digest_k=_quantile_k(globals_cfg))
+                                 digest_k=_quantile_k(globals_cfg),
+                                 csvstats=True,
+                                 role_ops={"writer": "pipeline_write",
+                                           "reader": "pipeline_read"})
         # glog 来源：每个客户端的 MC_LOG_DIR 目录 <base>.glog.d/*.INFO.*
         # （旧镜像回退 <base>.glog 的 stderr 捕获）；轮转多段合并成一个产物。
         traces = []
@@ -3446,6 +3481,76 @@ def _override_param(params, label, value):
     return params
 
 
+_PARTIAL_REDUCER = [None]
+
+
+def _partial_reducer():
+    """partial reduce 驱动（两引擎共用；stdout 打印保留）。"""
+    if _PARTIAL_REDUCER[0] is None:
+        import importlib.util
+        path = os.path.join(SCRIPTS_DIR, "kvtest_partial_reduce.py")
+        spec = importlib.util.spec_from_file_location(
+            "partial_reduce", path)
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        _PARTIAL_REDUCER[0] = mod
+    return _PARTIAL_REDUCER[0]
+
+
+def _finalize_partial(partial_path, local_log_dir, early_stop=False):
+    """partial.json.gz -> finalize（合并 digest 尾部 + monitors + logsite）。"""
+    rp = _report_module()
+    with gzip.open(partial_path, "rb") as f:
+        data = json.loads(f.read().decode("utf-8"))
+    meta = data.get("meta") or {}
+    if early_stop:
+        meta["early_stop"] = True
+    t0, t1 = meta.get("ts_from"), meta.get("ts_to")
+    wcut = _data_warmup_cutoff(data)
+    monitors = rp.reduce_monitors(local_log_dir, t0=t0, t1=t1,
+                                  warmup_cutoff=wcut)
+    sites = rp.reduce_monitor_sites(local_log_dir)
+    return rp.finalize_digests(data, monitors, sites,
+                               partial_bytes=os.path.getsize(partial_path))
+
+
+def _python_unit_reduce(local_log_dir, unit, meta, early_stop=False):
+    """python 单元：map 产物（stats+csvstats）-> partial -> finalize -> reduced.json。"""
+    unit_dir = os.path.join(local_log_dir, "report", unit["name"])
+    os.makedirs(unit_dir, exist_ok=True)
+    instances = []
+    for i, sp in enumerate(unit["paths"]):
+        with open(sp, "r", encoding="utf-8") as f:
+            st = json.load(f)
+        m = st.get("meta") or {}
+        csvp = sp[:-len(".stats.json")] + ".csvstats.json"
+        if not os.path.isfile(csvp):
+            raise RuntimeError(
+                "python map 未产出 csvstats: {}".format(csvp))
+        tracep = None
+        cand = sp.replace(".log.stats.json", ".trace.json")
+        if os.path.isfile(cand):
+            tracep = os.path.relpath(cand, local_log_dir)
+        instances.append({
+            "iid": i, "node": m.get("node") or "", "pod": m.get("pod") or "",
+            "role": m.get("role") or "", "size": unit["size"],
+            "stats": os.path.relpath(sp, local_log_dir),
+            "csvstats": os.path.relpath(csvp, local_log_dir),
+            "trace": tracep})
+    partial = os.path.join(unit_dir, "partial.json.gz")
+    _partial_reducer().run({"dir": local_log_dir, "out": partial,
+                            "ds": unit["size"], "meta": meta,
+                            "instances": instances})
+    data = _finalize_partial(partial, local_log_dir,
+                             early_stop=early_stop)
+    red = os.path.join(unit_dir, "reduced.json")
+    tmp = red + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(data, f, ensure_ascii=False, separators=(",", ":"))
+    os.replace(tmp, red)
+    return data
+
+
 def _generate_report_units(cfg, local_log_dir, args, early_stop=False,
                            qps_target=0, launch_mode="single",
                            mode="pipeline", nodes=0, engine="python"):
@@ -3502,12 +3607,33 @@ def _generate_report_units(cfg, local_log_dir, args, early_stop=False,
             "unit_threads": u["t"],
         }
         meta["params"] = _build_report_params(cfg, meta, nodes=nodes)
-        data = rp.reduce_scenario(
-            loaded, meta,
-            monitors=rp.reduce_monitors(local_log_dir, t0=t0, t1=t1,
-                                        warmup_cutoff=wcut),
-            traces=rp.load(traces_by_unit.get(key, [])),
-            monitor_sites=rp.reduce_monitor_sites(local_log_dir))
+        for _k, _v in (cfg.get("_report_context") or {}).items():
+            if _v:
+                meta[_k] = _v
+        if engine == "kvtest":
+            data = rp.reduce_scenario(
+                loaded, meta,
+                monitors=rp.reduce_monitors(local_log_dir, t0=t0, t1=t1,
+                                            warmup_cutoff=wcut),
+                traces=rp.load(traces_by_unit.get(key, [])),
+                monitor_sites=rp.reduce_monitor_sites(local_log_dir))
+        else:
+            try:
+                data = _python_unit_reduce(local_log_dir, u, meta,
+                                           early_stop=early_stop)
+            except RuntimeError as exc:
+                # 提前停止/失败路径可能没跑到 map（无 csvstats）：partial 契约
+                # 不可用，退化为内存 reduce 出「不完整」报表并显式告警。
+                if not early_stop:
+                    raise
+                log("[WARN] [report] stopped run without csvstats ({}); "
+                    "falling back to the legacy in-memory reduce".format(exc))
+                data = rp.reduce_scenario(
+                    loaded, meta,
+                    monitors=rp.reduce_monitors(
+                        local_log_dir, t0=t0, t1=t1, warmup_cutoff=wcut),
+                    traces=rp.load(traces_by_unit.get(key, [])),
+                    monitor_sites=rp.reduce_monitor_sites(local_log_dir))
         out_dir = os.path.join(local_log_dir, "report", u["name"])
         html, _datajs = rp.render_scenario(
             data, out_dir, echarts,
@@ -4931,6 +5057,7 @@ def run_basic_scenario(cluster, globals_cfg, cfg, ts, args):
     remote_dir, remote_scripts, remote_log_dir, remote_runner_basic, \
         remote_runner_pipeline, local_log_dir = \
         scenario_paths(globals_cfg, ts, cfg_name, local_result_dir)
+    cfg["_report_context"] = _report_context(cluster, ts, remote_log_dir)
     remote_runner = remote_runner_basic
     if not dry:
         os.makedirs(local_log_dir, exist_ok=True)
@@ -5128,7 +5255,8 @@ def run_basic_scenario(cluster, globals_cfg, cfg, ts, args):
             _stats_files = run_logstats_map(
                 cluster, node, [remote_log], remote_scripts, globals_cfg,
                 dry=dry, node_name=primary_node_name, size=ds,
-                digest_k=_quantile_k(globals_cfg))
+                digest_k=_quantile_k(globals_cfg), csvstats=True,
+                op=cfg.get("operation"))
             _gl_base = remote_log[:-len(".log")] if remote_log.endswith(
                 ".log") else remote_log
             _gl_files, _gl_site = _resolve_glog_inputs(
@@ -5992,6 +6120,7 @@ def run_pipeline_scenario(cluster, globals_cfg, cfg, ts, args):
     remote_dir, remote_scripts, remote_log_dir, remote_runner_basic, \
         remote_runner_pipeline, local_log_dir = \
         scenario_paths(globals_cfg, ts, cfg_name, local_result_dir)
+    cfg["_report_context"] = _report_context(cluster, ts, remote_log_dir)
     remote_runner = remote_runner_pipeline
     if not dry:
         os.makedirs(local_log_dir, exist_ok=True)
@@ -7334,12 +7463,14 @@ def _verify_config_reports(log_dir):
     scenario = _report_scenario(
         {"report_scenario": meta.get("scenario"),
          "scenario": meta.get("mode")}, None, engine)
-    if stats:
-        units = _unit_groups(stats, scenario)
-    else:
+    if reds:
+        # reduced 的目录名就是单元身份（P2 起 python 也走 partial->finalize；
+        # 无顶层 report/meta.json 时用 stats 推断 scenario 会误判 basic）。
         units = {("size", os.path.basename(os.path.dirname(r))):
                  {"name": os.path.basename(os.path.dirname(r))}
                  for r in reds}
+    else:
+        units = _unit_groups(stats, scenario)
     if not units:
         return False, "no report unit"
     rep = os.path.join(log_dir, "report")
@@ -7810,6 +7941,7 @@ def run_kvtest_scenario(cluster, globals_cfg, cfg, ts, args):
     remote_dir, remote_scripts, remote_log_dir, remote_runner_basic, \
         remote_runner_pipeline, local_log_dir = \
         scenario_paths(globals_cfg, ts, cfg_name, local_result_dir)
+    cfg["_report_context"] = _report_context(cluster, ts, remote_log_dir)
     remote_runner_kvtest = remote_scripts + "/run_kvtest.sh"
     if not dry:
         os.makedirs(local_log_dir, exist_ok=True)
@@ -9362,7 +9494,13 @@ def write_scenario_csv(local_log_dir, cfg, ts, cfg_path, cluster=None,
     rows = []
     is_pipeline = cfg.get("scenario") == "pipeline"
     is_kvtest = cfg.get("scenario") == "kvtest"
-    if is_pipeline:
+    # 两引擎共用「reduced.json -> CSV」：pipeline 的 python 在 P2 起也走
+    # partial->finalize（report/<unit>/reduced.json）；无 reduced 的旧 run
+    # 仍走 stats 聚合回退（只读历史）。
+    _reduced_docs = glob.glob(os.path.join(
+        local_log_dir, "report", "*", "reduced.json"))
+    _use_reduced = is_kvtest or (is_pipeline and bool(_reduced_docs))
+    if is_pipeline and not _use_reduced:
         plan = pipeline_plan(cfg)
         batch_size = int(cfg.get("batch_size", 1))
         duration = float(cfg.get("duration", 0) or 0)
@@ -9556,14 +9694,17 @@ def write_scenario_csv(local_log_dir, cfg, ts, cfg_path, cluster=None,
                                  (f for _n, f in reader_files.values()),
                                  "pipeline_read", ds_bytes))
                 rows.append(row)
-    elif is_kvtest:
-        # CSV 只消费两阶段 reduce 的最终产物 report/<ds>/reduced.json：
-        # instances（pod map 的正式窗口逐进程统计）+ role_summaries
-        # （digest 合并后的 writer/reader 汇总分位）。不再读 summary/samples。
-        plan = kvtest_plan(cfg)
+    elif _use_reduced:
+        # CSV 只消费两阶段 reduce 的最终产物 report/<unit>/reduced.json：
+        # instances（逐进程正式统计）+ role_summaries（digest 合并分位）。
+        plan = kvtest_plan(cfg) if is_kvtest else pipeline_plan(cfg)
         duration = float(cfg.get("duration", 0) or 0)
-        writer_op = KVTEST_WRITER_OPS[_kvtest_writer_operation(cfg)]
-        reader_op = KVTEST_READER_OPS[_kvtest_reader_operation(cfg)]
+        if is_kvtest:
+            writer_op = KVTEST_WRITER_OPS[_kvtest_writer_operation(cfg)]
+            reader_op = KVTEST_READER_OPS[_kvtest_reader_operation(cfg)]
+        else:
+            writer_op = (cfg.get("writer") or {}).get("operation") or "put"
+            reader_op = (cfg.get("reader") or {}).get("operation") or "get"
         reduced = {}
         for _red in sorted(glob.glob(os.path.join(
                 local_log_dir, "report", "*", "reduced.json"))):
@@ -9590,9 +9731,12 @@ def write_scenario_csv(local_log_dir, cfg, ts, cfg_path, cluster=None,
             runtime_pools = cfg.get("_kvtest_key_pool", {}) or {}
             if str(ds) in runtime_pools:
                 effective_pool = runtime_pools[str(ds)]
-            else:
+            elif is_kvtest:
                 effective_pool = (cfg.get("kvtest", {}) or {}).get(
                     "key_pool_size", "")
+            else:
+                effective_pool = ((cfg.get("_key_space") or {}).get(str(ds))
+                                  or cfg.get("key_count", ""))
             return {
                 "config_name": name,
                 "scenario": cfg["scenario"],
@@ -9603,8 +9747,9 @@ def write_scenario_csv(local_log_dir, cfg, ts, cfg_path, cluster=None,
                 "instance": instance,
                 "topology": topo_of(nodename) if nodename else "",
                 "protocol": cfg["protocol"],
-                "num_threads": plan["writer_threads"] if role == "writer"
-                               else plan["reader_threads"],
+                "num_threads": ((plan.get("writer_threads") or
+                                 (cfg.get("writer", {}) or {}).get("num_threads", 1))
+                                if role == "writer" else plan["reader_threads"]),
                 "notify_threads": plan["notify_threads"] if role == "writer" else "",
                 "data_size": ds,
                 # effective pool: auto value recorded at run time, else the
@@ -9707,7 +9852,7 @@ def write_scenario_csv(local_log_dir, cfg, ts, cfg_path, cluster=None,
                                         weight_key="success")
             if not summary:
                 raise RuntimeError(
-                    "kvtest CSV: reduced.json has no {} role summary for "
+                    "scenario CSV: reduced.json has no {} role summary for "
                     "{}; run finalize before writing the CSV".format(
                         role, ds))
             for k in ("p50_ms", "p90_ms", "p95_ms", "p99_ms", "p999_ms",
@@ -9715,7 +9860,7 @@ def write_scenario_csv(local_log_dir, cfg, ts, cfg_path, cluster=None,
                 v = summary.get(k)
                 if v is None:
                     raise RuntimeError(
-                        "kvtest CSV: {} {} missing (finalize did not fill "
+                        "scenario CSV: {} {} missing (finalize did not fill "
                         "the digest tail)".format(role, k))
                 row[k] = round(float(v), 4)
             for k in ("qps", "fail_rate", "throughput_mb_s",
@@ -9727,7 +9872,7 @@ def write_scenario_csv(local_log_dir, cfg, ts, cfg_path, cluster=None,
             red = reduced.get(ds)
             if red is None:
                 raise RuntimeError(
-                    "kvtest CSV: no report/{}/reduced.json under {} (the "
+                    "scenario CSV: no report/{}/reduced.json under {} (the "
                     "two-stage reduce did not finalize)".format(
                         ds, local_log_dir))
             blk = (red.get("sizes") or {}).get(ds) or {}
@@ -9859,7 +10004,9 @@ def write_scenario_csv(local_log_dir, cfg, ts, cfg_path, cluster=None,
                 rows.append(row)
     if is_pipeline or is_kvtest:
         write_rows = collapse_config_name(rows)
-        header = PIPELINE_CSV_HEADER if is_pipeline else KVTEST_CSV_HEADER
+        # 表头与数据来源匹配：统一 reduced 路径 -> KVTEST；旧 stats 聚合回退
+        # （历史 run 重建）-> 原 PIPELINE 表头。
+        header = KVTEST_CSV_HEADER if _use_reduced else PIPELINE_CSV_HEADER
         with open(out_csv, "w", newline="", encoding="utf-8") as f:
             writer = csv.DictWriter(f, fieldnames=header)
             writer.writeheader()
@@ -10792,14 +10939,22 @@ def _post_process_config(cfg, cfg_name, scenario, ts, ts_dir,
         except Exception as exc:
             log("[WARN] kvtest finalize failed (CSV/report rely on "
                 "reduced.json): {}".format(exc))
-    rows = write_scenario_csv(log_dir, cfg, ts,
-                              cfg.get("__cfg_path__") or "",
-                              cluster_snapshot, store_nodes, result_dir=ts_dir)
-    if scenario == "kvtest":
-        # render only（finalize 已在上面完成，幂等）
-        _kvtest_generate_reports(cfg, log_dir, args)
-    else:
+    if scenario == "pipeline":
+        # python pipeline 的 CSV 只读 reduced.json（P2 统一）：先跑 map/
+        # reduce 链（partial->finalize），再过 CSV；basic/kvtest 保持原序。
         _generate_reports(cfg, log_dir, args, **report_kwargs)
+        rows = write_scenario_csv(
+            log_dir, cfg, ts, cfg.get("__cfg_path__") or "",
+            cluster_snapshot, store_nodes, result_dir=ts_dir)
+    else:
+        rows = write_scenario_csv(
+            log_dir, cfg, ts, cfg.get("__cfg_path__") or "",
+            cluster_snapshot, store_nodes, result_dir=ts_dir)
+        if scenario == "kvtest":
+            # render only（finalize 已在上面完成，幂等）
+            _kvtest_generate_reports(cfg, log_dir, args)
+        else:
+            _generate_reports(cfg, log_dir, args, **report_kwargs)
     matrix = getattr(args, "_matrix", None)
     if matrix and matrix.get("outliers", {}).get("auto") and prof_core:
         # run-level outlier ledger: safe because the single background worker

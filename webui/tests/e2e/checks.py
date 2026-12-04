@@ -263,10 +263,9 @@ def check_client_objects(art):
 def check_throughput_formal_bytes(art):
     """吞吐 = 正式字节 ÷ 正式时长（分子不得含 warmup 区流量）。
 
-    role_summaries.bytes 来自 pod map 的 summary payload；warmup 若未剔除
-    会比 instances 的正式字节合计多出 warmup 区（30s 跑约 +15%，20261130-2012）。
-    这里用独立来源交叉验证：instances.bytes 由 csvstats 正式行汇总（E-251），
-    两者必须逐角色相等，且吞吐满足 bytes / wall_s / 1MiB。"""
+    role_summaries.bytes（pipeline）或 size summary.bytes（basic）与
+    instances 的正式字节合计必须相等；吞吐满足 bytes / wall_s / 1MiB。
+    python 在客户端剔除 warmup（map 无 cutoff，warmup_s=0）同样适用。"""
     if not _unified(art):
         pytest.skip("本格尚无 reduced.json/instances（python 在 P2 统一）")
     d = _data(art)
@@ -274,36 +273,39 @@ def check_throughput_formal_bytes(art):
         red = json.load(f)
     inst = red.get("instances") or []
     assert inst, "reduced.instances 为空"
-    assert any(float(it.get("warmup_s") or 0) > 0 for it in inst), \
-        "本用例无 warmup，无法证明吞吐分子已按正式域剔除"
     sizes = list((d.get("sizes") or {}).keys())
     assert len(sizes) == 1, "本检查依赖单 size 用例: %s" % (sizes,)
     by_role = {}
     for it in inst:
         by_role.setdefault(it.get("role") or "", []).append(it)
+
+    def _check(size, label, summ, rows):
+        formal = sum(int(r.get("bytes") or 0) for r in rows)
+        assert int(summ.get("bytes") or 0) == formal, (
+            size, label, "summary/role_summaries 含 warmup 字节",
+            summ.get("bytes"), formal)
+        wall = float(summ.get("wall_s") or 0)
+        assert wall > 0, (size, label, wall)
+        tp = summ.get("throughput_mb_s")
+        assert tp is not None, (size, label)
+        want = formal / wall / 1048576.0
+        # wall_s 对外只保留 3 位小数（吞吐用未舍入值计算）：
+        tol = max(1e-6, want * (0.0005 / wall) + 1e-4 * want)
+        assert abs(float(tp) - want) <= tol, (size, label, tp, want)
+        return 1
+
     checked = 0
     for size in sizes:
-        rs = (d["sizes"][size] or {}).get("role_summaries") or {}
-        for role, summ in rs.items():
-            rows = by_role.get(role) or []
-            if not rows:
-                continue
-            formal = sum(int(r.get("bytes") or 0) for r in rows)
-            assert int(summ.get("bytes") or 0) == formal, (
-                size, role, "role_summaries 含 warmup 字节",
-                summ.get("bytes"), formal)
-            wall = float(summ.get("wall_s") or 0)
-            assert wall > 0, (size, role, wall)
-            tp = summ.get("throughput_mb_s")
-            assert tp is not None, (size, role)
-            want = formal / wall / 1048576.0
-            # wall_s 对外只保留 3 位小数（吞吐用未舍入值计算），由它重算的
-            # 吞吐误差 ≈ want × 0.0005/wall，另加 6 位小数的舍入误差。
-            tol = max(1e-6, 1e-4 * want)
-            assert abs(float(tp) - want) <= tol, (
-                size, role, tp, want)
-            checked += 1
-    assert checked >= 1, "无角色摘要可校验（非 pipeline run？）"
+        blk = d["sizes"][size] or {}
+        rs = blk.get("role_summaries") or {}
+        if rs:
+            for role, summ in rs.items():
+                rows = by_role.get(role) or []
+                if rows:
+                    checked += _check(size, role, summ, rows)
+        elif inst:
+            checked += _check(size, "all", blk.get("summary") or {}, inst)
+    assert checked >= 1, "无可校验的摘要（既无 role_summaries 也无 summary）"
 
 
 def _controller_ssh(remote_cmd):

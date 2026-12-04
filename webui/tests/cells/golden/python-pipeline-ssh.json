@@ -1,5 +1,88 @@
 {
  "data": {
+  "instances": [
+   {
+    "avg_ms": 1.195,
+    "bytes": 4096,
+    "elapsed_seconds": 10.0,
+    "failure": 0,
+    "iid": null,
+    "max_ms": 1.39,
+    "meta_bytes": 2739,
+    "min_ms": 1.0,
+    "node": "n1",
+    "notify": null,
+    "op": "pipeline_write",
+    "pcts": {
+     "p50_ms": 1.189086,
+     "p90_ms": 1.39,
+     "p95_ms": 1.39,
+     "p9999_ms": 1.39,
+     "p999_ms": 1.39,
+     "p99_ms": 1.39
+    },
+    "pod": "",
+    "queue": null,
+    "role": "writer",
+    "success": 40,
+    "thresholds": {
+     ">10000us": 0,
+     ">20000us": 0,
+     ">2000us": 0,
+     ">5000us": 0,
+     ">6000us": 0,
+     ">7000us": 0,
+     ">8000us": 0,
+     ">9000us": 0
+    },
+    "total": 40,
+    "verify_failures": null,
+    "wall_s": 10.0,
+    "warmup_s": 0.0
+   },
+   {
+    "avg_ms": 1.195,
+    "bytes": 4096,
+    "elapsed_seconds": 10.0,
+    "failure": 0,
+    "iid": null,
+    "max_ms": 1.39,
+    "meta_bytes": 2859,
+    "min_ms": 1.0,
+    "node": "n1",
+    "notify": null,
+    "op": "pipeline_read",
+    "pcts": {
+     "p50_ms": 1.189086,
+     "p90_ms": 1.39,
+     "p95_ms": 1.39,
+     "p9999_ms": 1.39,
+     "p999_ms": 1.39,
+     "p99_ms": 1.39
+    },
+    "pod": "",
+    "queue": {
+     "avg_ms": 0.5,
+     "max_ms": 0.5
+    },
+    "role": "reader",
+    "success": 40,
+    "thresholds": {
+     ">10000us": 0,
+     ">20000us": 0,
+     ">2000us": 0,
+     ">5000us": 0,
+     ">6000us": 0,
+     ">7000us": 0,
+     ">8000us": 0,
+     ">9000us": 0
+    },
+    "total": 40,
+    "verify_failures": 0,
+    "wall_s": 10.0,
+    "warmup_s": 0.0
+   }
+  ],
   "logsite": [
    {
     "bytes": 5598,
@@ -30,14 +113,19 @@
    }
   ],
   "meta": {
+   "clients": 2,
    "config": "cell-python-pipeline-ssh",
+   "deploy": "ssh",
+   "early_stop": false,
    "engine": "python",
    "protocol": "tcp",
    "scenario": "pipeline",
+   "started": "2026-11-12 10:00:00",
    "unit": "8MB",
+   "unit_size": "8MB",
    "volume_out": {
-    "data_js": 40917,
-    "report_html": 1335899
+    "data_js": 42057,
+    "report_html": 1336053
    }
   },
   "monitors": {},
@@ -58,7 +146,7 @@
       "bytes": 2739,
       "errors": {},
       "fail": 0,
-      "map_bytes": 7646,
+      "map_bytes": 8270,
       "max_depth": 0,
       "max_ms": 1.39,
       "name": "rank.benchmark_c1_t2_8MB.writer_n1_w1",
@@ -445,7 +533,7 @@
       "bytes": 2859,
       "errors": {},
       "fail": 0,
-      "map_bytes": 7576,
+      "map_bytes": 8198,
       "max_depth": 3,
       "max_ms": 1.39,
       "name": "rank.benchmark_c1_t2_8MB.reader_n1_r0_p9201",
@@ -2014,8 +2102,8 @@
      }
     },
     "outliers": [],
-    "pct_k": null,
-    "pct_method": "hist",
+    "pct_k": 24,
+    "pct_method": "hist+digest",
     "role_summaries": {
      "reader": {
       "avg_ms": 1.195,
@@ -2165,8 +2253,8 @@
       "p9999_ms": 1.39,
       "p999_ms": 1.39,
       "p99_ms": 1.39,
-      "pct_k": null,
-      "pct_method": "hist",
+      "pct_k": 24,
+      "pct_method": "hist+digest",
       "qps": 40.0,
       "qw_avg_ms": 0.5,
       "qw_max_ms": 0.5,
@@ -2325,8 +2413,8 @@
       "p9999_ms": 1.39,
       "p999_ms": 1.39,
       "p99_ms": 1.39,
-      "pct_k": null,
-      "pct_method": "hist",
+      "pct_k": 24,
+      "pct_method": "hist+digest",
       "qps": 40.0,
       "qw_avg_ms": null,
       "qw_max_ms": null,
@@ -3449,8 +3537,8 @@
      "p9999_ms": 1.39,
      "p999_ms": 1.39,
      "p99_ms": 1.39,
-     "pct_k": null,
-     "pct_method": "hist",
+     "pct_k": 24,
+     "pct_method": "hist+digest",
      "qps": 80.0,
      "qw_avg_ms": 0.5,
      "qw_max_ms": 0.5,
@@ -3490,8 +3578,8 @@
       "bucket_cap": 8192,
       "hist_bins": 120,
       "list_cap": 200,
-      "stats_bytes": 15222,
-      "stats_per_client": 7611,
+      "stats_bytes": 16468,
+      "stats_per_client": 8234,
       "top_n": 100,
       "trace_bytes": 0,
       "trace_files": 0,
@@ -3504,7 +3592,7 @@
       "trace_rows_per_s": 0.0
      },
      "ratio": {
-      "raw_to_pulled": 0.4
+      "raw_to_pulled": 0
      },
      "raw": {
       "dir_mode": false,
@@ -3516,7 +3604,7 @@
       "ylt_bytes": null
      },
      "reduce": {
-      "pulled_bytes": 15222
+      "pulled_bytes": 0
      },
      "site": {
       "nodes": [
@@ -3556,6 +3644,6 @@
    }
   ]
  },
- "datajs_sha256": "9aea04d4f36ec5d3ca226600ad019a1c3ddfb6451a61c8da70a2067baf29a714",
- "html_sha256": "df3b51b1529a5fd18e73ab7113ce2c699471accdbbdd7247cbb745929af485bf"
+ "datajs_sha256": "2cd70638413ab8cd35c78594886ca09f2b506e71e0119c3cf76f28536efde10f",
+ "html_sha256": "feb3441262a239a10308d9aa63a4c8a8cf9927e0118fd21dd3aa42aa49dba550"
 }

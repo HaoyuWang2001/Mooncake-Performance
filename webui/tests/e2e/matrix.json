@@ -11,7 +11,7 @@
    "supported": true,
    "config": "webui/tests/e2e/configs/basic_get_smoke.json",
    "csv_header": "basic",
-   "unified_artifacts": false,
+   "unified_artifacts": true,
    "reason": ""
   },
   {
@@ -23,7 +23,7 @@
    "supported": true,
    "config": "mock/smoke/put.json",
    "csv_header": "basic",
-   "unified_artifacts": false,
+   "unified_artifacts": true,
    "reason": ""
   },
   {
@@ -34,8 +34,8 @@
    "substrate": "k8s-lab",
    "supported": true,
    "config": "webui/tests/e2e/configs/pipeline_put_get_smoke.json",
-   "csv_header": "pipeline",
-   "unified_artifacts": false,
+   "csv_header": "kvtest",
+   "unified_artifacts": true,
    "reason": ""
   },
   {
@@ -46,8 +46,8 @@
    "substrate": "mock",
    "supported": true,
    "config": "webui/tests/e2e/configs/mock_pipeline_smoke.json",
-   "csv_header": "pipeline",
-   "unified_artifacts": false,
+   "csv_header": "kvtest",
+   "unified_artifacts": true,
    "reason": ""
   },
   {

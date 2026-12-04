@@ -38,16 +38,11 @@ def pytest_generate_tests(metafunc):
     if "cell_supported" in metafunc.fixturenames:
         metafunc.parametrize("cell_supported", _params(skip_unsupported=True))
     if "cell_unified" in metafunc.fixturenames:
-        metafunc.parametrize("cell_unified", _params(
-            skip_unsupported=True,
-            xfail=lambda c: c["engine"] == "python",
-            reason="P2 目标：python 统一产物（csvstats/partial/reduced）"))
+        # P2：python 已对齐统一产物（csvstats/partial/reduced）
+        metafunc.parametrize("cell_unified", _params(skip_unsupported=True))
     if "cell_csv" in metafunc.fixturenames:
-        metafunc.parametrize("cell_csv", _params(
-            skip_unsupported=True,
-            xfail=lambda c: (c["engine"] == "python"
-                             and c["scenario"] == "pipeline"),
-            reason="P2 目标：pipeline CSV 采用 KVTEST_CSV_HEADER"))
+        # P2：pipeline CSV 两引擎统一 KVTEST_CSV_HEADER
+        metafunc.parametrize("cell_csv", _params(skip_unsupported=True))
 
 
 @pytest.fixture(scope="session")

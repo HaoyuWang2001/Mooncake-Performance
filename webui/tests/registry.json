@@ -5168,10 +5168,10 @@
   {
    "id": "E-231",
    "module": "benchmark",
-   "desc": "验证后处理先 CSV 后报表",
+   "desc": "验证后处理：pipeline 先报表链（reduced）再 CSV；basic/kvtest 维持原序",
    "req": "",
    "unit": [
-    "test_post_process_csv_then_report",
+    "test_post_process_pipeline_report_then_csv",
     "test_post_process_kvtest_uses_map_reduce_chain"
    ],
    "e2e": []

@@ -1483,7 +1483,7 @@
       "trace_rows_per_s": 0.0
      },
      "ratio": {
-      "raw_to_pulled": 0.4
+      "raw_to_pulled": 0
      },
      "raw": {
       "dir_mode": true,
@@ -1495,7 +1495,7 @@
       "ylt_bytes": null
      },
      "reduce": {
-      "pulled_bytes": 2595
+      "pulled_bytes": 0
      },
      "site": {
       "nodes": [
@@ -1541,6 +1541,6 @@
    }
   ]
  },
- "datajs_sha256": "7d700eb3b0e2e8111afdee12e9254fa7ce38f5c0a0c415f7c0a8d8bb3b0d8a5b",
- "html_sha256": "17991a1f195da86726240318b0c6e57dd61078405eb0c6f338ab847557724eae"
+ "datajs_sha256": "479f8c4dfad2e67b207eb325f29416c5bbed1b7d384d173e4d70d192829863e9",
+ "html_sha256": "1a31b720042ec660fac9fe1a53aac4261ea68a69b67fe88cb7873613a3e1eb64"
 }
