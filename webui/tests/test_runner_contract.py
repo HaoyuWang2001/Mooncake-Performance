@@ -1,0 +1,121 @@
+"""P3 B4：runner 行为契约（阶段顺序 + 失败清理 + 三场景 dry-run）。
+
+先锁行为再迁移主体：三个 runner 的阶段顺序是公开契约；失败路径必须清理
+并标记 `_fail_reported`；basic/pipeline/kvtest 必须都能走到 dry-run 完成。
+"""
+import json
+import os
+import re
+import subprocess
+import sys
+
+import pytest
+
+ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+if ROOT not in sys.path:
+    sys.path.insert(0, ROOT)
+
+import benchmark as bm
+
+
+def _stage_labels(fn):
+    src = open(os.path.join(ROOT, "benchmark.py"), encoding="utf-8").read()
+    body = src[src.index("def {}(".format(fn)):]
+    nxt = re.search(r"\ndef \w+\(", body[10:])
+    if nxt:
+        body = body[:nxt.start() + 10]
+    return re.findall(r'stages\.enter\("([^"]*)"', body)
+
+
+def _assert_order(labels, expected):
+    """Prefix match (formatted stage labels carry ``{}`` placeholders)."""
+    pos = -1
+    for item in expected:
+        hit = [i for i, lab in enumerate(labels)
+               if i > pos and lab.startswith(item)]
+        if not hit:
+            raise AssertionError(
+                "stage order broken: {} not found after {} in {}".format(
+                    item, pos, labels))
+        pos = hit[0]
+    return pos
+
+
+def test_basic_stage_order_contract():
+    labels = _stage_labels("run_basic_scenario")
+    _assert_order(labels, [
+        "configmap/scripts", "deploy pods", "stage scripts",
+        "remove-keys (pre-run)", "remove-keys (config end)"])
+    assert any(x.startswith("benchmark (") for x in labels), labels
+    assert any(x.startswith("generate-data (") for x in labels), labels
+
+
+def test_pipeline_stage_order_contract():
+    labels = _stage_labels("run_pipeline_scenario")
+    _assert_order(labels, [
+        "configmap/scripts", "deploy pods", "stage scripts",
+        "remove-keys (pre-run, ", "launch readers (",
+        "rendezvous (readers, ", "launch writers (",
+        "rendezvous (writers, ", "/start (", "measurement (",
+        "collect (writers, ", "collect (readers, ",
+        "remove-keys (config end)"])
+
+
+def test_kvtest_stage_order_contract():
+    labels = _stage_labels("run_kvtest_scenario")
+    _assert_order(labels, [
+        "configmap/scripts", "deploy client pods", "stage scripts",
+        "push binary", "remove-keys (pre-run, ", "launch ",
+        "health gate (", "/start (", "measurement (", "/stop (",
+        "wait exit (", "collect artifacts (",
+        "remove-keys (config end)"])
+
+
+def test_failure_paths_clean_up_and_mark_reported():
+    expect = {
+        "run_basic_scenario": "cleanup_pods(",
+        "run_pipeline_scenario": "fail_cleanup_pipeline(",
+        "run_kvtest_scenario": "fail_cleanup_kvtest(",
+    }
+    for fn, cleanup in expect.items():
+        src = open(os.path.join(ROOT, "benchmark.py"),
+                   encoding="utf-8").read()
+        body = src[src.index("def {}(".format(fn)):]
+        nxt = re.search(r"\ndef \w+\(", body[10:])
+        if nxt:
+            body = body[:nxt.start() + 10]
+        assert "_scenario_failure_report(" in body, fn
+        assert cleanup in body, fn
+        assert '_fail_reported"] = True' in body, fn
+        assert "stages.history" in body, fn
+
+
+@pytest.mark.parametrize("cfg", [
+    "mock/smoke/put.json",
+    "mock/smoke/pipeline.json",
+    "configs/pipeline/kvtest/demo/simple_kvtest.json",
+])
+def test_all_runners_reach_dry_run_complete(tmp_path, cfg):
+    cluster = os.path.join(ROOT, "configs", "_ssh", "cluster.json")
+    glob = os.path.join(ROOT, "configs", "_ssh", "global.json")
+    profile = os.path.join(ROOT, "configs", "_ssh", "profile.json")
+    if not all(os.path.isfile(p) for p in (cluster, glob, profile)):
+        pytest.skip("需要本机 configs/_ssh 部署配置（lab 环境）")
+    with open(glob, encoding="utf-8") as f:
+        g = json.load(f)
+    if not g.get("store_total_size"):
+        g["store_total_size"] = "1GB"
+    if not g.get("etcd_endpoints"):
+        g["etcd_endpoints"] = "etcd://127.0.0.1:1"
+    gpath = os.path.join(str(tmp_path), "global.json")
+    with open(gpath, "w", encoding="utf-8") as f:
+        json.dump(g, f)
+    proc = subprocess.run(
+        [sys.executable, "benchmark.py", "--ssh", "--dry-run",
+         "-f", cfg, "--cluster", cluster, "--global", gpath,
+         "--profile", profile],
+        cwd=ROOT, capture_output=True, text=True, timeout=180)
+    out = proc.stdout + proc.stderr
+    assert proc.returncode == 0, out[-3000:]
+    assert "dry-run complete" in out, out[-3000:]
+    assert "[FAIL]" not in out, out[-3000:]

@@ -7800,6 +7800,20 @@
     "test_every_stage_assignment_goes_through_tracker"
    ],
    "e2e": []
+  },
+  {
+   "id": "E-469",
+   "module": "benchmark",
+   "desc": "runner 行为契约：basic/pipeline/kvtest 阶段顺序、失败清理与 _fail_reported、三场景 dry-run 完成",
+   "req": "",
+   "unit": [
+    "test_basic_stage_order_contract",
+    "test_pipeline_stage_order_contract",
+    "test_kvtest_stage_order_contract",
+    "test_failure_paths_clean_up_and_mark_reported",
+    "test_all_runners_reach_dry_run_complete"
+   ],
+   "e2e": []
   }
  ]
 }
