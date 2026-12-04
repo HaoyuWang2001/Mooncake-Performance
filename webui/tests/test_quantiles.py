@@ -211,7 +211,8 @@ def test_csv_consumes_reduced_instances_block(tmp_path, fake_lib):
                        "min_ms": 1.0, "max_ms": 2.0, "pcts": pcts,
                        "thresholds": {}, "notify": None, "queue": None}]}),
         encoding="utf-8")
-    cfg = {"scenario": "kvtest", "work_mode": "rank", "protocol": "ub",
+    cfg = {"scenario": "pipeline", "engine": "kvtest",
+           "work_mode": "rank", "protocol": "ub",
            "data_size": ["8MB"], "duration": 30, "batch_size": 1,
            "notify_count": 1, "writer": {"operation": "upsert_from"},
            "reader": {"operation": "get_buffer"},

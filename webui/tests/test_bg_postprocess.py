@@ -110,10 +110,12 @@ def test_post_process_kvtest_uses_map_reduce_chain(tmp_path, monkeypatch):
         lambda *a, **k: calls.append("pipeline-report") or [])
 
     scenario, rows = bm._post_process_config(
-        {"__cfg_path__": "configs/kvtest/demo/x.json"}, "x", "kvtest",
+        {"__cfg_path__": "configs/pipeline/kvtest/demo/x.json",
+         "scenario": "pipeline", "engine": "kvtest"},
+        "x", "pipeline",
         "ts", str(tmp_path), {"nodes": {}}, [], {},
         SimpleNamespace(_matrix=None))
-    assert scenario == "kvtest"
+    assert scenario == "pipeline"
     assert rows == [{"instance": "TOTAL"}]
     assert calls == ["csv", ("kvtest-report",
                              os.path.join(str(tmp_path), "logs", "x"))]
@@ -212,8 +214,9 @@ def test_main_report_overlaps_next_scenario(tmp_path, monkeypatch):
         {"master_type": "http", "master_addr": "1.1.1.1:50051",
          "etcd_endpoints": ""}))
 
-    def _cfg(path):
-        return {"scenario": "basic", "__cfg_path__": path}
+    def _cfg(path, engine=None):
+        return {"scenario": "basic", "engine": engine or "python",
+                "__cfg_path__": path}
 
     monkeypatch.setattr(bm, "load_scenario_config", _cfg)
 

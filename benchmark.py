@@ -64,6 +64,8 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "scr
 import bench_etcd
 
 from moonperf.deployments.base import deployment_for  # noqa: E402
+from moonperf.engines import base as engine_base  # noqa: E402
+import moonperf.registry as cell_registry  # noqa: E402
 
 ROOT = os.path.dirname(os.path.abspath(__file__))
 CONFIGS_DIR = os.path.join(ROOT, "configs")
@@ -3311,7 +3313,7 @@ def _build_report_params(cfg, meta, nodes=0):
     cfg = cfg or {}
     sc = (meta.get("scenario") or cfg.get("report_scenario")
           or cfg.get("scenario"))
-    eng = (meta.get("engine")
+    eng = (meta.get("engine") or cfg.get("engine")
            or ("kvtest" if cfg.get("scenario") == "kvtest" else "python"))
     out = []
 
@@ -3923,6 +3925,8 @@ def _stop_reports():
         log("[WARN] [STOP] joining background reports: {}".format(exc))
     clear_stop()          # the pull must be allowed to run
     mode = ctx.get("mode", "pipeline")
+    engine = ctx.get("engine") or (
+        "kvtest" if mode == "kvtest" else "python")
     if ctx.get("skip_pull"):
         log("[STOP] {} artifacts already collected; building the partial "
             "report ...".format(mode))
@@ -3933,7 +3937,7 @@ def _stop_reports():
                       ctx["cfg_name"], ctx["local_log_dir"], False)
         except Exception as exc:
             log("[WARN] [STOP] log pull for report failed: {}".format(exc))
-    if mode == "kvtest":
+    if engine == "kvtest":
         # kvtest samples are mapped on the orchestrator (same chain as the
         # normal path); _kvtest_stop_collect already pulled them, so this is
         # map + reduce only
@@ -7813,7 +7817,7 @@ def _kvtest_stop_collect(cluster, cfg, cfg_name, remote_log_dir,
         "cfg": cfg, "cfg_name": cfg_name, "result_dir": result_dir,
         "local_log_dir": local_log_dir, "remote_log_dir": remote_log_dir,
         "involved_nodes": [e["node"] for e, _p in instance_pids],
-        "mode": "kvtest", "skip_pull": True,
+        "engine": "kvtest", "mode": "pipeline", "skip_pull": True,
     }
     log("[STOP] kvtest partial products collected into {}".format(
         os.path.relpath(local_log_dir, ROOT)))
@@ -8098,7 +8102,7 @@ def run_kvtest_scenario(cluster, globals_cfg, cfg, ts, args):
             "result_dir": local_result_dir, "local_log_dir": local_log_dir,
             "remote_log_dir": remote_log_dir,
             "involved_nodes": list(involved_nodes),
-            "mode": "kvtest", "skip_pull": False,
+            "engine": "kvtest", "mode": "pipeline", "skip_pull": False,
         }
         stage = "stage scripts"
         deploy_scripts(cluster, involved_nodes, scenario_params, cluster_session,
@@ -9493,7 +9497,7 @@ def write_scenario_csv(local_log_dir, cfg, ts, cfg_path, cluster=None,
         "{}.csv".format(name))
     rows = []
     is_pipeline = cfg.get("scenario") == "pipeline"
-    is_kvtest = cfg.get("scenario") == "kvtest"
+    is_kvtest = cfg.get("engine") == "kvtest"
     # 两引擎共用「reduced.json -> CSV」：pipeline 的 python 在 P2 起也走
     # partial->finalize（report/<unit>/reduced.json）；无 reduced 的旧 run
     # 仍走 stats 聚合回退（只读历史）。
@@ -10037,8 +10041,14 @@ def _deep_merge(base, overlay):
     return base
 
 
-def load_scenario_config(cfg_path, configs_root=None):
+def load_scenario_config(cfg_path, configs_root=None, engine=None):
     """Load a scenario config with layered _configs.json inheritance.
+
+    Identity: ``scenario`` ∈ {basic, pipeline}; ``engine`` ∈ {python, kvtest}
+    is resolved from ``--engine`` (the *engine* argument) or the config pin
+    and must agree.  Engine-specific keys live in ``engines.<engine>``; only
+    the selected block is merged (channel isolation), other blocks are
+    reported and ignored.
 
     Configs under configs/<category>/ inherit shared defaults from every
     _configs.json on the directory chain from the category root down to the
@@ -10076,6 +10086,17 @@ def load_scenario_config(cfg_path, configs_root=None):
                     _deep_merge(merged, load_json(frag))
             break
     _deep_merge(merged, cfg)
+    # 引擎身份：CLI --engine 与配置钉死必须一致（缺失即报错，无默认引擎）；
+    # engines.<engine> 只合并选中的块，其它块告警后忽略（通道隔离）。
+    _engine = engine_base.resolve_engine(engine, merged.get("engine"))
+    if merged.get("engines"):
+        merged, _ignored = engine_base.apply_engine_block(merged, _engine)
+        if _ignored:
+            log_detail("[engine] {} selected; ignored engine block(s): {}"
+                       .format(_engine, ", ".join(_ignored)))
+    else:
+        merged.pop("engines", None)
+    merged["engine"] = _engine
     # pipeline roles are cluster-oriented now (count_per_node x N on every
     # cluster node); the legacy per-role node lists are ignored with a WARN
     for role in ("writer", "reader"):
@@ -10143,6 +10164,11 @@ def parse_arguments(argv=None):
                              "per config; pipeline/kvtest: role Deployments "
                              "spread across all Ready nodes (kvtest split mode "
                              "runs one writer + one reader per client pod)")
+    parser.add_argument("--engine", choices=engine_base.ENGINE_NAMES,
+                        default=None,
+                        help="engine implementation (python|kvtest); required "
+                             "unless the config pins \"engine\", and it must "
+                             "agree with that pin")
     parser.add_argument("--cluster", default=None,
                         help="path to cluster json (default: configs/_ssh/cluster.json "
                              "or configs/_k8s/cluster.json per mode)")
@@ -10931,7 +10957,8 @@ def _post_process_config(cfg, cfg_name, scenario, ts, ts_dir,
     # (e.g. datasketches missing) must leave the config behind so
     # --rebuild-report can regenerate both once fixed
     _persist_effective_cfg(cfg, log_dir)
-    if scenario == "kvtest":
+    engine = cfg.get("engine")
+    if engine == "kvtest":
         # 两阶段 reduce 的第一阶段收尾：partial -> reduced（digest 尾部合并、
         # 监控注入、logsite）必须在 CSV 之前完成——CSV 只读 reduced。
         try:
@@ -10939,9 +10966,14 @@ def _post_process_config(cfg, cfg_name, scenario, ts, ts_dir,
         except Exception as exc:
             log("[WARN] kvtest finalize failed (CSV/report rely on "
                 "reduced.json): {}".format(exc))
-    if scenario == "pipeline":
+        rows = write_scenario_csv(
+            log_dir, cfg, ts, cfg.get("__cfg_path__") or "",
+            cluster_snapshot, store_nodes, result_dir=ts_dir)
+        # render only（finalize 已在上面完成，幂等）
+        _kvtest_generate_reports(cfg, log_dir, args)
+    elif scenario == "pipeline":
         # python pipeline 的 CSV 只读 reduced.json（P2 统一）：先跑 map/
-        # reduce 链（partial->finalize），再过 CSV；basic/kvtest 保持原序。
+        # reduce 链（partial->finalize），再过 CSV。
         _generate_reports(cfg, log_dir, args, **report_kwargs)
         rows = write_scenario_csv(
             log_dir, cfg, ts, cfg.get("__cfg_path__") or "",
@@ -10950,11 +10982,7 @@ def _post_process_config(cfg, cfg_name, scenario, ts, ts_dir,
         rows = write_scenario_csv(
             log_dir, cfg, ts, cfg.get("__cfg_path__") or "",
             cluster_snapshot, store_nodes, result_dir=ts_dir)
-        if scenario == "kvtest":
-            # render only（finalize 已在上面完成，幂等）
-            _kvtest_generate_reports(cfg, log_dir, args)
-        else:
-            _generate_reports(cfg, log_dir, args, **report_kwargs)
+        _generate_reports(cfg, log_dir, args, **report_kwargs)
     matrix = getattr(args, "_matrix", None)
     if matrix and matrix.get("outliers", {}).get("auto") and prof_core:
         # run-level outlier ledger: safe because the single background worker
@@ -10964,6 +10992,33 @@ def _post_process_config(cfg, cfg_name, scenario, ts, ts_dir,
         except Exception as exc:
             log("[WARN] [profile] outlier extraction: {}".format(exc))
     return scenario, rows
+
+
+def _scenario_runner(engine, scenario, deploy=None):
+    """Resolve the runner for an explicit (engine, scenario, deploy) cell.
+
+    The 8-cell registry is the single source of truth: an unsupported cell is
+    rejected here, never silently routed to another runner."""
+    eng = engine_base.normalize_engine(engine)
+    if not eng:
+        raise RuntimeError(
+            "engine is required: pass --engine {python,kvtest} or pin "
+            "\"engine\" in the config")
+    if scenario not in cell_registry.SCENARIOS:
+        raise RuntimeError("unknown scenario {!r} (choose {})".format(
+            scenario, "/".join(cell_registry.SCENARIOS)))
+    deploys = [deploy] if deploy else list(cell_registry.DEPLOYS)
+    specs = [cell_registry.get(eng, scenario, d) for d in deploys]
+    if not any(spec["supported"] for spec in specs):
+        spec = specs[0]
+        raise RuntimeError(
+            "unsupported cell ({}, {}, {}): {}".format(
+                eng, scenario, deploy or "any", spec.get("reason") or
+                "no runner"))
+    if scenario == "pipeline":
+        return (run_kvtest_scenario if eng == "kvtest"
+                else run_pipeline_scenario)
+    return run_basic_scenario
 
 
 def main(args, cfg_paths):
@@ -11127,21 +11182,16 @@ def main(args, cfg_paths):
     sweep_remove = None
     for cfg_path in cfg_paths:
         _check_stop()
-        cfg = load_scenario_config(cfg_path)
+        cfg = load_scenario_config(cfg_path, engine=getattr(args, "engine", None))
         cfg["__cfg_path__"] = cfg_path
         cfg["_deploy"] = args.deploy
         name = os.path.splitext(os.path.basename(cfg_path))[0]
         try:
-            if cfg.get("scenario") == "pipeline":
-                sweep_remove = run_pipeline_scenario(cluster, globals_cfg, cfg, ts, args)
-            elif cfg.get("scenario") == "kvtest":
-                sweep_remove = run_kvtest_scenario(cluster, globals_cfg, cfg, ts, args)
-            else:
-                sweep_remove = run_basic_scenario(cluster, globals_cfg, cfg, ts, args)
+            runner = _scenario_runner(cfg["engine"], cfg["scenario"],
+                                      args.deploy)
+            sweep_remove = runner(cluster, globals_cfg, cfg, ts, args)
             if not args.dry_run:
-                scenario = cfg.get("scenario")
-                if scenario not in ("pipeline", "kvtest"):
-                    scenario = "basic"
+                scenario = cfg["scenario"]
                 store_nodes = (globals_cfg.get("mooncake_store_nodes", []) or []) \
                     if args.deploy != "k8s" else []
                 # CSV + report map/reduce only read already-pulled LOCAL

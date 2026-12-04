@@ -32,7 +32,8 @@ WARM = 2.0
 
 def _cfg(**over):
     cfg = {
-        "scenario": "kvtest", "work_mode": "rank", "protocol": "ub",
+        "scenario": "pipeline", "engine": "kvtest", "work_mode": "rank",
+        "protocol": "ub",
         "data_size": ["8MB"], "duration": 10, "base_qps": 105,
         "qps_multiple": 1, "batch_size": 1, "notify_count": 10,
         "client": {"count_per_node": 2, "port_base": 9301},
@@ -594,5 +595,6 @@ def test_stop_collect_partial_reuses_map_and_partial_reduce(monkeypatch,
         remote_scripts="/scripts", globals_cfg={}, ts="20260101-0001",
         is_k8s=False)
     assert seen.get("map") and seen.get("pull") and seen.get("partial")
-    assert bm._STOP_CTX["report"]["mode"] == "kvtest"
+    assert bm._STOP_CTX["report"]["engine"] == "kvtest"
+    assert bm._STOP_CTX["report"]["mode"] == "pipeline"
     assert bm._STOP_CTX["report"]["skip_pull"] is True

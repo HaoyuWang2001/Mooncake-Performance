@@ -85,7 +85,7 @@ def test_pipeline_client_timeout_respects_no_warmup():
 def test_loader_strips_client_nodes(tmp_path, capsys):
     cfg_file = tmp_path / "p.json"
     cfg_file.write_text(json.dumps({
-        "scenario": "pipeline", "duration": 10,
+        "scenario": "pipeline", "engine": "python", "duration": 10,
         "writer": {"count_per_node": 1, "client_nodes": ["a"]},
         "reader": {"count_per_node": 1, "client_nodes": ["b"]},
     }), encoding="utf-8")
@@ -195,7 +195,7 @@ def test_pipeline_k8s_roles_shape():
     branch returned the bare tuple and the for-loop unpacked its elements
     ('too many values to unpack (expected 3)')."""
     split = bm.kvtest_plan(
-        {"scenario": "kvtest",
+        {"scenario": "pipeline", "engine": "kvtest",
          "client": {"count_per_node": 2, "port_base": 9301},
          "writer": {"count_per_node": 2, "port_base": 9101},
          "reader": {"count_per_node": 2, "port_base": 9201}}, node_count=2)
@@ -580,13 +580,15 @@ def test_loader_strips_pipeline_key_count(tmp_path, capsys):
     """pipeline has no key_count: a leftover field is WARNed and removed;
     basic configs keep it."""
     p = tmp_path / "p.json"
-    p.write_text('{"scenario": "pipeline", "duration": 10, "key_count": 500}',
+    p.write_text('{"scenario": "pipeline", "engine": "python", '
+                 '"duration": 10, "key_count": 500}',
                  encoding="utf-8")
     merged = bm.load_scenario_config(str(p))
     assert "key_count" not in merged
     assert "key_count is removed and ignored" in capsys.readouterr().out
     b = tmp_path / "b.json"
-    b.write_text('{"scenario": "basic", "key_count": 500}', encoding="utf-8")
+    b.write_text('{"scenario": "basic", "engine": "python", '
+                 '"key_count": 500}', encoding="utf-8")
     assert bm.load_scenario_config(str(b))["key_count"] == 500
 
 

@@ -7747,6 +7747,21 @@
     "test_fatal_event_lines_from_moved_constants"
    ],
    "e2e": []
+  },
+  {
+   "id": "E-465",
+   "module": "benchmark",
+   "desc": "引擎为显式键：--engine 与配置钉死一致、engines.<engine> 通道隔离、configs/kvtest 溶解、按格分派 runner",
+   "req": "",
+   "unit": [
+    "test_engine_resolution_is_explicit",
+    "test_engine_block_channels_are_isolated",
+    "test_engine_block_requires_selected_section",
+    "test_repo_configs_are_engine_neutral_pipeline_or_basic",
+    "test_cli_engine_must_agree_with_config_pin",
+    "test_dispatch_uses_engine_and_rejects_unsupported_cell"
+   ],
+   "e2e": []
   }
  ]
 }

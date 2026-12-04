@@ -73,5 +73,6 @@ def test_report_meta_carries_deploy():
                            global_cfg="configs/_ssh/global.json",
                            profile="configs/_ssh/profile.json")
     meta = bm._kvtest_report_meta_base(
-        {"scenario": "kvtest", "protocol": "tcp"}, args, "cfg", "8MB")
+        {"scenario": "pipeline", "engine": "kvtest", "protocol": "tcp"},
+        args, "cfg", "8MB")
     assert meta["deploy"] == "ssh"

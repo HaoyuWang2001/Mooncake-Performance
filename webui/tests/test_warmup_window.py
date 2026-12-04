@@ -26,7 +26,8 @@ MB = 8 * 1024 * 1024
 
 def _cfg(**over):
     cfg = {
-        "scenario": "kvtest", "work_mode": "rank", "protocol": "ub",
+        "scenario": "pipeline", "engine": "kvtest", "work_mode": "rank",
+        "protocol": "ub",
         "data_size": ["8MB"], "duration": 30, "batch_size": 1,
         "notify_count": 1,
         "client": {"count_per_node": 1, "port_base": 9301},

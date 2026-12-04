@@ -1,5 +1,6 @@
 {
-  "scenario": "kvtest",
+  "scenario": "pipeline",
+  "engine": "kvtest",
   "work_mode": "rank",
   "protocol": "tcp",
   "key_prefix": "mc_k8s_e2e",

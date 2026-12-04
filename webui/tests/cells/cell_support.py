@@ -196,7 +196,8 @@ def kvtest_partial(tmp, products, cfg_meta):
 
 def kvtest_cfg():
     return {
-        "scenario": "kvtest", "work_mode": "rank", "protocol": "ub",
+        "scenario": "pipeline", "engine": "kvtest", "work_mode": "rank",
+        "protocol": "ub",
         "data_size": [DS], "duration": 10, "base_qps": 105,
         "qps_multiple": 1, "batch_size": 1, "notify_count": 10,
         "writer": {"operation": "upsert_from", "num_threads": 1,
