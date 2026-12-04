@@ -196,7 +196,10 @@ def check_logsite_structure(art):
             nodes[-1].append(r["tier"])
     assert nodes, "无节点分组"
     for group in nodes:
-        assert group == ["pod", "monitor"], group
+        # separate 拓扑下同一节点可有 reader/writer 两个 pod 目录；
+        # 约定：node 后至少一个 pod，最后一行是 monitor。
+        assert group and group[0] == "pod" and group[-1] == "monitor", group
+        assert all(t == "pod" for t in group[:-1]), group
     for r in rows:
         if r.get("dir"):
             assert r["dir"].startswith(root + "/" + run_id), r["dir"]
