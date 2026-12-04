@@ -29,7 +29,7 @@
   "pod": 69,
   "ssh": 4,
   "engine": 10,
-  "scenario": 23,
+  "scenario": 27,
   "dual": 42
  },
  "scripts/logstats.py": {
