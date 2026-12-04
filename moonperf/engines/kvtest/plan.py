@@ -77,3 +77,29 @@ def adapt_plan(cfg, plan, node_count=1):
         for r in plan["readers"]:
             r["iid"] = base + r["index"]
     return plan
+
+
+def single_role_plan(cfg, base_plan, role):
+    """basic 单角色：只保留一种角色的实例（writer 或 reader）。"""
+    if role not in ("writer", "reader"):
+        raise RuntimeError("single_role_plan role must be writer|reader")
+    source = (base_plan.get("writers") if role == "writer"
+              else base_plan.get("readers")) or []
+    instances = []
+    for i, entry in enumerate(source):
+        row = dict(entry)
+        row["iid"] = i
+        instances.append(row)
+    plan = dict(base_plan)
+    plan.update({
+        "role": role,
+        "instances": instances,
+        "process_mode": "single",
+        "split_pod": False,
+        "clients": [],
+        "writers": instances if role == "writer" else [],
+        "readers": instances if role == "reader" else [],
+    })
+    if role == "writer":
+        plan["notify_count"] = 0
+    return plan
