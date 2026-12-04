@@ -63,6 +63,8 @@ except ImportError:  # profiling dir missing -> feature silently off
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "scripts"))
 import bench_etcd
 
+from moonperf.deployments.base import deployment_for  # noqa: E402
+
 ROOT = os.path.dirname(os.path.abspath(__file__))
 CONFIGS_DIR = os.path.join(ROOT, "configs")
 # 实例快照运行：_configs.json 继承链的根改指向快照内的 configs/（默认实时目录）
@@ -5833,33 +5835,12 @@ def _delete_monitor_daemonset(cluster, dry_run=False):
 
 def _profiling_targets(cluster, matrix, involved_nodes, ts, cfg_name,
                        dry=False):
-    """Pick the nodes start_profiling should target.
-
-    ssh mode: unchanged involved nodes.
-    k8s mode: the involved benchmark pods PLUS one monitor DaemonSet pod per
-    HOST (node-level mem + host mdcli); prof_core routes each tool to its
-    fitting targets by the pseudo-nodes' ``_monitor`` flag. Falls back to the
-    involved pods (pod-level monitors) when the DaemonSet cannot be created —
-    profiling must never fail the scenario."""
+    """部署适配器决定监控目标（k8s: 监控 DaemonSet pod；ssh: 原节点）。"""
     if not matrix or prof_core is None:
         return involved_nodes
-    tools = matrix.get("tools") or {}
-    if not any((tools.get(t) or {}).get("enabled")
-               for t in prof_core.MONITOR_ARTIFACTS):
-        return involved_nodes
-    if cluster.get("_controller") is None:
-        return involved_nodes
-    try:
-        monitor_pods = ensure_k8s_monitor_daemonset(
-            cluster, ts, cfg_name, involved_nodes, dry)
-    except Exception as exc:
-        log("[WARN] [profile] monitor DaemonSet unavailable -> falling back "
-            "to pod-level monitors: {}".format(exc))
-        return involved_nodes
-    # Both target kinds travel in one list; start_profiling splits the tools
-    # by the _monitor flag (node-level samplers vs in-container tools).
-    return list(involved_nodes) + [p for p in monitor_pods
-                                   if p not in involved_nodes]
+    dep = cluster.get("_deployment") or deployment_for(cluster)
+    return dep.profiling_targets(cluster, involved_nodes, ts=ts,
+                                 cfg_name=cfg_name, matrix=matrix, dry=dry)
 
 
 def _stop_profiling(cluster, profile_sess, local_result_dir, cfg_name,
@@ -10842,7 +10823,6 @@ def main(args, cfg_paths):
     log_phase("run 参数与环境")
     cluster = load_json(args.cluster)
     cluster["_deploy"] = args.deploy
-    from moonperf.deployments.base import deployment_for
     cluster["_deployment"] = deployment_for(cluster)
     if args.deploy == "k8s":
         cluster["_controller"] = build_controller(cluster)
@@ -10979,7 +10959,7 @@ def main(args, cfg_paths):
                             "(STOP / --clean-up deletes it; next run reaps it)"
                             "".format(k8s_settings(cluster)["namespace"]))
                         return
-                    cleanup_k8s_namespace(cluster, dry_run=False)
+                    cluster["_deployment"].teardown(cluster, trigger="exit")
                 except Exception as exc:
                     log("[WARN] k8s namespace cleanup at exit: {}".format(exc))
             atexit.register(_ns_atexit)
@@ -11131,7 +11111,7 @@ def main(args, cfg_paths):
                 "deferred until STOP/Ctrl+C".format(
                     k8s_settings(cluster)["namespace"]))
         else:
-            cleanup_k8s_namespace(cluster, dry_run=False)
+            cluster["_deployment"].teardown(cluster, trigger="exit")
     # Join the run-level PNG job started before the teardown; it is purely
     # local, so the cluster teardown above ran in parallel with it.
     if plot_job is not None:
@@ -11179,8 +11159,8 @@ def _k8s_hold_for_debug(cluster):
 
 
 def cleanup_on_stop():
-    """Cooperative stop cleanup: k8s delete namespace/pods; SSH reap remote
-    client/stage/profiling processes. Best-effort; never raises."""
+    """Cooperative stop cleanup: 部署适配器按触发器清理（k8s 命名空间/工作区；
+    ssh reap 远端进程），随后清 etcd。Best-effort；never raises。"""
     cluster = _STOP_CTX.get("cluster")
     globals_cfg = _STOP_CTX.get("globals_cfg")
     args = _STOP_CTX.get("args")
@@ -11192,39 +11172,21 @@ def cleanup_on_stop():
     clear_stop()
     log("[STOP] cleanup phase started")
     try:
-        if cluster.get("_controller") is not None:
+        dep = cluster.get("_deployment") or deployment_for(cluster)
+        try:
+            dep.teardown(cluster, trigger="stop")
+        except Exception as exc:
+            log("[WARN] [STOP] teardown: {}".format(exc))
+        try:
+            _pipeline_wipe_etcd(cluster, globals_cfg)
+        except Exception as exc:
+            log("[WARN] [STOP] etcd wipe: {}".format(exc))
+        if args is not None and getattr(args, "clean_up", False):
             try:
-                cleanup_k8s_namespace(cluster, dry_run=False)
-                cluster.pop("_k8s_keep_ns", None)
+                dep.teardown(cluster, trigger="cleanup",
+                             globals_cfg=globals_cfg)
             except Exception as exc:
-                log("[WARN] [STOP] delete namespace: {}".format(exc))
-            try:
-                _pipeline_wipe_etcd(cluster, globals_cfg)
-            except Exception as exc:
-                log("[WARN] [STOP] etcd wipe: {}".format(exc))
-            try:
-                reap_state_entries(cluster)
-            except Exception as exc:
-                log("[WARN] [STOP] state reap: {}".format(exc))
-            if args is not None and getattr(args, "clean_up", False):
-                try:
-                    cleanup_k8s_workspace(cluster, dry_run=False)
-                except Exception as exc:
-                    log("[WARN] [STOP] controller workspace: {}".format(exc))
-        else:
-            try:
-                reap_state_entries(cluster)
-            except Exception as exc:
-                log("[WARN] [STOP] state reap: {}".format(exc))
-            try:
-                _pipeline_wipe_etcd(cluster, globals_cfg)
-            except Exception as exc:
-                log("[WARN] [STOP] etcd wipe: {}".format(exc))
-            if args is not None and getattr(args, "clean_up", False):
-                try:
-                    cleanup_cluster(cluster, globals_cfg, dry_run=False)
-                except Exception as exc:
-                    log("[WARN] [STOP] remote cleanup: {}".format(exc))
+                log("[WARN] [STOP] cleanup: {}".format(exc))
         log("[STOP] cleanup phase done (logs/outputs kept)")
     finally:
         if args is not None and getattr(args, "stop_file", None):

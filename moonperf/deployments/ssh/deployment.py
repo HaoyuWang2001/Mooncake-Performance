@@ -19,6 +19,8 @@ class SSHDeployment(Deployment):
     def teardown(self, cluster, *, trigger, targets=None, dry_run=False,
                  globals_cfg=None):
         bm = _bm()
+        if trigger not in ("stop", "cleanup"):
+            return
         bm.reap_state_entries(cluster)
         if trigger == "cleanup":
             if globals_cfg is None:

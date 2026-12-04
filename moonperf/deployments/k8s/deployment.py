@@ -27,12 +27,19 @@ class K8sDeployment(Deployment):
     def teardown(self, cluster, *, trigger, targets=None, dry_run=False,
                  globals_cfg=None):
         bm = _bm()
-        if trigger == "exit" and cluster.get("_k8s_keep_ns"):
+        if trigger == "exit":
+            if not cluster.get("_k8s_keep_ns"):
+                bm.cleanup_k8s_namespace(cluster, dry_run=dry_run)
             return
-        if trigger in ("exit", "stop", "cleanup"):
+        if trigger == "stop":
             bm.cleanup_k8s_namespace(cluster, dry_run=dry_run)
+            cluster.pop("_k8s_keep_ns", None)
+            bm.reap_state_entries(cluster)
+            return
         if trigger == "cleanup":
+            bm.cleanup_k8s_namespace(cluster, dry_run=dry_run)
             bm.cleanup_k8s_workspace(cluster, dry_run=dry_run)
+            bm.reap_state_entries(cluster)
 
     # ---- 目标 / 分发 / 执行 -------------------------------------------
     def cluster_targets(self, cluster):
@@ -72,9 +79,25 @@ class K8sDeployment(Deployment):
     # ---- 监控 / 诊断 ---------------------------------------------------
     def profiling_targets(self, cluster, involved, *, ts, cfg_name,
                           matrix=None, dry=False):
+        """involved pods + 每宿主机一个监控 DaemonSet 伪节点（失败回退到 pod 级）。"""
         bm = _bm()
-        return bm._profiling_targets(cluster, matrix or {}, list(involved),
-                                     ts, cfg_name, dry=dry)
+        if not matrix or bm.prof_core is None:
+            return list(involved)
+        tools = (matrix or {}).get("tools") or {}
+        if not any((tools.get(t) or {}).get("enabled")
+                   for t in bm.prof_core.MONITOR_ARTIFACTS):
+            return list(involved)
+        if cluster.get("_controller") is None:
+            return list(involved)
+        try:
+            monitor_pods = bm.ensure_k8s_monitor_daemonset(
+                cluster, ts, cfg_name, list(involved), dry)
+        except Exception as exc:
+            bm.log("[WARN] [profile] monitor DaemonSet unavailable -> "
+                   "falling back to pod-level monitors: {}".format(exc))
+            return list(involved)
+        return list(involved) + [p for p in monitor_pods
+                                 if p not in involved]
 
     def diagnostics(self, cluster, involved, *, ts=None, cfg_name=None,
                     **_kw):

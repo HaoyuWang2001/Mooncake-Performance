@@ -21,6 +21,9 @@ def _cluster():
                 "host_log_root": "/var/lib/mcbench"},
     }
     c["_controller"] = bm.build_controller(c)
+    c["_deploy"] = "k8s"
+    from moonperf.deployments.base import deployment_for
+    c["_deployment"] = deployment_for(c)
     return c
 
 
@@ -209,6 +212,9 @@ def test_profiling_targets_ssh_unchanged():
     c = _cluster()
     involved = _involved(c)
     c.pop("_controller")
+    c["_deploy"] = "ssh"
+    from moonperf.deployments.base import deployment_for
+    c["_deployment"] = deployment_for(c)
     assert bm._profiling_targets(c, _monitor_matrix(), involved, "ts", "kv1") \
         == involved
 
