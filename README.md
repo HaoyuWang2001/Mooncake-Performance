@@ -67,7 +67,7 @@ CLI 的 `--protocol` 可选值为 `tcp / rdma / ub`，优先级最高、可覆�
 
 2×2 组合即 `python:basic` / `python:pipeline` / `kvtest:basic` / `kvtest:pipeline`。
 配置里沿用历史字段 `scenario: "basic"|"pipeline"|"kvtest"`：`"kvtest"` 表示 **引擎 kvtest + 形态默认
-pipeline**（可用 `report_scenario` 覆盖形态）；报表读取时统一归一化为 `scenario=pipeline|basic`
+pipeline**；报表读取时统一归一化为 `scenario=pipeline|basic`
 + `engine=kvtest|python`。日志标签按「操作归属」：`[kvtest]` = kvtest 引擎专属操作，
 `[pipeline]`/`[basic]` = 场景专属操作，`[k8s]` = 集群动作，其余为 `[verify]`/`[remove-keys]`/
 `[parallel]`/`[report]` 等语义标签。
@@ -946,7 +946,7 @@ pod/namespace 删除后日志仍在节点盘上；CLEAN-UP **不自动删除**�
   `benchmark_detail.csv`（重算不出行的配置读回既有 CSV，不覆盖）。
 - **形态与引擎解耦**：报表格式由 `meta.scenario`（`basic`|`pipeline`）决定，
   `meta.engine`（`python`|`kvtest`）只做标注（副标题「引擎 …」）；kvtest 场景可在配置里用
-  `"report_scenario": "pipeline"|"basic"` 声明形态（缺省 pipeline）。旧产物
+  `scenario` 声明形态。旧产物
   `mode="kvtest"` 在读取/重建时归一化为 `scenario="pipeline" + engine="kvtest"`
   （此前把引擎写进形态槽位，导致 kvtest 报表同一节点 writer/reader 两行重复）。
 - **中间产物清理（默认开启，成功才清）**：每个配置的所有单元都通过校验

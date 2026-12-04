@@ -2523,15 +2523,12 @@ def test_report_engine_scenario_inference_and_pipeline_params():
     assert bm._report_engine({"engine": "python"}, None, "kvtest") == "python"
     assert bm._report_scenario({"scenario": "kvtest"}, None, "kvtest") == \
         "pipeline"
-    assert bm._report_scenario({"scenario": "kvtest",
-                                "report_scenario": "basic"},
-                               None, "kvtest") == "basic"
     assert bm._report_scenario({"scenario": "pipeline"}, None,
                                "python") == "pipeline"
     assert bm._report_scenario({"scenario": "get_buffer_multi"}, None,
                                "python") == "basic"
-    cfg = {"scenario": "kvtest", "report_scenario": "pipeline",
-           "base_qps": 10, "qps_multiple": 1, "notify_count": 2}
+    cfg = {"scenario": "pipeline", "base_qps": 10, "qps_multiple": 1,
+           "notify_count": 2}
     ps = dict(bm._build_report_params(
         cfg, {"scenario": "pipeline", "engine": "kvtest"}, nodes=3))
     assert ps["目标写 QPS"] == "10 × 3 节点 = 30"
