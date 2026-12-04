@@ -7731,6 +7731,22 @@
     "test_report_meta_carries_deploy"
    ],
    "e2e": []
+  },
+  {
+   "id": "E-464",
+   "module": "benchmark",
+   "desc": "Deployment 端口：显式工厂 + k8s/ssh 生命周期委托 + k8s 叶子函数内移",
+   "req": "",
+   "unit": [
+    "test_factory_uses_explicit_deploy_key",
+    "test_k8s_prepare_run_delegates",
+    "test_ssh_prepare_run_is_noop_and_teardown_reaps",
+    "test_k8s_settings_validation_and_defaults",
+    "test_labels_and_names_are_k8s_safe",
+    "test_render_pod_yaml_uses_repo_template",
+    "test_fatal_event_lines_from_moved_constants"
+   ],
+   "e2e": []
   }
  ]
 }

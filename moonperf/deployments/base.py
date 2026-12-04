@@ -19,7 +19,7 @@ class Deployment(object):
 
     name = ""
 
-    def prepare_run(self, cluster, *, ts, cfg_name):
+    def prepare_run(self, cluster, *, ts, dry_run=False):
         """run 级准备（命名空间/prerun 等）；无生命周期差异的部署为空操作。"""
         raise NotImplementedError
 
@@ -48,13 +48,27 @@ class Deployment(object):
     def wait_ready(self, cluster, plan, *, timeout_s):
         raise NotImplementedError
 
-    def teardown(self, cluster, *, trigger, targets=None, dry_run=False):
+    def teardown(self, cluster, *, trigger, targets=None, dry_run=False,
+                 globals_cfg=None):
         """按触发器清理（success / failure / stop / cleanup）。"""
         raise NotImplementedError
 
     def profiling_targets(self, cluster, involved, *, ts, cfg_name):
         raise NotImplementedError
 
-    def diagnostics(self, cluster, involved):
+    def diagnostics(self, cluster, involved, **kwargs):
         """失败诊断的只读快照（目标状态/事件或远端目录）。"""
         raise NotImplementedError
+
+
+def deployment_for(cluster):
+    """按显式 ``_deploy`` 键构造适配器（k8s|ssh）；缺失/未知即报错。"""
+    deploy = (cluster or {}).get("_deploy")
+    if deploy == "k8s":
+        from .k8s.deployment import K8sDeployment
+        return K8sDeployment(cluster)
+    if deploy == "ssh":
+        from .ssh.deployment import SSHDeployment
+        return SSHDeployment(cluster)
+    raise DeploymentError(
+        "cluster 缺少显式 _deploy（k8s|ssh），当前 {!r}".format(deploy))

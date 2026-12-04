@@ -2060,113 +2060,43 @@ def resolve_store_node_ips(cluster, store_node_names):
 # k8s: controller + namespace/workspace lifecycle
 # --------------------------------------------------------------------------
 
-def build_controller(cluster):
-    c = dict(cluster.get("controller") or {})
-    if not c.get("ip"):
-        raise RuntimeError("cluster.json controller.ip is required for --k8s")
-    k8s = cluster.get("k8s") or {}
-    c["_local"] = (c["ip"] in ("127.0.0.1", "localhost", "::1")
-                   or bool(c.get("local")))
-    c["_kubectl"] = c.get("kubectl") or "kubectl"
-    c["_ctx"] = k8s.get("kubecontext", "") or ""
-    return c
+# ---- k8s 部署叶子函数已抽取到 moonperf.deployments.k8s.lifecycle（P1） ----
+from moonperf.deployments.k8s import lifecycle as _k8s_lifecycle
+build_controller = _k8s_lifecycle.build_controller
+k8s_settings = _k8s_lifecycle.k8s_settings
+host_log_dir = _k8s_lifecycle.host_log_dir
+k8s_run_label = _k8s_lifecycle.k8s_run_label
+k8s_pod_name = _k8s_lifecycle.k8s_pod_name
+k8s_workspace_dirs = _k8s_lifecycle.k8s_workspace_dirs
+k8s_prerun = _k8s_lifecycle.k8s_prerun
+_configmap_name = _k8s_lifecycle._configmap_name
+_pod_template_path = _k8s_lifecycle._pod_template_path
+_render_pod_yaml = _k8s_lifecycle._render_pod_yaml
+_deployment_template_path = _k8s_lifecycle._deployment_template_path
+_render_deployment_yaml = _k8s_lifecycle._render_deployment_yaml
+_monitor_template_path = _k8s_lifecycle._monitor_template_path
+_render_monitor_daemonset_yaml = _k8s_lifecycle._render_monitor_daemonset_yaml
+_log_pod_events = _k8s_lifecycle._log_pod_events
+_k8s_pod_events = _k8s_lifecycle._k8s_pod_events
+_k8s_fatal_events = _k8s_lifecycle._k8s_fatal_events
+_k8s_all_events = _k8s_lifecycle._k8s_all_events
+_k8s_fatal_event_lines = _k8s_lifecycle._k8s_fatal_event_lines
+_k8s_pod_ip = _k8s_lifecycle._k8s_pod_ip
+_k8s_pod_host_ip = _k8s_lifecycle._k8s_pod_host_ip
+_K8S_FATAL_WAITING = _k8s_lifecycle._K8S_FATAL_WAITING
+_K8S_FATAL_EVENTS = _k8s_lifecycle._K8S_FATAL_EVENTS
 
 
-def k8s_settings(cluster):
-    k8s = cluster.get("k8s") or {}
-    if not k8s.get("namespace"):
-        raise RuntimeError("cluster.json k8s.namespace is required for --k8s")
-    if not k8s.get("image"):
-        raise RuntimeError("cluster.json k8s.image is required for --k8s")
-    for key in ("controller_workspace", "pod_workspace"):
-        if not k8s.get(key):
-            raise RuntimeError(
-                "cluster.json k8s.{} is required for --k8s".format(key))
-    # hostPath root for on-node log persistence (run_id/pod_name subdirs);
-    # overridable per cluster, defaults to /var/lib/mooncake-bench
-    k8s.setdefault("host_log_root", "/var/lib/mooncake-bench")
-    return k8s
 
 
-def host_log_dir(cluster, ts):
-    """Per-run hostPath directory mounted at the pod's logs/<ts> path."""
-    return "{}/{}".format(k8s_settings(cluster)["host_log_root"].rstrip("/"), ts)
 
 
-def k8s_run_label(ts, cfg_name):
-    return re.sub(r"[^a-zA-Z0-9._-]", "-", "{}-{}".format(ts, cfg_name))
 
 
-def k8s_pod_name(ts, cfg_name):
-    name = "mc-{}-{}".format(ts, cfg_name).lower()
-    name = re.sub(r"[^a-z0-9-]", "-", name).strip("-")
-    return name[:63].strip("-")
 
 
-def k8s_workspace_dirs(cluster, dry_run=False):
-    k8s = k8s_settings(cluster)
-    c = cluster["_controller"]
-    root = k8s["controller_workspace"]
-    subs = ("scripts", "data", "logs", "pods", "push-tmp", "pull-tmp")
-    if dry_run:
-        for sub in subs:
-            log("[k8s] (dry-run) would create {}/{}".format(root, sub))
-        return root
-    for sub in subs:
-        controller_mkdir(c, posixpath.join(root, sub))
-    log("[k8s] workspace created: {}:{} ({})".format(
-        controller_desc(c), root, ",".join(subs)))
-    return root
 
 
-def k8s_prerun(cluster, dry_run=False):
-    """Run the user-maintained pre-run script on the controller (k8s only).
-    File: k8s-deployment/scripts/k8s-prerun.sh — absent => silently skip.
-    Non-zero rc => RuntimeError (abort the benchmark)."""
-    script = K8S_PRERUN
-    if not os.path.isfile(script):
-        return
-    k8s = k8s_settings(cluster)
-    c = cluster["_controller"]
-    remote_path = posixpath.join(k8s["controller_workspace"],
-                                 "k8s-prerun.sh")
-    if dry_run:
-        log("[k8s] (dry-run) would run pre-run script -> {}:{}".format(
-            controller_desc(c), remote_path))
-        return
-    log_detail("[k8s] pre-run upload: {} -> {}:{}".format(
-        os.path.relpath(script, ROOT), controller_desc(c), remote_path))
-    # Parallel rank+recall children share this controller workspace and both
-    # install this file at startup. Uploading straight to the shared name is a
-    # real race: SFTP opens with O_TRUNC, so a peer's truncate landing between
-    # our write and paramiko's confirm-stat fails with
-    # "size mismatch in put!  0 != N" (seen intermittently on real clusters).
-    # Upload to a unique sibling name and atomically mv it into place: same
-    # content, last rename wins, no truncation window on the shared path.
-    tmp_dir = tempfile.mkdtemp(prefix="mc-prerun-")
-    try:
-        tmp_name = "k8s-prerun.sh.{}.{}".format(
-            os.getpid(), uuid.uuid4().hex[:8])
-        tmp_local = os.path.join(tmp_dir, tmp_name)
-        shutil.copy2(script, tmp_local)
-        controller_put(c, [tmp_local], k8s["controller_workspace"])
-        tmp_remote = posixpath.join(k8s["controller_workspace"], tmp_name)
-        _out, _rc = controller_exec(c, "mv -f {} {}".format(
-            shlex.quote(tmp_remote), shlex.quote(remote_path)))
-        if _rc != 0:
-            raise RuntimeError(
-                "k8s pre-run script install failed (rc={}): {}".format(
-                    _rc, (_out or "").strip()[:300]))
-    finally:
-        shutil.rmtree(tmp_dir, ignore_errors=True)
-    log("[k8s] pre-run: bash {}".format(remote_path))
-    t0 = time.time()
-    out, rc = controller_exec(c, "bash " + remote_path)
-    log("[k8s] pre-run: rc={} ({:.1f}s)".format(
-        rc, time.time() - t0))
-    if rc != 0:
-        raise RuntimeError("k8s pre-run script failed (rc={}): {}".format(
-            rc, out.strip()[:400]))
 
 
 def reap_k8s_namespaces(cluster):
@@ -2271,84 +2201,14 @@ def cleanup_k8s_workspace(cluster, dry_run=False):
     log("[k8s] controller workspace cleaned: {}".format(root))
 
 
-def _render_pod_yaml(cluster, ts, cfg_name):
-    k8s = k8s_settings(cluster)
-    run_label = k8s_run_label(ts, cfg_name)
-    pod = k8s_pod_name(ts, cfg_name)
-    with open(_pod_template_path(cluster), "r", encoding="utf-8") as f:
-        text = f.read()
-    repl = {
-        "{{MC_POD_NAME}}": pod,
-        "{{MC_IMAGE}}": k8s["image"],
-        "{{MC_NAMESPACE}}": k8s["namespace"],
-        "{{MC_RUN_LABEL}}": run_label,
-        "{{MC_ROLE_LABEL}}": "client-0",
-        "{{MC_CONFIGMAP_NAME}}": _configmap_name(run_label),
-        "{{MC_SCRIPTS_MOUNT}}": k8s["pod_workspace"] + "/scripts",
-        "{{MC_WORKDIR_MOUNT}}": k8s["pod_workspace"],
-        "{{MC_HOST_LOG_DIR}}": host_log_dir(cluster, ts),
-        "{{MC_LOG_MOUNT}}": k8s["pod_workspace"] + "/logs/" + ts,
-    }
-    for key, val in repl.items():
-        text = text.replace(key, val)
-    if "{{MC_" in text:
-        raise RuntimeError("pod template has unresolved {{MC_*}} placeholders")
-    return pod, run_label, text
 
 
-def _log_pod_events(controller, ns, pod):
-    """Best-effort: dump the tail of `kubectl describe pod` on failure."""
-    try:
-        out, rc = controller_run(controller, ["-n", ns, "describe", "pod", pod],
-                                 check=False)
-        if rc == 0 and out.strip():
-            lines = out.strip().splitlines()
-            log("[k8s] pod {} describe (tail):\n{}".format(
-                pod, "\n".join(lines[-25:])))
-    except Exception:
-        pass
 
 
-_K8S_FATAL_WAITING = {
-    "ErrImageNeverPull", "ErrImagePull", "ImagePullBackOff",
-    "InvalidImageName", "CreateContainerConfigError",
-    "CreateContainerError", "CrashLoopBackOff",
-}
-_K8S_FATAL_EVENTS = {
-    "FailedScheduling", "ErrImageNeverPull", "ErrImagePull",
-    "ImagePullBackOff", "InvalidImageName", "CreateContainerConfigError",
-    "CreateContainerError", "FailedCreatePodSandBox",
-    # NOTE: FailedMount is deliberately NOT fatal. Mount failures are retried
-    # by kubelet and are usually transient (e.g. 16 replicas mounting a
-    # ConfigMap created seconds earlier -> "failed to sync configmap cache:
-    # timed out"). Treating them as fatal aborted a healthy rollout
-    # (kvtest_rank_smoke 20261128-1023: all 16 pods 1/1 Running 1s after the
-    # false failure). A genuinely stuck mount leaves the pod in
-    # ContainerCreating and is caught by the timeout path with full evidence.
-}
 
 
-def _k8s_pod_events(controller, ns, pod, limit=20):
-    """Best-effort pod events (reason/message/count), for anomaly reporting."""
-    out, rc = controller_run(
-        controller,
-        ["-n", ns, "get", "events", "--field-selector",
-         "involvedObject.name=" + pod,
-         "-o", "custom-columns=REASON:.reason,MESSAGE:.message,COUNT:.count"],
-        check=False)
-    if rc != 0 or not out.strip():
-        return []
-    lines = [ln.rstrip() for ln in out.strip().splitlines() if ln.strip()]
-    return lines[:limit]
 
 
-def _k8s_fatal_events(events):
-    fatal = []
-    for ln in events:
-        reason = ln.split()[0] if ln.split() else ""
-        if reason in _K8S_FATAL_EVENTS:
-            fatal.append(ln)
-    return fatal
 
 
 def wait_k8s_pod_ready(cluster, pod, timeout=60, poll=3.0):
@@ -2624,8 +2484,6 @@ def build_k8s_env_content(scenario_params, cluster_session):
     return "\n".join(lines) + "\n"
 
 
-def _configmap_name(run_label):
-    return "mc-bench-" + re.sub(r"[^a-z0-9-]", "-", run_label.lower())
 
 
 def _trace_tree_payload():
@@ -5395,37 +5253,8 @@ def _k8s_pipeline_nodes(cluster, dry_run=False):
     return sorted(nodes)
 
 
-def _deployment_template_path(cluster):
-    k8s = cluster.get("k8s") or {}
-    return k8s.get("deployment_template") or os.path.join(
-        CONFIGS_DIR, "_k8s", "templates", "benchmark-deployment.yaml.tpl")
 
 
-def _render_deployment_yaml(cluster, ts, cfg_name, role, replicas):
-    k8s = k8s_settings(cluster)
-    run_label = k8s_run_label(ts, cfg_name)
-    deploy = "{}-{}".format(k8s_pod_name(ts, cfg_name), role)
-    with open(_deployment_template_path(cluster), "r", encoding="utf-8") as f:
-        text = f.read()
-    repl = {
-        "{{MC_DEPLOY_NAME}}": deploy,
-        "{{MC_NAMESPACE}}": k8s["namespace"],
-        "{{MC_REPLICAS}}": str(replicas),
-        "{{MC_RUN_LABEL}}": run_label,
-        "{{MC_ROLE_LABEL}}": role,
-        "{{MC_IMAGE}}": k8s["image"],
-        "{{MC_CONFIGMAP_NAME}}": _configmap_name(run_label),
-        "{{MC_SCRIPTS_MOUNT}}": k8s["pod_workspace"] + "/scripts",
-        "{{MC_WORKDIR_MOUNT}}": k8s["pod_workspace"],
-        "{{MC_HOST_LOG_DIR}}": host_log_dir(cluster, ts),
-        "{{MC_LOG_MOUNT}}": k8s["pod_workspace"] + "/logs/" + ts,
-    }
-    for key, val in repl.items():
-        text = text.replace(key, val)
-    if "{{MC_" in text:
-        raise RuntimeError("deployment template has unresolved "
-                           "{{MC_*}} placeholders")
-    return deploy, run_label, text
 
 
 # Deployment rollout budget. Kept at 60s (user decision); fatal pod states
@@ -5434,23 +5263,8 @@ def _render_deployment_yaml(cluster, ts, cfg_name, role, replicas):
 _K8S_DEPLOYMENT_TIMEOUT_S = 60
 
 
-def _k8s_all_events(controller, ns, limit=40):
-    """Namespace events (tail), sorted by time — includes pod-level reasons
-    (FailedScheduling / ErrImageNeverPull / CreateContainerError) that the
-    deployment describe never shows."""
-    out, rc = controller_run(
-        controller, ["-n", ns, "get", "events",
-                     "--sort-by=.lastTimestamp"], check=False)
-    if rc != 0 or not out.strip():
-        return []
-    lines = [ln.rstrip() for ln in out.strip().splitlines() if ln.strip()]
-    return lines[-limit:]
 
 
-def _k8s_fatal_event_lines(events):
-    """Free-text event lines carrying a fatal reason."""
-    return [ln for ln in events
-            if any(r in ln for r in _K8S_FATAL_EVENTS)]
 
 
 def _k8s_deployment_diag(controller, ns, run_label, deploy):
@@ -5592,25 +5406,8 @@ def ensure_k8s_deployment(cluster, ts, cfg_name, role, replicas, dry_run=False):
     return deploy, run_label
 
 
-def _k8s_pod_ip(controller, ns, pod):
-    out, rc = controller_run(
-        controller, ["-n", ns, "get", "pod", pod, "-o",
-                     "jsonpath={.status.podIP}"], check=False)
-    ip = out.strip()
-    if rc != 0 or not ip:
-        raise RuntimeError("cannot resolve Pod IP for {}".format(pod))
-    return ip
 
 
-def _k8s_pod_host_ip(controller, ns, pod):
-    """Pod 所在集群节点 IP（pod.status.hostIP，与 podIP 同权限，无需 node RBAC）。"""
-    out, rc = controller_run(
-        controller, ["-n", ns, "get", "pod", pod, "-o",
-                     "jsonpath={.status.hostIP}"], check=False)
-    ip = out.strip()
-    if rc != 0 or not ip:
-        return ""
-    return ip
 
 
 def _spdiag_service_targets(cluster, matrix):
@@ -5859,32 +5656,8 @@ def _k8s_deployment_pods(cluster, run_label, role):
 _K8S_MONITOR_TIMEOUT_S = 60
 
 
-def _monitor_template_path(cluster):
-    k8s = cluster.get("k8s") or {}
-    return k8s.get("monitor_template") or os.path.join(
-        CONFIGS_DIR, "_k8s", "templates", "monitor-daemonset.yaml.tpl")
 
 
-def _render_monitor_daemonset_yaml(cluster, ts, cfg_name):
-    k8s = k8s_settings(cluster)
-    run_label = k8s_run_label(ts, cfg_name)
-    name = (k8s_pod_name(ts, cfg_name) + "-monitor")[:63].strip("-")
-    with open(_monitor_template_path(cluster), "r", encoding="utf-8") as f:
-        text = f.read()
-    repl = {
-        "{{MC_MONITOR_NAME}}": name,
-        "{{MC_NAMESPACE}}": k8s["namespace"],
-        "{{MC_RUN_LABEL}}": run_label,
-        "{{MC_IMAGE}}": k8s["image"],
-        "{{MC_HOST_LOG_DIR}}": host_log_dir(cluster, ts),
-        "{{MC_LOG_MOUNT}}": k8s["pod_workspace"] + "/logs/" + ts,
-    }
-    for key, val in repl.items():
-        text = text.replace(key, val)
-    if "{{MC_" in text:
-        raise RuntimeError("monitor DaemonSet template has unresolved "
-                           "{{MC_*}} placeholders")
-    return name, run_label, text
 
 
 def _k8s_monitor_pods(cluster, run_label):
@@ -8828,10 +8601,6 @@ def run_kvtest_scenario(cluster, globals_cfg, cfg, ts, args):
         raise
 
 
-def _pod_template_path(cluster):
-    k8s = cluster.get("k8s") or {}
-    return k8s.get("template") or os.path.join(
-        CONFIGS_DIR, "_k8s", "templates", "benchmark-pod.yaml.tpl")
 
 
 def ensure_pods(cluster, involved_nodes, ts, cfg_name, dry_run):
@@ -11072,6 +10841,9 @@ def main(args, cfg_paths):
                 or os.environ.get("MC_BENCH_VERBOSE", "") == "1")
     log_phase("run 参数与环境")
     cluster = load_json(args.cluster)
+    cluster["_deploy"] = args.deploy
+    from moonperf.deployments.base import deployment_for
+    cluster["_deployment"] = deployment_for(cluster)
     if args.deploy == "k8s":
         cluster["_controller"] = build_controller(cluster)
         k8s_settings(cluster)      # fail fast on missing ns/image/workspaces
@@ -11195,11 +10967,10 @@ def main(args, cfg_paths):
         log("Results: {}".format(ts_dir))
         log("benchmark log: {}".format(
             os.path.join(ts_dir, "benchmark.log")))
+    log_phase("run 初始化")
+    cluster["_deployment"].prepare_run(cluster, ts=ts,
+                                       dry_run=args.dry_run)
     if args.deploy == "k8s":
-        log_phase("run 初始化")
-        k8s_workspace_dirs(cluster, dry_run=args.dry_run)
-        k8s_prerun(cluster, dry_run=args.dry_run)
-        ensure_k8s_namespace(cluster, ts, dry_run=args.dry_run)
         if not args.dry_run:
             def _ns_atexit():
                 try:

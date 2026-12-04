@@ -363,7 +363,8 @@ def test_k8s_prerun_uploads_unique_name_then_renames(tmp_path, monkeypatch):
     script = tmp_path / "k8s-prerun.sh"
     script.write_text("#!/bin/bash\necho hi\n", encoding="utf-8")
     monkeypatch.setattr(bm, "K8S_PRERUN", str(script))
-    monkeypatch.setattr(bm, "k8s_settings",
+    from moonperf.deployments.k8s import lifecycle as _k8s_lifecycle
+    monkeypatch.setattr(_k8s_lifecycle, "k8s_settings",
                         lambda cluster: {"controller_workspace": "/ws"})
     monkeypatch.setattr(bm, "controller_desc", lambda c: "ctl")
     puts = []
