@@ -4375,10 +4375,10 @@
   {
    "id": "E-154",
    "module": "benchmark",
-   "desc": "验证 pipeline_plan dual 客户端模式",
+   "desc": "验证 pipeline_plan 拒绝 client 块（dual 已移除）",
    "req": "",
    "unit": [
-    "test_pipeline_plan_dual_client_mode"
+    "test_pipeline_plan_rejects_client_block"
    ],
    "e2e": []
   },
@@ -4947,7 +4947,6 @@
    "desc": "验证 start/shutdown 端点状态切换",
    "req": "",
    "unit": [
-    "test_start_sets_event",
     "test_shutdown_closes_window"
    ],
    "e2e": []
@@ -5581,10 +5580,10 @@
   {
    "id": "E-270",
    "module": "benchmark",
-   "desc": "验证 dual 角色日志路由且 fd1 留给 glog",
+   "desc": "验证 writer 日志路由且 fd1 留给 glog",
    "req": "",
    "unit": [
-    "test_dual_routing_and_clean_fd1"
+    "test_writer_log_routing_and_clean_fd1"
    ],
    "e2e": []
   },
@@ -5594,7 +5593,6 @@
    "desc": "验证单角色日志接管全部输出",
    "req": "",
    "unit": [
-    "test_single_role_log_takes_everything",
     "test_no_env_falls_back_to_stdout"
    ],
    "e2e": []
@@ -5602,10 +5600,10 @@
   {
    "id": "E-272",
    "module": "benchmark",
-   "desc": "验证角色日志句柄与标记点存在",
+   "desc": "验证 dual 日志机制已移除（MC_READER_LOG / reader 标记不存在）",
    "req": "",
    "unit": [
-    "test_reader_log_handle_types"
+    "test_dual_logging_removed"
    ],
    "e2e": []
   },
@@ -7693,6 +7691,30 @@
     "test_engine_module_selects_four_cells",
     "test_scenario_and_deploy_modules_select_dimension_terms",
     "test_core_and_legacy_paths_select_all_cells"
+   ],
+   "e2e": []
+  },
+  {
+   "id": "E-461",
+   "module": "benchmark",
+   "desc": "dual 已移除：split 计划无 dual 键 + 客户端拒绝 --role both + 源码无残留",
+   "req": "",
+   "unit": [
+    "test_pipeline_split_plan_has_no_dual_key",
+    "test_client_rejects_role_both",
+    "test_no_dual_code_left"
+   ],
+   "e2e": []
+  },
+  {
+   "id": "E-462",
+   "module": "benchmark",
+   "desc": "一次性 dual->split 迁移器：显式、kvtest 不动、端口冲突报错",
+   "req": "",
+   "unit": [
+    "test_migrate_dual_to_split",
+    "test_migrate_keeps_kvtest_split_pod_and_no_client",
+    "test_migrate_rejects_colliding_port_bases"
    ],
    "e2e": []
   }

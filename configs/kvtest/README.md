@@ -25,7 +25,7 @@ python benchmark.py --ssh -f configs/kvtest/demo/simple_kvtest.json
 rank_smoke / recall_smoke 负载参数（105qps/8MB/notify10 vs 35qps/3.5MB/notify1），
 `work_mode` 取 rank / recall 供 `run_rank_recall.py` 分组：
 
-两者保留原有 Pod 数量并使用 `client.process_mode=split`：rank 每节点 2 个
+两者保留原有 Pod 数量并使用 `client` 块（split-pod）：rank 每节点 2 个
 client Pod，recall 每节点 6 个 client Pod；每个 Pod 内分别启动 1 个 writer
 进程和 1 个 reader 进程。rank 使用端口 9101/9201，recall 使用
 9301/9401。6 节点时 rank 共 12 个 Pod/12 对进程，recall 共 36 个 Pod/36 对进程。
@@ -113,12 +113,11 @@ pod/节点后经 `scripts/run_kvtest.sh` 启动；运行窗口 = `duration`，�
 
 ## 配置形态
 
-- **dual 模式**（`client` 块出现且 `process_mode` 缺省或为 `dual`）：每个 Pod
-  启动一个同时承担 writer + reader 的进程，单端口；
-  qps 按节点内进程数整数拆分（如 105 = 53 + 52）；
-- **Pod 内分进程模式**（`client.process_mode=split`）：仍创建
-  `client.count_per_node × N` 个 Pod，但每个 Pod 启动一个 reader 进程和一个
+- **Pod 内分进程模式**（`client` 块出现）：创建
+  `client.count_per_node × N` 个 Pod，每个 Pod 启动一个 reader 进程和一个
   writer 进程；两者使用 `reader.port_base` / `writer.port_base` 两个端口；
+  qps 按节点内进程数整数拆分（如 105 = 53 + 52）；
+- **dual（单进程双角色）已移除**（Q29）：`client` 块不再表示 dual；
 - **完全分离模式**（无 `client` 块）：writer/reader 各自创建 Deployment 和 Pod，
   数量分别为各自的 `count_per_node × N`。
 
@@ -139,10 +138,9 @@ writer/reader 的 NUMA 节点。runner 使用 `numactl` 的 `--cpunodebind=<node
 
 | 字段 | 语义 |
 | --- | --- |
-| `client.count_per_node` | dual/split 模式每节点目标 Pod 数 |
-| `client.process_mode` | `dual`（默认，单进程）或 `split`（同 Pod 两个独立进程） |
+| `client.count_per_node` | split-pod 模式每节点目标 Pod 数 |
 | `base_qps` / `qps_multiple` | 单节点 QPS 基数 × 倍率，集群总量 = per-node × N |
-| `notify_count` | 每次写随机通知的 reader 数（dual：≤ client 数 - 1；split/完全分离：≤ reader 进程数） |
+| `notify_count` | 每次写随机通知的 reader 数（≤ reader 进程数） |
 | `writer.operation` | `upsert` / `upsert_from` / `batch_upsert_from` / `remove` |
 | `reader.operation` | `get_buffer` / `batch_get_buffer` / `exist` |
 | `writer.port_base` / `reader.port_base` | split/完全分离模式的进程 HTTP 端口，必须不同 |
@@ -223,8 +221,7 @@ scenario 仅兼容旧页面；kvtest-pipeline 与 Python pipeline 同构，kvtes
    完成后刷新 epoch（`/start` 时刻先记录一次，warmup 中途 STOP 也能得到正确的
    warmup 时间轴）。报表时间轴、1s/1min 桶与慢点列表因此都是绝对时刻；每个实例
    按 operation 拆成 **writer**（`upsert*`/`remove`）与 **reader**
-   （`get*`/`exist`）两份产物（dual 实例同时有两边，对应 Python dual client 的
-   writer.log/reader.log）。
+   （`get*`/`exist`）两份产物（split-pod 的 writer/reader 进程各自一份）。
 2. **reduce**（同一进程内）：`report.py` 按 data_size 汇总这些 stats，生成
    `logs/<cfg>/report/<size>/report.html` + `data.js` + `meta.json`，并在 run 结束
    时生成 `report/overview.html`。版式由 `report_scenario` 决定（缺省 pipeline）：

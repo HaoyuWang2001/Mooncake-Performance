@@ -210,7 +210,7 @@ def test_rebuild_reports_local(tmp_path, monkeypatch):
     monkeypatch.setattr(bm, "RESULTS_DIR", str(tmp_path))
     logs = tmp_path / "20261112-1000" / "logs" / "rank_smoke"
     logs.mkdir(parents=True)
-    raw = logs / "rank_smoke.benchmark_c1_t1_8MB.dual_n1_c0_p9301.writer.log"
+    raw = logs / "rank_smoke.benchmark_c1_t1_8MB.writer_n1_w1.log"
     raw.write_text("".join(
         "RESULT\t2026-11-12 10:00:{:02d}.{:06d}\tpipeline_write\tk{}\t1.0\tOK\t4\n"
         .format(10 + i // 10, i % 10, i) for i in range(30)), encoding="utf-8")
@@ -259,7 +259,7 @@ def test_rebuild_combined_parent_rebuilds_children(tmp_path, monkeypatch):
     parent = tmp_path / "20261125-1614-rank-recall"
     logs = parent / "rank" / "logs" / "rank_smoke"
     logs.mkdir(parents=True)
-    raw = logs / "rank_smoke.benchmark_c1_t1_8MB.dual_n1_c0_p9301.writer.log"
+    raw = logs / "rank_smoke.benchmark_c1_t1_8MB.writer_n1_w1.log"
     raw.write_text("".join(
         "RESULT\t2026-11-25 16:15:{:02d}.{:06d}\tpipeline_write\tk{}\t1.0\tOK\t4\n"
         .format(10 + i // 10, i % 10, i) for i in range(30)), encoding="utf-8")

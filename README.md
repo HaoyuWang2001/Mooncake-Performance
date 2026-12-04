@@ -142,7 +142,7 @@ basic 根基座 `configs/basic/_configs.json` 存放 20 个正式场景共用字
 `rank/`、`recall/`、`smoke/`、`demo/`。每层 `_configs.json` 逐层继承：根基座（scenario/
 protocol/key_prefix/notify_pipeline/warmup/duration/batch_size）→ rank|recall 层基座
 （work_mode、base_qps、data_size、writer/reader 骨架）→ 用例叶子（仅档位差异字段）。
-**双角色用例**（smoke/）在叶子里写 `client` 块选择 dual 模式。numa_bind 属全局配置
+**双角色用例**（smoke/）在叶子里用 writer/reader 的 `count_per_node`/`port_base` 部署 split（dual 已移除）。numa_bind 属全局配置
 （global.json，默认 true，用例/层级可覆盖）。字段语义详见 configs/pipeline/README.md。
 `--config-dir` 恒递归：`--config-dir configs/pipeline/rank` 跑全部 rank 档，
 `--config-dir configs/pipeline/smoke` 跑双角色最小集。
@@ -159,7 +159,7 @@ writer.count_per_node=2；历史文件名的 `_n{N}` 后缀已随档位目录废
 | `base_qps` | 单节点基准写入 QPS（节点内全部 writer/client 均分） | 105 | 35 |
 | `qps_multiple` | QPS 倍数（单节点写入 = base × 倍数；集群总写入再 × N） | 1 / 2 / 3 | 1 / 2 / 3 |
 | `notify_count` | 每个 writer 每批写完后**随机选择**的 reader 数（业务模型"1写10读"中的 10 读；单 writer 家族 = 名字中的 r 数；须 ≤ reader 池 cpn×N） | 档位相关：10r 档=10，稀疏档=读者总数 | 1 |
-| `client` | **双角色部署块（出现即选择 dual 模式）**：`{count_per_node, port_base}`——每节点 client 进程数（总数 = cpn×N，每个进程**同时是 writer+reader**，端口默认 9301，单端口四 endpoint）；出现该块时 writer/reader 块仅提供 operation/线程数等接口参数 | smoke 两用例必填 | 不使用 |
+| `client` | **kvtest split-pod 部署块**：`{count_per_node, port_base}`——每节点 client Pod 数（总数 = cpn×N，每个 Pod 内一个 writer + 一个 reader 进程）；**dual（单进程双角色）已移除**（Q29），pipeline（python）配置出现该块即报错 | 不使用 | kvtest smoke 用 |
 | `writer` | `{count_per_node, operation, notify_threads, port_base}`：每节点 writer 数（总数 = cpn×N）/ 写接口（`put_batch`/`put`/`put_from`/`upsert_from`，真实驱动调用）/ notify 发送线程池 / HTTP /start 端口段（默认 9101） | cpn=1（notify_threads=notify_count） | cpn=1 |
 | `reader` | `{count_per_node, operation, num_threads, port_base}`：每节点 reader 数（池 = cpn×N，须 ≥ notify_count）/ 读接口（`get`/`get_batch`/`get_into`/`get_buffer`）/ 消费线程数 / HTTP /notify 端口段（默认 9201） | 见下方档位表 | 恒 1 |
 | `store_count_per_node` | **记录性元数据**：每节点 mooncake store 数（store 由外部部署、master 发现，编排器不管理）；进 CSV `store_count` 列（值如 `N*1`） | 1 | 2 |
@@ -181,8 +181,7 @@ cpn = 旧 2 节点参考值，2 节点集群上池恰等于扇出数即广播语
 
 recall（1w1r，notify=1，恒 cpn=1）平铺于 `configs/pipeline/recall/`。
 
-**smoke/ 双角色最小场景集**（`client` 块选择 dual 模式，每个 client 进程同时是 writer+reader，
-notify 抽样**排除自身**——校验条件 notify ≤ client 数-1）：
+**smoke/ 双角色最小场景集**（split：writer/reader 进程分离；校验条件 notify ≤ reader 进程数）：
 
 | 用例 | base_qps | 倍数 | 业务模型 | client 数 | store 数（记录） | 数据 |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -209,12 +208,11 @@ store 节点列表），实际通信仍经 master 发现 store。
   回环 curl，秒级完成，对 30s+ 压测窗口无影响）；⑤ writer 统一起跑（先 warmup 后测量）。
   屏障超时 = global.json `rendezvous_timeout_s`（默认 120s）。键前缀无 TTL，靠清理保证：
   运行启动清整个 `mcbench/`、每 size/场景结束/失败/STOP 清 `run_id` 前缀；
-- **双角色模式（`client` 块）**：每个 client 进程同时承载 writer+reader（`--role both`，单端口
-  四 endpoint：/notify /start /shutdown /health，端口段默认 9301）；流程 = 注册 reader →
-  发现全量 → 注册 writer → 等 /start → writer 相位线程 + reader 队列主循环并发 →
-  /shutdown 后双份 SUMMARY；writer 的 notify 抽样**排除自身 reader**（校验
-  notify ≤ client 数-1；如 rank_smoke 的 1写10读需 N≥6）；**writer 与 reader 输出严格分离**：
-  `*.dual_<node>_c<id>_p<port>.writer.log` 与 `*.dual_<node>_c<id>_p<port>.reader.log` 两个日志，
+- **split（唯一拓扑）**：writer/reader 是两个独立进程，各自用
+  `writer.port_base` / `reader.port_base`（默认 9101 / 9201）；writer 注册自身并等待
+  `/start`，reader 先注册再收 `/notify`；notify 校验 `notify_count ≤ reader 进程数`。
+  **dual（单进程 `--role both`）已移除**（Q29）。**writer 与 reader 输出严格分离**：
+  `*.writer_<node>_w<gid>.log` 与 `*.reader_<node>_r<idx>_p<port>.log` 两个日志，
   CSV 按后缀归组（writer 行 / reader 行含 queue_wait），**绘图天然按角色分开**
   （writer 仅 latency 图；reader 出 latency + queue-wait 图），历史混合日志仍兼容解析；
 - **store 空间约束（唯一 key 空间来源）**：pipeline **没有 key_count 参数**——可写 key 空间完全由 store 容量决定：
@@ -375,8 +373,8 @@ demo/ 另有 2 个传统分离角色冒烟配置。
   列 role/instance/client_count/notify_*/base_qps/qps_multiple/notify_pipeline/
   traffic_mode 已移除）；pipeline 42 列（`node` 列同样统一为管理网 IP），
   每个 writer 与 reader 各一行 + 各聚合（TOTAL）一行。pipeline 的 `client_count` 为
-  **本行角色对应的客户端进程总数**（dual 模式写/读两侧同为 N×count_per_node；分离模式
-  写行取 writer 总数、读行取 reader 总数），已合并旧的 `writer_count`/`reader_count` 两列；
+  **本行角色对应的客户端进程总数**（split 写行取 writer 总数、读行取 reader 总数；
+  kvtest split-pod 同 Pod 内两进程也分别计入），已合并旧的 `writer_count`/`reader_count` 两列；
 - **pipeline 多行输出**：每个 writer 一行（指标取 pipeline_write 时延）、全 writer 聚合一行、
   每个 reader 一行（指标取 pipeline_read 时延，含 node/instance/topology 列以区分不同节点与 store
   的通信路径差异）、全 reader 聚合一行；
@@ -631,7 +629,7 @@ TENT 不使用 setup 的 `device_names` 作为 UB 过滤器，因此自定义 JS
 
 | 日志流 | 承载内容 | 落点 |
 |---|---|---|
-| Python（`log()`/`emit()`/RESULT） | 进度打点、META/SUMMARY/RESULT | **`MC_WRITER_LOG` / `MC_READER_LOG` 文件**（客户端启动即 `sys.stdout` 重绑到角色日志；dual 进程按 thread-local 路由：reader 工作线程/notify 线程 → reader 日志，其余 → writer 日志；单角色/basic/stage 进程只设其一，全部 Python 输出进该文件；两者都未设时回退 stdout 兼容手工 CLI） |
+| Python（`log()`/`emit()`/RESULT） | 进度打点、META/SUMMARY/RESULT | **`MC_WRITER_LOG` 文件**（客户端启动即 `sys.stdout` 重绑到该日志；basic/stage/pipeline 的 writer 与 reader 进程各自一个日志文件；未设时回退 stdout 兼容手工 CLI；`MC_READER_LOG` 已随 dual 移除） |
 | C++ SDK glog（`LOG()`/`MC_LOG()`） | setup 期连接证据：`ConnectToCvmSubmasters`、`connected to submaster`、`Loaded partition routing`、`Version mismatch`、`MountSegment` 等 | SDK 默认写 **OS fd1（stdout）**（`MC_LOG_ENABLE=on` 且未设 `MC_LOG_DIR` 时）；runner 把 fd1+fd2 收进 **`<GLOG_FILE>`**（Python fatal traceback 也在其中）。若需 SDK 自管日志文件，可设 `MC_LOG_DIR`（实测可靠），但本仓库默认不用它——stdout 单一流最简单 |
 | C++ ylt easylog（coro_rpc 内部） | 连接池事件、建连失败细节（connect/fail/refuse/timeout） | `<LOG_FILE>.ylt.log`（绝对路径，multi-client 带 `===== client.N =====` 分节头） |
 
@@ -641,7 +639,7 @@ client pod 在节点级合并为一个节点（pod 名保留在 `meta.pod` 与�
 不丢）；取不到 IP 或 ssh 配置出现重复 IP 时回退原节点名。历史产物（IP 未记录）
 沿用 pod 名/节点名。
 
-glog 文件名：dual `<base>.glog`；分离角色 `<base>.writer_<node>_w<gid>.glog` /
+glog 文件名：`<base>.writer_<node>_w<gid>.glog` /
 `<base>.reader_<node>_r<idx>_p<port>.glog`；basic/stage `LOG_FILE` 去掉 `.log` 换 `.glog`
 （basic 多客户端逐 client 拆分后合并）。WebUI 已把 `.glog` 归入日志分组。
 
@@ -901,7 +899,7 @@ outputs/<时间戳，如 20261010-1308>/
         │   ├── spdiag.show.txt
         │   ├── spdiag_tree.<接口>.txt   # 自动生成的文本打点树（见 10.4）
         │   └── perf.data / *.out ...
-        └── (pipeline) <配置名>.benchmark_c1_t1.dual_<pod>_c0_p9301.{writer,reader}.log[.stats.json] / .glog
+        └── (pipeline) <配置名>.benchmark_c1_t1.{writer_<node>_w<gid>,reader_<node>_r<idx>_p<port>}.log[.stats.json] / .glog
             （--pull-raw-logs / 失败路径 / 小 run 自动回拉时才有原始 .log；
              脚本级启动失败时可能保留非空 .nohup 诊断文件，成功时自动清理）
 ```
@@ -997,7 +995,7 @@ pod/namespace 删除后日志仍在节点盘上；CLEAN-UP **不自动删除**�
   重渲染父总览。成功 run 的 python 引擎侧 stats 已清理，无 reduced/CSV 可用时重建
   会报「no local stats or raw logs found」；需要保留时用 `--keep-intermediates` 重跑。
   本地重算会从文件名/目录回填 `size/role/node`（如
-  `<cfg>.<run>_8MB.dual_<node>_c0_p9301.reader.log`），因此多 data_size 与读写角色
+  `<cfg>.<run>_8MB.reader_<node>_r0_p9201.log`），因此多 data_size 与读写角色
   仍能正确分块。
 - **开关**：`--no-report` 只跳过 HTML 报表（per-unit `report.html` 与 run 级
   `overview.html`，场景级报表、STOP/失败的部分报表、kvtest 的 finalize/render 一并生效）。

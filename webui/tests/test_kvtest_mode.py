@@ -38,7 +38,7 @@ def test_kvtest_plan_split_processes_from_client_pods():
     plan = bm.kvtest_plan(_kv_cfg(), node_count=2)
     # a client block ALWAYS means split: one writer + one reader process per
     # client pod; the legacy dual process is gone.
-    assert plan["dual"] is False and plan["split_pod"] is True
+    assert "dual" not in plan and plan["split_pod"] is True
     assert "clients" in plan and len(plan["clients"]) == 4
     assert len(plan["writers"]) == 4 and len(plan["readers"]) == 4
     assert [w["iid"] for w in plan["writers"]] == [0, 1, 2, 3]
@@ -56,7 +56,7 @@ def test_kvtest_plan_separate_iids_are_global():
     cfg["reader"] = {"operation": "get_buffer", "count_per_node": 3,
                      "num_threads": 4}
     plan = bm.kvtest_plan(cfg, node_count=2)
-    assert not plan.get("dual")
+    assert "dual" not in plan
     assert len(plan["writers"]) == 4 and len(plan["readers"]) == 6
     # writers 0..W-1, readers CONTINUE at W (keys/sender ids are namespaced
     # by instance_id, so writer and reader ids must never collide)
@@ -72,7 +72,7 @@ def test_kvtest_plan_split_pairs_processes_in_client_pods():
     cfg["reader"]["port_base"] = 9201
     plan = bm.kvtest_plan(cfg, node_count=2)
 
-    assert not plan["dual"] and plan["split_pod"] is True
+    assert "dual" not in plan and plan["split_pod"] is True
     assert plan["process_mode"] == "split"
     assert len(plan["clients"]) == 4
     assert len(plan["writers"]) == len(plan["readers"]) == 4

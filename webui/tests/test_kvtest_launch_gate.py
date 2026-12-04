@@ -14,7 +14,6 @@ import benchmark as bm  # noqa: E402
 
 def _plan():
     return {
-        "dual": False,
         "readers": [{"iid": 0}, {"iid": 1}],
         "writers": [{"iid": 2}, {"iid": 3}],
     }

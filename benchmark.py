@@ -1455,7 +1455,7 @@ def pipeline_plan(cfg, node_count=1):
     pod has its own network namespace).
 
     Per-node write QPS = base_qps * qps_multiple. It is split evenly across
-    the writers/dual clients on that node, and cluster total is per-node QPS
+    the writers on that node, and cluster total is per-node QPS
     times N. Writers get global gids 1..W and readers global indices 0..R-1
     in node order. The plan carries the node SLOT; the caller materializes
     concrete node names (ssh cluster nodes / k8s pod names) into entry["node"].
@@ -1467,6 +1467,10 @@ def pipeline_plan(cfg, node_count=1):
     writer_cfg = cfg.get("writer", {}) or {}
     reader_cfg = cfg.get("reader", {}) or {}
     client_cfg = cfg.get("client", {}) or {}
+    if client_cfg:
+        raise RuntimeError(
+            "pipeline 不再支持 client 块（dual 模式已移除，Q29）：改用 "
+            "writer/reader 的 count_per_node/port_base（split 是唯一拓扑）")
     w_cpn = int(writer_cfg.get("count_per_node", 1))
     r_cpn = int(reader_cfg.get("count_per_node", 1))
     w_base = int(writer_cfg.get("port_base", 9101))
@@ -1487,36 +1491,6 @@ def pipeline_plan(cfg, node_count=1):
     notify_queue_size = int(writer_cfg.get("notify_queue_size", notify_max_inflight))
     if notify_queue_size < 1:
         raise RuntimeError("writer.notify_queue_size must be >= 1")
-    if client_cfg:
-        # ---- dual-role deployment (rank/recall minimal shape): one process
-        # per entry hosting BOTH writer and reader behind one HTTP port.
-        # "client" block presence selects this mode. ----
-        c_cpn = int(client_cfg.get("count_per_node", 1))
-        c_base = int(client_cfg.get("port_base", 9301))
-        clients = []
-        for slot in range(node_count):
-            for local in range(c_cpn):
-                clients.append({"id": len(clients), "slot": slot,
-                                "local": local, "port": c_base + local})
-        per_client_qps = (per_node_qps / c_cpn) if c_cpn else per_node_qps
-        return {
-            "dual": True,
-            "clients": clients,
-            # aliases so the generic ledger/cleanup/CSV paths keep working
-            "writers": clients,
-            "readers": clients,
-            "total_qps": total_qps,
-            "per_node_qps": per_node_qps,
-            "per_writer_qps": per_client_qps,
-            "notify_count": int(cfg.get("notify_count", 1)),
-            "notify_threads": int(writer_cfg.get("notify_threads", 1)),
-            "notify_async": notify_async,
-            "notify_max_inflight": notify_max_inflight,
-            "notify_queue_size": notify_queue_size,
-            "reader_threads": int(reader_cfg.get("num_threads", 1)),
-            "writer_port_base": c_base,
-            "reader_port_base": c_base,
-        }
     writers = []
     readers = []
     for slot in range(node_count):
@@ -1528,7 +1502,6 @@ def pipeline_plan(cfg, node_count=1):
                             "local": local, "port": r_base + local})
     per_writer_qps = (per_node_qps / w_cpn) if w_cpn else per_node_qps
     return {
-        "dual": False,
         "writers": writers,
         "readers": readers,
         "total_qps": total_qps,
@@ -1612,10 +1585,8 @@ def kvtest_plan(cfg, node_count=1):
     """Build the kvtest process plan on top of the pipeline topology.
 
     A ``client`` block always means one writer + one reader PROCESS per client
-    pod (split).  The dual mode (one process doing both roles) is gone: the
-    artifact contract needs strictly separated per-process directories and
-    per-process digests, so mixing both roles in one process is unsupported.
-    ``client.process_mode`` is a removed knob — presence is only warned about.
+    pod (split).  ``client.process_mode`` is a removed knob — presence is only
+    warned about.
 
     Without a ``client`` block, writer and reader processes remain separately
     deployed as in pipeline mode (separate).
@@ -1624,12 +1595,14 @@ def kvtest_plan(cfg, node_count=1):
     actual process gets a cluster-global id: writers take 0..W-1 and readers
     continue at W.
     """
-    plan = pipeline_plan(cfg, node_count=node_count)
+    client_cfg = cfg.get("client", {}) or {}
+    base_cfg = dict(cfg)
+    base_cfg.pop("client", None)
+    plan = pipeline_plan(base_cfg, node_count=node_count)
     writer_cfg = cfg.get("writer", {}) or {}
     reader_cfg = cfg.get("reader", {}) or {}
     plan["writer_threads"] = max(1, int(writer_cfg.get("num_threads", 1) or 1))
-    if plan.get("dual"):
-        client_cfg = cfg.get("client", {}) or {}
+    if client_cfg:
         if "process_mode" in client_cfg:
             log("[WARN] kvtest client.process_mode 已删除（固定 split，"
                 "同 pod 内 writer/reader 两个进程）；忽略配置值 {}"
@@ -1640,7 +1613,13 @@ def kvtest_plan(cfg, node_count=1):
             raise RuntimeError(
                 "kvtest split requires different writer.port_base "
                 "and reader.port_base")
-        clients = plan["clients"]
+        c_cpn = int(client_cfg.get("count_per_node", 1))
+        c_base = int(client_cfg.get("port_base", 9301))
+        clients = []
+        for slot in range(node_count):
+            for local in range(c_cpn):
+                clients.append({"id": len(clients), "slot": slot,
+                                "local": local, "port": c_base + local})
         writers = []
         readers = []
         for index, client in enumerate(clients):
@@ -1658,12 +1637,15 @@ def kvtest_plan(cfg, node_count=1):
             })
             writers.append(writer)
             readers.append(reader)
+        per_client_qps = (plan["per_node_qps"] / c_cpn) if c_cpn \
+            else plan["per_node_qps"]
         plan.update({
-            "dual": False,
             "split_pod": True,
             "process_mode": "split",
+            "clients": clients,
             "writers": writers,
             "readers": readers,
+            "per_writer_qps": per_client_qps,
             "writer_port_base": writer_base,
             "reader_port_base": reader_base,
         })
@@ -3196,7 +3178,7 @@ def _map_and_pull_logs(cluster, groups, local_log_dir, dry, globals_cfg,
     for node, files, label, name in groups:
         # files entries are either a path (legacy) or (path, role): the role
         # is authoritative (filename sniffing fails for .writer_<node>_w0.log
-        # and mislabels a dual client's reader log as writer).
+        # and mislabels a reader's log as writer).
         entries = [(f, None) if not isinstance(f, tuple) else (f[0], f[1])
                    for f in files]
         paths = [f for f, _r in entries]
@@ -3986,7 +3968,7 @@ def _stop_reports():
         try:
             plan = pipeline_plan(ctx["cfg"])
             qps_target = plan["total_qps"]
-            launch_mode = "rank_recall" if plan.get("dual") else "single"
+            launch_mode = ctx.get("launch_mode") or "single"
         except Exception:
             pass
     else:
@@ -4659,9 +4641,9 @@ def _pipeline_barrier(cluster, etcd_endpoints, prefix, expected, timeout_s,
 
 
 def _pipeline_entry_label(entry):
-    """Human label for a plan entry (dual clients / readers / writers)."""
+    """Human label for a plan entry (split-pod clients / readers / writers)."""
     if "id" in entry:
-        return "dual c{}".format(entry["id"])
+        return "client c{}".format(entry["id"])
     if "index" in entry:
         return "reader r{}".format(entry["index"])
     if "gid" in entry:
@@ -5764,15 +5746,14 @@ def _node_display(cluster, node, name):
 
 
 def _pipeline_k8s_roles(plan):
-    """Deployment role list for the k8s pipeline channel. dual mode deploys
-    ONE "client" role (pod = dual-role process); separate mode deploys a
-    reader and a writer role. kvtest split-pod mode also deploys one client
-    role, but later binds two process entries to each resulting pod. Each
+    """Deployment role list for the k8s pipeline channel. split-pod deploys
+    ONE "client" role (one pod hosts one writer + one reader process);
+    separate mode deploys a reader and a writer role. Each
     entry: (role, plan entries, port base).
-    NOTE: the dual branch MUST stay a 1-tuple wrapping the role tuple —
+    NOTE: the split-pod branch MUST stay a 1-tuple wrapping the role tuple —
     returning the bare tuple makes the caller's for-loop iterate its
     ELEMENTS and unpack the role STRING ("too many values to unpack")."""
-    if plan.get("dual") or plan.get("split_pod"):
+    if plan.get("split_pod"):
         return (("client", plan["clients"], plan["writer_port_base"]),)
     return (("reader", plan["readers"], plan["reader_port_base"]),
             ("writer", plan["writers"], plan["writer_port_base"]))
@@ -6194,8 +6175,7 @@ def run_pipeline_scenario(cluster, globals_cfg, cfg, ts, args):
                 "nodes")
         n_nodes = len(node_names)
         plan = pipeline_plan(cfg, node_count=n_nodes)
-        pool = plan["clients"] if plan.get("dual") else \
-            plan["writers"] + plan["readers"]
+        pool = plan["writers"] + plan["readers"]
         for entry in pool:
             entry["node"] = node_names[entry["slot"]]
     # record the REAL cluster-wide process counts for the CSV (client_count);
@@ -6204,15 +6184,7 @@ def run_pipeline_scenario(cluster, globals_cfg, cfg, ts, args):
     cfg["_reader_count"] = len(plan["readers"])
     if plan["notify_count"] < 1:
         raise RuntimeError("pipeline config requires notify_count >= 1")
-    if plan.get("dual"):
-        # dual role: a writer never notifies its own reader -> the sampling
-        # pool is clients-1
-        if plan["notify_count"] > len(plan["clients"]) - 1:
-            raise RuntimeError(
-                "notify_count={} exceeds the dual-role sampling pool {} "
-                "(client.count_per_node x N - 1; own reader excluded)".format(
-                    plan["notify_count"], len(plan["clients"]) - 1))
-    elif plan["notify_count"] > len(plan["readers"]):
+    if plan["notify_count"] > len(plan["readers"]):
         raise RuntimeError("notify_count={} exceeds reader count {} "
                            "(reader.count_per_node x N)".format(
                                plan["notify_count"], len(plan["readers"])))
@@ -6399,12 +6371,9 @@ def run_pipeline_scenario(cluster, globals_cfg, cfg, ts, args):
             primary_node_name = (plan["writers"] or plan["readers"])[0]["node"]
             node = get_node(cluster, primary_node_name)
             host = node["ip"]
-            if plan.get("dual"):
-                _total, _extra = len(plan["clients"]), " (dual)"
-            else:
-                _total = len(plan["writers"]) + len(plan["readers"])
-                _extra = " ({} writers + {} readers)".format(
-                    len(plan["writers"]), len(plan["readers"]))
+            _total = len(plan["writers"]) + len(plan["readers"])
+            _extra = " ({} writers + {} readers)".format(
+                len(plan["writers"]), len(plan["readers"]))
             if n_nodes and _total % n_nodes == 0:
                 log("[k8s] pipeline pods ready: {}Pod/Node * {}Nodes = "
                     "{}Pods{} (run={})".format(
@@ -6521,415 +6490,254 @@ def run_pipeline_scenario(cluster, globals_cfg, cfg, ts, args):
                             service_targets=_spdiag_service_targets(cluster, matrix))
                     except Exception as exc:
                         log("[WARN] [profile] start failed: {}".format(exc))
-            if plan.get("dual"):
-                stage = "launch clients ({})".format(ds)
-                # ---- dual-role flow: every client hosts writer+reader behind
-                # one HTTP port; pids ledger into BOTH lists so the shared
-                # fail-path (graceful /shutdown + kill + pull) just works ----
-                for c in plan["clients"]:
-                    rn = get_node(cluster, c["node"])
-                    # writer and reader output NEVER share a file: logs and
-                    # per-role latency/queue-wait plots stay separated
-                    merged_log = "{}.dual_{}_c{}_p{}.writer.log".format(
-                        _pod_base(base_noext, rn), c["node"], c["id"], c["port"])
-                    reader_log = "{}.dual_{}_c{}_p{}.reader.log".format(
-                        _pod_base(base_noext, rn), c["node"], c["id"], c["port"])
-                    nohup_log = merged_log.replace(".log", ".nohup")
-                    # process-level client-glog (SDK glog + fatal) -> <base>.glog
-                    glog_file = merged_log.replace(".writer.log", ".glog")
-                    numa_arg = ""
-                    launch_prefix = ""
-                    if (cpu_shard > 0 or numa_bind) and not dry \
-                            and not is_k8s_node(rn):
-                        nn = numa_counter[c["node"]] % numa_node_count[c["node"]]
-                        numa_counter[c["node"]] += 1
-                        idx = shard_ordinal(c["node"], nn) if cpu_shard > 0 else 0
-                        cl = numa_binding_spec(numa_topo[c["node"]][nn],
-                                               node_exclude(cluster, rn),
-                                               cpu_shard, idx)
-                        numa_arg = "--cpu-bind {}".format(cl)
-                        if numactl_ok.get(c["node"]):
-                            launch_prefix = numactl_launch_prefix(membind_mode, nn, cl) + " "
-                    ccmd = ("MC_READER_LOG={rlog} MC_GLOG_FILE={glog} nohup {p}bash {runner} pipeline "
-                            "{log} --client-id {cid} --role both --listen-port {port} "
-                            "--writer-operation {wop} --reader-operation {rop} "
-                            "--num-threads {thr} --warmup {wu} "
-                            "--timeout {timeout}{kc}{na} "
-                            "> {nohup} 2>&1 & echo $!").format(
-                        rlog=reader_log, glog=glog_file, p=launch_prefix, runner=remote_runner,
-                        log=merged_log, cid=c["id"], port=c["port"],
-                        wop=writer_op, rop=reader_op, thr=reader_threads,
-                        wu=warmup, timeout=client_timeout_s, kc=kc_arg,
-                        na=numa_arg, nohup=nohup_log)
-                    pid = ssh_check_output(rn["ip"], rn, ccmd, dry_run=dry)
-                    reader_pids.append((c, pid))
-                    writer_pids.append((c, pid))
-                    if not dry and pid:
-                        state_append([{
-                            "ip": rn["ip"], "node": c["node"], "port": c["port"],
-                            "fabric_host": rn.get("fabric_ip", rn.get("ip", "")),
-                            "pid": pid.strip(), "label": "dual c{}".format(c["id"]),
-                            "marker": "run_benchmark_pipeline.sh",
-                            "cfg": cfg_name,
-                            "ts": time.strftime("%Y-%m-%d %H:%M:%S")}])
-                log("[pipeline] launched {} dual clients, waiting rendezvous"
-                    .format(len(plan["clients"])))
-                # barriers: every client registered BOTH roles, then trigger
-                stage = "rendezvous ({})".format(ds)
-                if not dry:
-                    t0 = time.time()
-                    _pipeline_barrier(cluster, etcd_endpoints,
-                                      "mcbench/{}/readers/".format(run_id),
-                                      len(plan["clients"]), rendezvous_timeout_s,
-                                      "dual readers", run_id)
-                    _pipeline_barrier(cluster, etcd_endpoints,
-                                      "mcbench/{}/writers/".format(run_id),
-                                      len(plan["clients"]), rendezvous_timeout_s,
-                                      "dual writers", run_id)
-                    log("[pipeline] rendezvous: {}/{} dual clients "
-                        "registered ({:.1f}s)".format(
-                            len(plan["clients"]), len(plan["clients"]),
-                            time.time() - t0))
-                    # Cross-child rank+recall /start alignment: the full
-                    # client pool is registered; hold /start until the peer
-                    # child reaches the same gate so both children's
-                    # measured windows overlap.
-                    stage = "/start ({})".format(ds)
-                    _parallel_start_barrier(args)
-                    _items = [(get_node(cluster, c["node"]), c["port"], "",
-                               "dual c{}".format(c["id"]))
-                              for c in plan["clients"]]
-                    _res = _pipeline_http_parallel(cluster, _items, "/start")
-                    _fail = [r for r in _res if not r[1]]
-                    if _fail:
-                        raise RuntimeError(
-                            "pipeline trigger failed for {}/{} clients: {} "
-                            "({})".format(len(_fail), len(_items),
-                                          _fail[0][0], _fail[0][2]))
-                    log("[pipeline] /start sent to {} dual clients "
-                        "(parallel x{})".format(
-                            len(_items), min(_PIPELINE_PARALLEL,
-                                             len(_items))))
-                    # Writers publish completion only after draining notify.
-                    # Keep all reader endpoints alive until every writer is
-                    # done, including warmup drain and measured drain time.
-                    stage = "measurement ({})".format(ds)
-                    log_phase("测量", level=2)
-                    completion_timeout = client_timeout_s
-                    log("pipeline dual: waiting for all writers and notify drain")
-                    _pipeline_barrier(cluster, etcd_endpoints,
-                                      "mcbench/{}/writers_done/".format(run_id),
-                                      len(plan["clients"]), completion_timeout,
-                                      "completed dual writers", run_id)
-                    _pid_by_obj = {id(e): (pid or "").strip()
-                                   for e, pid in writer_pids}
-                    _items = [(get_node(cluster, c["node"]), c["port"],
-                               _pid_by_obj.get(id(c), ""),
-                               "dual c{}".format(c["id"]))
-                              for c in plan["clients"]]
-                    stage = "stop/collect ({})".format(ds)
-                    for _what, _ok, _err in _pipeline_http_parallel(
-                            cluster, _items, "/shutdown"):
-                        if not _ok:
-                            log("[WARN] {} shutdown: {}".format(_what, _err))
-                    _w_t0, _w_exited = time.time(), 0
-                    _hb = (_Heartbeat("pipeline", _pl_total, hb_interval)
-                           if hb_interval else None)
-                    for c, pid in writer_pids:
-                        if not dry and pid:
-                            exited = wait_process_exit(
-                                cluster, c["node"], pid,
-                                "dual c{}".format(c["id"]),
-                                60, dry_run=dry, expected_s=60,
-                                marker=_PIPELINE_PID_MARKER, heartbeat=_hb)
-                            if exited:
-                                _w_exited += 1
-                                _check_exitrc(
-                                    cluster, c["node"],
-                                    "{}.dual_{}_c{}_p{}.writer.log.exitrc".format(
-                                        _pod_base(base_noext,
-                                                  get_node(cluster, c["node"])),
-                                        c["node"], c["id"], c["port"]),
-                                    "dual c{}".format(c["id"]))
-                    if not dry:
-                        log("clients exited: {}/{} ({:.1f}s)".format(
-                            _w_exited, len(writer_pids), time.time() - _w_t0))
-                    log_phase("收集", level=2)
-                    _groups = []
-                    for c in plan["clients"]:
-                        _rn = get_node(cluster, c["node"])
-                        _pb = _pod_base(base_noext, _rn)
-                        _groups.append((_rn,
-                                        [("{}.dual_{}_c{}_p{}.writer.log".format(
-                                            _pb, c["node"], c["id"], c["port"]),
-                                          "writer"),
-                                         ("{}.dual_{}_c{}_p{}.reader.log".format(
-                                            _pb, c["node"], c["id"], c["port"]),
-                                          "reader"),
-                                         ("{}.dual_{}_c{}_p{}.glog".format(
-                                            _pb, c["node"], c["id"], c["port"]),
-                                          None)],
-                                        "dual c{}".format(c["id"]),
-                                        c["node"]))
-                    _nb = _map_and_pull_logs(
-                        cluster, _groups, local_log_dir, dry, globals_cfg,
-                        remote_scripts,
-                        pull_raw=bool(getattr(args, "pull_raw_logs", False)
-                                      or getattr(args, "png", False)),
-                        size=ds)
-                    _log_node_volumes(_nb, cfg_name)
-                    log("logs: {} clients / {} pods processed".format(
-                        len(_groups), len(_groups)))
-            else:
-                # Step 1: start all readers (one process per reader). Each reader
-                # binds its HTTP /notify server and SELF-REGISTERS into etcd
-                # (host=POD_IP/SETUP_FABRIC_IP, port, node); no peer addresses
-                # are injected by the orchestrator anymore. Log names carry the
-                # node segment: per-node port numbering (9201+i) is no longer
-                # globally unique once several nodes each run x readers.
-                stage = "launch readers ({})".format(ds)
-                for r in plan["readers"]:
-                    rn = get_node(cluster, r["node"])
-                    merged_log = "{}.reader_{}_r{}_p{}.log".format(
-                        _pod_base(base_noext, rn), r["node"], r["index"], r["port"])
-                    nohup_log = merged_log.replace(".log", ".nohup")
-                    numa_arg = ""
-                    launch_prefix = ""
-                    if (cpu_shard > 0 or numa_bind) and not dry \
-                            and not is_k8s_node(rn):
-                        # round-robin over NUMA nodes; with cpu_shard the
-                        # per-(node,numa) ordinal picks a consecutive slice
-                        nn = numa_counter[r["node"]] % numa_node_count[r["node"]]
-                        numa_counter[r["node"]] += 1
-                        idx = shard_ordinal(r["node"], nn) if cpu_shard > 0 else 0
-                        cl = numa_binding_spec(numa_topo[r["node"]][nn],
-                                               node_exclude(cluster, rn),
-                                               cpu_shard, idx)
-                        numa_arg = "--cpu-bind {}".format(cl)
-                        if numactl_ok.get(r["node"]):
-                            launch_prefix = numactl_launch_prefix(membind_mode, nn, cl) + " "
-                    rcmd = _pipeline_reader_launch_cmd(
-                        launch_prefix, remote_runner, merged_log, r["index"],
-                        reader_threads, r["port"], client_timeout_s, reader_op,
-                        numa_arg, nohup_log)
-                    pid = ssh_check_output(rn["ip"], rn, rcmd, dry_run=dry)
-                    reader_pids.append((r, pid))
-                    if not dry and pid:
-                        # ledger: this reader can always be found & killed later
-                        state_append([{
-                            "ip": rn["ip"], "node": r["node"], "port": r["port"],
-                            "fabric_host": rn.get("fabric_ip", rn.get("ip", "")),
-                            "pid": pid.strip(), "label": "reader r{}".format(r["index"]),
-                            # pid 是 run_benchmark_pipeline.sh 的 bash 包装进程（echo $!），
-                            # python client 是其子进程；marker 用于 reap 的防误杀校验
-                            "marker": "run_benchmark_pipeline.sh",
-                            "cfg": cfg_name,
-                            "ts": time.strftime("%Y-%m-%d %H:%M:%S")}])
-                log("[pipeline] launched {} readers, waiting rendezvous"
-                    .format(len(plan["readers"])))
-                # Step 2: etcd barrier — wait for the FULL reader pool to
-                # self-register before any writer starts (readers that fail to
-                # boot surface here as a timeout with the missing list)
-                stage = "rendezvous (readers, {})".format(ds)
-                if not dry:
-                    t0 = time.time()
-                    _pipeline_barrier(cluster, etcd_endpoints,
-                                      "mcbench/{}/readers/".format(run_id),
-                                      len(plan["readers"]), rendezvous_timeout_s,
-                                      "readers", run_id)
-                    log("[pipeline] rendezvous: {}/{} readers registered "
-                        "({:.1f}s)".format(
-                            len(plan["readers"]), len(plan["readers"]),
-                            time.time() - t0))
-                # Step 3: start all writers in parallel (one invocation per writer; the
-                # explicit --client-id in EXTRA overrides the per-invocation default
-                # and gives each writer a globally unique id). ALL writers run the
-                # warmup phase so every writer's store/notify connections are warmed.
-                if matrix and not dry and prof_core and profile_sess is None:
-                    # per_stage trigger: profiling starts at the measurement window
-                    try:
-                        profile_sess = prof_core.start_profiling(
-                            cluster, matrix,
-                            _profiling_targets(cluster, matrix,
-                                               involved_nodes, ts, cfg_name,
-                                               dry),
-                            cfg_name,
-                            remote_profiling_dir(remote_log_dir, cfg_name),
-                            service_targets=_spdiag_service_targets(cluster, matrix))
-                    except Exception as exc:
-                        log("[WARN] [profile] start failed: {}".format(exc))
-                stage = "launch writers ({})".format(ds)
-                for w in plan["writers"]:
-                    wn = get_node(cluster, w["node"])
-                    merged_log = "{}.writer_{}_w{}.log".format(
-                        _pod_base(base_noext, wn), w["node"], w["gid"])
-                    nohup_log = merged_log.replace(".log", ".nohup")
-                    numa_arg = ""
-                    launch_prefix = ""
-                    if (cpu_shard > 0 or numa_bind) and not dry \
-                            and not is_k8s_node(wn):
-                        nn = numa_counter[w["node"]] % numa_node_count[w["node"]]
-                        numa_counter[w["node"]] += 1
-                        idx = shard_ordinal(w["node"], nn) if cpu_shard > 0 else 0
-                        cl = numa_binding_spec(numa_topo[w["node"]][nn],
-                                               node_exclude(cluster, wn),
-                                               cpu_shard, idx)
-                        numa_arg = "--cpu-bind {}".format(cl)
-                        if numactl_ok.get(w["node"]):
-                            launch_prefix = numactl_launch_prefix(membind_mode, nn, cl) + " "
-                    wcmd = _pipeline_writer_launch_cmd(
-                        launch_prefix, remote_runner, merged_log, w["gid"],
-                        w["port"], warmup, writer_op, kc_arg, numa_arg,
-                        nohup_log)
-                    pid = ssh_check_output(wn["ip"], wn, wcmd, dry_run=dry)
-                    writer_pids.append((w, pid))
-                    if not dry and pid:
-                        state_append([{
-                            "ip": wn["ip"], "node": w["node"], "port": w["port"],
-                            "fabric_host": wn.get("fabric_ip", wn.get("ip", "")),
-                            "pid": pid.strip(), "label": "writer w{}".format(w["gid"]),
-                            "marker": "run_benchmark_pipeline.sh",
-                            "cfg": cfg_name,
-                            "ts": time.strftime("%Y-%m-%d %H:%M:%S")}])
-                log("[pipeline] launched {} writers, waiting rendezvous"
-                    .format(len(plan["writers"])))
-                # Step 4: etcd barrier — every writer registered (= reader list
-                # pulled from etcd + HTTP /start server bound), then TRIGGER the
-                # run: POST /start to each writer (k8s: direct pod IP; ssh:
-                # loopback curl on the writer's node). All writers enter their
-                # warmup + measured phases only after this synchronized start.
-                stage = "rendezvous (writers, {})".format(ds)
-                if not dry:
-                    t0 = time.time()
-                    _pipeline_barrier(cluster, etcd_endpoints,
-                                      "mcbench/{}/writers/".format(run_id),
-                                      len(plan["writers"]), rendezvous_timeout_s,
-                                      "writers", run_id)
-                    log("[pipeline] rendezvous: {}/{} writers registered "
-                        "({:.1f}s)".format(
-                            len(plan["writers"]), len(plan["writers"]),
-                            time.time() - t0))
-                    # Cross-child rank+recall /start alignment (see the dual
-                    # branch above for rationale).
-                    stage = "/start ({})".format(ds)
-                    _parallel_start_barrier(args)
-                    _items = [(get_node(cluster, w["node"]), w["port"], "",
-                               "writer w{}".format(w["gid"]))
-                              for w in plan["writers"]]
-                    _res = _pipeline_http_parallel(cluster, _items, "/start")
-                    _fail = [r for r in _res if not r[1]]
-                    if _fail:
-                        raise RuntimeError(
-                            "pipeline trigger failed for {}/{} writers: {} "
-                            "({})".format(len(_fail), len(_items),
-                                          _fail[0][0], _fail[0][2]))
-                    log("[pipeline] /start sent to {} writers "
-                        "(parallel x{})".format(
-                            len(_items), min(_PIPELINE_PARALLEL,
-                                             len(_items))))
-                # Step 5: wait for all writers to finish (warmup + measured run)
-                stage = "measurement ({})".format(ds)
-                log_phase("测量", level=2)
-                warmup_duration = float(cfg.get("warmup", {}).get("duration", 0) or 0)
-                duration = float(cfg.get("duration", 30))
-                _wt0, _wex = time.time(), 0
-                _hb = (_Heartbeat("pipeline", _pl_total, hb_interval)
-                       if hb_interval else None)
-                for w, pid in writer_pids:
-                    if not dry and pid:
-                        exited = wait_process_exit(
-                            cluster, w["node"], pid,
-                            "writer w{}".format(w["gid"]),
-                            client_timeout_s, dry_run=dry,
-                            expected_s=warmup_duration + duration,
-                            marker=_PIPELINE_PID_MARKER, heartbeat=_hb)
-                        if exited:
-                            _wex += 1
-                            _check_exitrc(
-                                cluster, w["node"],
-                                "{}.writer_{}_w{}.log.exitrc".format(
-                                    _pod_base(base_noext,
-                                              get_node(cluster, w["node"])),
-                                    w["node"], w["gid"]),
-                                "writer w{}".format(w["gid"]))
-                if not dry:
-                    log("writers exited: {}/{} ({:.1f}s)".format(
-                        _wex, len(writer_pids), time.time() - _wt0))
-                stage = "collect (writers, {})".format(ds)
-                log_phase("收集 (writers)", level=2)
-                _groups = [(get_node(cluster, w["node"]),
-                            [("{}.writer_{}_w{}.log".format(
-                                _pod_base(base_noext, get_node(cluster, w["node"])),
-                                w["node"], w["gid"]), "writer"),
-                             ("{}.writer_{}_w{}.glog".format(
-                                _pod_base(base_noext, get_node(cluster, w["node"])),
-                                w["node"], w["gid"]), "writer")],
-                            "writer w{}".format(w["gid"]),
-                            w["node"])
-                           for w in plan["writers"]]
-                _nb = _map_and_pull_logs(
-                    cluster, _groups, local_log_dir, dry, globals_cfg,
-                    remote_scripts,
-                    pull_raw=bool(getattr(args, "pull_raw_logs", False)
-                                  or getattr(args, "png", False)),
-                    size=ds)
-                _log_node_volumes(_nb, cfg_name)
-                log("logs: {} writers / {} pods processed".format(
-                    len(_groups), len(_groups)))
-                # Step 6: shutdown readers via their /shutdown endpoint (k8s:
-                # direct pod IP; ssh: loopback curl on the reader's node) and
-                # wait for their final logs
-                _pid_by_obj = {id(e): (pid or "").strip()
-                               for e, pid in reader_pids}
-                _items = [(get_node(cluster, r["node"]), r["port"],
-                           _pid_by_obj.get(id(r), ""),
-                           "reader r{}".format(r["index"]))
-                          for r in plan["readers"]]
-                for _what, _ok, _err in _pipeline_http_parallel(
-                        cluster, _items, "/shutdown", dry=dry):
-                    if not _ok:
-                        log("[WARN] {} shutdown: {}".format(_what, _err))
-                _rt0, _rex = time.time(), 0
-                for r, pid in reader_pids:
-                    if not dry and pid:
-                        exited = wait_process_exit(
-                            cluster, r["node"], pid,
-                            "reader r{} (port {})".format(r["index"], r["port"]),
-                            60, dry_run=dry, expected_s=60,
-                            marker=_PIPELINE_PID_MARKER)
-                        if exited:
-                            _rex += 1
-                            _check_exitrc(
-                                cluster, r["node"],
-                                "{}.reader_{}_r{}_p{}.log.exitrc".format(
-                                    _pod_base(base_noext,
-                                              get_node(cluster, r["node"])),
-                                    r["node"], r["index"], r["port"]),
-                                "reader r{}".format(r["index"]))
-                if not dry:
-                    log("readers exited: {}/{} ({:.1f}s)".format(
-                        _rex, len(reader_pids), time.time() - _rt0))
-                stage = "collect (readers, {})".format(ds)
-                log_phase("收集 (readers)", level=2)
-                _groups = [(get_node(cluster, r["node"]),
-                            [("{}.reader_{}_r{}_p{}.log".format(
-                                _pod_base(base_noext, get_node(cluster, r["node"])),
-                                r["node"], r["index"], r["port"]), "reader"),
-                             ("{}.reader_{}_r{}_p{}.glog".format(
-                                _pod_base(base_noext, get_node(cluster, r["node"])),
-                                r["node"], r["index"], r["port"]), "reader")],
-                            "reader r{}".format(r["index"]),
-                            r["node"])
-                           for r in plan["readers"]]
-                _nb = _map_and_pull_logs(
-                    cluster, _groups, local_log_dir, dry, globals_cfg,
-                    remote_scripts,
-                    pull_raw=bool(getattr(args, "pull_raw_logs", False)
-                                  or getattr(args, "png", False)),
-                    size=ds)
-                _log_node_volumes(_nb, cfg_name)
-                log("logs: {} readers / {} pods processed".format(
-                    len(_groups), len(_groups)))
+            # Step 1: start all readers (one process per reader). Each reader
+            # binds its HTTP /notify server and SELF-REGISTERS into etcd
+            # (host=POD_IP/SETUP_FABRIC_IP, port, node); no peer addresses
+            # are injected by the orchestrator anymore. Log names carry the
+            # node segment: per-node port numbering (9201+i) is no longer
+            # globally unique once several nodes each run x readers.
+            stage = "launch readers ({})".format(ds)
+            for r in plan["readers"]:
+                rn = get_node(cluster, r["node"])
+                merged_log = "{}.reader_{}_r{}_p{}.log".format(
+                    _pod_base(base_noext, rn), r["node"], r["index"], r["port"])
+                nohup_log = merged_log.replace(".log", ".nohup")
+                numa_arg = ""
+                launch_prefix = ""
+                if (cpu_shard > 0 or numa_bind) and not dry \
+                        and not is_k8s_node(rn):
+                    # round-robin over NUMA nodes; with cpu_shard the
+                    # per-(node,numa) ordinal picks a consecutive slice
+                    nn = numa_counter[r["node"]] % numa_node_count[r["node"]]
+                    numa_counter[r["node"]] += 1
+                    idx = shard_ordinal(r["node"], nn) if cpu_shard > 0 else 0
+                    cl = numa_binding_spec(numa_topo[r["node"]][nn],
+                                           node_exclude(cluster, rn),
+                                           cpu_shard, idx)
+                    numa_arg = "--cpu-bind {}".format(cl)
+                    if numactl_ok.get(r["node"]):
+                        launch_prefix = numactl_launch_prefix(membind_mode, nn, cl) + " "
+                rcmd = _pipeline_reader_launch_cmd(
+                    launch_prefix, remote_runner, merged_log, r["index"],
+                    reader_threads, r["port"], client_timeout_s, reader_op,
+                    numa_arg, nohup_log)
+                pid = ssh_check_output(rn["ip"], rn, rcmd, dry_run=dry)
+                reader_pids.append((r, pid))
+                if not dry and pid:
+                    # ledger: this reader can always be found & killed later
+                    state_append([{
+                        "ip": rn["ip"], "node": r["node"], "port": r["port"],
+                        "fabric_host": rn.get("fabric_ip", rn.get("ip", "")),
+                        "pid": pid.strip(), "label": "reader r{}".format(r["index"]),
+                        # pid 是 run_benchmark_pipeline.sh 的 bash 包装进程（echo $!），
+                        # python client 是其子进程；marker 用于 reap 的防误杀校验
+                        "marker": "run_benchmark_pipeline.sh",
+                        "cfg": cfg_name,
+                        "ts": time.strftime("%Y-%m-%d %H:%M:%S")}])
+            log("[pipeline] launched {} readers, waiting rendezvous"
+                .format(len(plan["readers"])))
+            # Step 2: etcd barrier — wait for the FULL reader pool to
+            # self-register before any writer starts (readers that fail to
+            # boot surface here as a timeout with the missing list)
+            stage = "rendezvous (readers, {})".format(ds)
+            if not dry:
+                t0 = time.time()
+                _pipeline_barrier(cluster, etcd_endpoints,
+                                  "mcbench/{}/readers/".format(run_id),
+                                  len(plan["readers"]), rendezvous_timeout_s,
+                                  "readers", run_id)
+                log("[pipeline] rendezvous: {}/{} readers registered "
+                    "({:.1f}s)".format(
+                        len(plan["readers"]), len(plan["readers"]),
+                        time.time() - t0))
+            # Step 3: start all writers in parallel (one invocation per writer; the
+            # explicit --client-id in EXTRA overrides the per-invocation default
+            # and gives each writer a globally unique id). ALL writers run the
+            # warmup phase so every writer's store/notify connections are warmed.
+            if matrix and not dry and prof_core and profile_sess is None:
+                # per_stage trigger: profiling starts at the measurement window
+                try:
+                    profile_sess = prof_core.start_profiling(
+                        cluster, matrix,
+                        _profiling_targets(cluster, matrix,
+                                           involved_nodes, ts, cfg_name,
+                                           dry),
+                        cfg_name,
+                        remote_profiling_dir(remote_log_dir, cfg_name),
+                        service_targets=_spdiag_service_targets(cluster, matrix))
+                except Exception as exc:
+                    log("[WARN] [profile] start failed: {}".format(exc))
+            stage = "launch writers ({})".format(ds)
+            for w in plan["writers"]:
+                wn = get_node(cluster, w["node"])
+                merged_log = "{}.writer_{}_w{}.log".format(
+                    _pod_base(base_noext, wn), w["node"], w["gid"])
+                nohup_log = merged_log.replace(".log", ".nohup")
+                numa_arg = ""
+                launch_prefix = ""
+                if (cpu_shard > 0 or numa_bind) and not dry \
+                        and not is_k8s_node(wn):
+                    nn = numa_counter[w["node"]] % numa_node_count[w["node"]]
+                    numa_counter[w["node"]] += 1
+                    idx = shard_ordinal(w["node"], nn) if cpu_shard > 0 else 0
+                    cl = numa_binding_spec(numa_topo[w["node"]][nn],
+                                           node_exclude(cluster, wn),
+                                           cpu_shard, idx)
+                    numa_arg = "--cpu-bind {}".format(cl)
+                    if numactl_ok.get(w["node"]):
+                        launch_prefix = numactl_launch_prefix(membind_mode, nn, cl) + " "
+                wcmd = _pipeline_writer_launch_cmd(
+                    launch_prefix, remote_runner, merged_log, w["gid"],
+                    w["port"], warmup, writer_op, kc_arg, numa_arg,
+                    nohup_log)
+                pid = ssh_check_output(wn["ip"], wn, wcmd, dry_run=dry)
+                writer_pids.append((w, pid))
+                if not dry and pid:
+                    state_append([{
+                        "ip": wn["ip"], "node": w["node"], "port": w["port"],
+                        "fabric_host": wn.get("fabric_ip", wn.get("ip", "")),
+                        "pid": pid.strip(), "label": "writer w{}".format(w["gid"]),
+                        "marker": "run_benchmark_pipeline.sh",
+                        "cfg": cfg_name,
+                        "ts": time.strftime("%Y-%m-%d %H:%M:%S")}])
+            log("[pipeline] launched {} writers, waiting rendezvous"
+                .format(len(plan["writers"])))
+            # Step 4: etcd barrier — every writer registered (= reader list
+            # pulled from etcd + HTTP /start server bound), then TRIGGER the
+            # run: POST /start to each writer (k8s: direct pod IP; ssh:
+            # loopback curl on the writer's node). All writers enter their
+            # warmup + measured phases only after this synchronized start.
+            stage = "rendezvous (writers, {})".format(ds)
+            if not dry:
+                t0 = time.time()
+                _pipeline_barrier(cluster, etcd_endpoints,
+                                  "mcbench/{}/writers/".format(run_id),
+                                  len(plan["writers"]), rendezvous_timeout_s,
+                                  "writers", run_id)
+                log("[pipeline] rendezvous: {}/{} writers registered "
+                    "({:.1f}s)".format(
+                        len(plan["writers"]), len(plan["writers"]),
+                        time.time() - t0))
+                # Cross-child rank+recall /start alignment.
+                stage = "/start ({})".format(ds)
+                _parallel_start_barrier(args)
+                _items = [(get_node(cluster, w["node"]), w["port"], "",
+                           "writer w{}".format(w["gid"]))
+                          for w in plan["writers"]]
+                _res = _pipeline_http_parallel(cluster, _items, "/start")
+                _fail = [r for r in _res if not r[1]]
+                if _fail:
+                    raise RuntimeError(
+                        "pipeline trigger failed for {}/{} writers: {} "
+                        "({})".format(len(_fail), len(_items),
+                                      _fail[0][0], _fail[0][2]))
+                log("[pipeline] /start sent to {} writers "
+                    "(parallel x{})".format(
+                        len(_items), min(_PIPELINE_PARALLEL,
+                                         len(_items))))
+            # Step 5: wait for all writers to finish (warmup + measured run)
+            stage = "measurement ({})".format(ds)
+            log_phase("测量", level=2)
+            warmup_duration = float(cfg.get("warmup", {}).get("duration", 0) or 0)
+            duration = float(cfg.get("duration", 30))
+            _wt0, _wex = time.time(), 0
+            _hb = (_Heartbeat("pipeline", _pl_total, hb_interval)
+                   if hb_interval else None)
+            for w, pid in writer_pids:
+                if not dry and pid:
+                    exited = wait_process_exit(
+                        cluster, w["node"], pid,
+                        "writer w{}".format(w["gid"]),
+                        client_timeout_s, dry_run=dry,
+                        expected_s=warmup_duration + duration,
+                        marker=_PIPELINE_PID_MARKER, heartbeat=_hb)
+                    if exited:
+                        _wex += 1
+                        _check_exitrc(
+                            cluster, w["node"],
+                            "{}.writer_{}_w{}.log.exitrc".format(
+                                _pod_base(base_noext,
+                                          get_node(cluster, w["node"])),
+                                w["node"], w["gid"]),
+                            "writer w{}".format(w["gid"]))
+            if not dry:
+                log("writers exited: {}/{} ({:.1f}s)".format(
+                    _wex, len(writer_pids), time.time() - _wt0))
+            stage = "collect (writers, {})".format(ds)
+            log_phase("收集 (writers)", level=2)
+            _groups = [(get_node(cluster, w["node"]),
+                        [("{}.writer_{}_w{}.log".format(
+                            _pod_base(base_noext, get_node(cluster, w["node"])),
+                            w["node"], w["gid"]), "writer"),
+                         ("{}.writer_{}_w{}.glog".format(
+                            _pod_base(base_noext, get_node(cluster, w["node"])),
+                            w["node"], w["gid"]), "writer")],
+                        "writer w{}".format(w["gid"]),
+                        w["node"])
+                       for w in plan["writers"]]
+            _nb = _map_and_pull_logs(
+                cluster, _groups, local_log_dir, dry, globals_cfg,
+                remote_scripts,
+                pull_raw=bool(getattr(args, "pull_raw_logs", False)
+                              or getattr(args, "png", False)),
+                size=ds)
+            _log_node_volumes(_nb, cfg_name)
+            log("logs: {} writers / {} pods processed".format(
+                len(_groups), len(_groups)))
+            # Step 6: shutdown readers via their /shutdown endpoint (k8s:
+            # direct pod IP; ssh: loopback curl on the reader's node) and
+            # wait for their final logs
+            _pid_by_obj = {id(e): (pid or "").strip()
+                           for e, pid in reader_pids}
+            _items = [(get_node(cluster, r["node"]), r["port"],
+                       _pid_by_obj.get(id(r), ""),
+                       "reader r{}".format(r["index"]))
+                      for r in plan["readers"]]
+            for _what, _ok, _err in _pipeline_http_parallel(
+                    cluster, _items, "/shutdown", dry=dry):
+                if not _ok:
+                    log("[WARN] {} shutdown: {}".format(_what, _err))
+            _rt0, _rex = time.time(), 0
+            for r, pid in reader_pids:
+                if not dry and pid:
+                    exited = wait_process_exit(
+                        cluster, r["node"], pid,
+                        "reader r{} (port {})".format(r["index"], r["port"]),
+                        60, dry_run=dry, expected_s=60,
+                        marker=_PIPELINE_PID_MARKER)
+                    if exited:
+                        _rex += 1
+                        _check_exitrc(
+                            cluster, r["node"],
+                            "{}.reader_{}_r{}_p{}.log.exitrc".format(
+                                _pod_base(base_noext,
+                                          get_node(cluster, r["node"])),
+                                r["node"], r["index"], r["port"]),
+                            "reader r{}".format(r["index"]))
+            if not dry:
+                log("readers exited: {}/{} ({:.1f}s)".format(
+                    _rex, len(reader_pids), time.time() - _rt0))
+            stage = "collect (readers, {})".format(ds)
+            log_phase("收集 (readers)", level=2)
+            _groups = [(get_node(cluster, r["node"]),
+                        [("{}.reader_{}_r{}_p{}.log".format(
+                            _pod_base(base_noext, get_node(cluster, r["node"])),
+                            r["node"], r["index"], r["port"]), "reader"),
+                         ("{}.reader_{}_r{}_p{}.glog".format(
+                            _pod_base(base_noext, get_node(cluster, r["node"])),
+                            r["node"], r["index"], r["port"]), "reader")],
+                        "reader r{}".format(r["index"]),
+                        r["node"])
+                       for r in plan["readers"]]
+            _nb = _map_and_pull_logs(
+                cluster, _groups, local_log_dir, dry, globals_cfg,
+                remote_scripts,
+                pull_raw=bool(getattr(args, "pull_raw_logs", False)
+                              or getattr(args, "png", False)),
+                size=ds)
+            _log_node_volumes(_nb, cfg_name)
+            log("logs: {} readers / {} pods processed".format(
+                len(_groups), len(_groups)))
             # Step 7: remove empty .nohup redirect files (they capture script-level
             # errors only — empty on success). Non-empty ones are kept for diagnostics
             # and pulled back with the rest of the logs.
@@ -6937,26 +6745,18 @@ def run_pipeline_scenario(cluster, globals_cfg, cfg, ts, args):
                 for node_name in involved_nodes:
                     n = get_node(cluster, node_name)
                     nohup_files = []
-                    if plan.get("dual"):
-                        for c in plan["clients"]:
-                            if c["node"] == node_name:
-                                nohup_files.append(
-                                    "{}.dual_{}_c{}_p{}.writer.nohup".format(
-                                        _pod_base(base_noext, n), c["node"],
-                                        c["id"], c["port"]))
-                    else:
-                        for r in plan["readers"]:
-                            if r["node"] == node_name:
-                                nohup_files.append(
-                                    "{}.reader_{}_r{}_p{}.nohup".format(
-                                        _pod_base(base_noext, n), r["node"],
-                                        r["index"], r["port"]))
-                        for w in plan["writers"]:
-                            if w["node"] == node_name:
-                                nohup_files.append(
-                                    "{}.writer_{}_w{}.nohup".format(
-                                        _pod_base(base_noext, n), w["node"],
-                                        w["gid"]))
+                    for r in plan["readers"]:
+                        if r["node"] == node_name:
+                            nohup_files.append(
+                                "{}.reader_{}_r{}_p{}.nohup".format(
+                                    _pod_base(base_noext, n), r["node"],
+                                    r["index"], r["port"]))
+                    for w in plan["writers"]:
+                        if w["node"] == node_name:
+                            nohup_files.append(
+                                "{}.writer_{}_w{}.nohup".format(
+                                    _pod_base(base_noext, n), w["node"],
+                                    w["gid"]))
                     if nohup_files:
                         cleanup_cmd = "for f in {}; do [ -s \"$f\" ] || rm -f \"$f\"; done".format(
                             " ".join(nohup_files))
@@ -6999,8 +6799,7 @@ def run_pipeline_scenario(cluster, globals_cfg, cfg, ts, args):
                 "_report_kwargs": {
                     "nodes": len(involved_nodes),
                     "qps_target": plan["total_qps"],
-                    "launch_mode": ("rank_recall" if plan.get("dual")
-                                    else "single"),
+                    "launch_mode": getattr(args, "launch_mode", None) or "single",
                     "mode": "pipeline"}}
     except Exception as exc:
         # FAIL path: one line names scenario + failing stage + reason, then
@@ -7030,7 +6829,7 @@ def run_pipeline_scenario(cluster, globals_cfg, cfg, ts, args):
                 _generate_reports(cfg, local_log_dir, args, early_stop=True,
                                   nodes=len(involved_nodes),
                                   qps_target=plan["total_qps"],
-                                  launch_mode="rank_recall" if plan.get("dual") else "single",
+                                  launch_mode=getattr(args, "launch_mode", None) or "single",
                                   mode="pipeline")
                 # 复核台账：已死删行、杀不死的保留待下次 reap
                 reap_state_entries(cluster)
@@ -7728,7 +7527,7 @@ def _kvtest_remote_trace_map(cluster, entry, remote_log_dir, remote_scripts,
     n = get_node(cluster, entry["node"])
     pbase = entry["_log_base"]
     role = entry.get("_role")
-    if role in ("dual", "", None):
+    if role in ("", None):
         role = None
     try:
         files, site = _resolve_glog_inputs(
@@ -7943,9 +7742,8 @@ def fail_cleanup_kvtest(cluster, instance_pids, involved_nodes, remote_log_dir,
 
 # kvtest map/reduce: the C++ binary emits request-level samples, so the same
 # map (stats.json) -> reduce (report.py) chain the Python client uses can run
-# on them. A dual instance emits BOTH roles, hence one CSV -> up to two
-# per-role products (a dual kvtest process is the C++ analogue of the Python
-# client's dual role with its writer/reader logs).
+# on them. A split-pod client pod emits one writer + one reader process, hence
+# one CSV -> up to two per-role products.
 KVTEST_WRITE_OPS = frozenset(KVTEST_WRITER_OPS.values())
 KVTEST_READ_OPS = frozenset(KVTEST_READER_OPS.values())
 _KVTEST_SAMPLES_RE = re.compile(
@@ -8153,14 +7951,14 @@ def _kvtest_monitor_matrix(matrix, kv_binary):
 
 def run_kvtest_scenario(cluster, globals_cfg, cfg, ts, args):
     """kvtest orchestration: deploy the C++ mooncake_kvtest instances with
-    either a dual process per client pod, a co-located split writer/reader
-    pair per client pod, or separate writer/reader pods,
+    either a co-located split writer/reader pair per client pod, or separate
+    writer/reader pods,
     then run one full measurement per data_size:
 
       1. per-instance JSON config pushed via base64 (differs per instance:
          instance_id / listen_port / role / per-node QPS split / nodes view)
       2. split/separate readers first, health-gated, then writers (kvtest
-         README rule); dual clients launch together (one process hosts both)
+         README rule); split-pod pairs launch together
       3. after every /health gate passes, POST /start resets metrics and
          releases the paused C++ writer threads; optionally run warmup,
          pause+drain both notification sides, reset, then resume measurement
@@ -8193,8 +7991,7 @@ def run_kvtest_scenario(cluster, globals_cfg, cfg, ts, args):
                 "nodes")
         n_nodes = len(node_names)
         plan = kvtest_plan(cfg, node_count=n_nodes)
-        pool = plan["clients"] if plan.get("dual") else \
-            plan["writers"] + plan["readers"]
+        pool = plan["writers"] + plan["readers"]
         for entry in pool:
             entry["node"] = node_names[entry["slot"]]
     # record the REAL cluster-wide process counts for the CSV
@@ -8203,14 +8000,7 @@ def run_kvtest_scenario(cluster, globals_cfg, cfg, ts, args):
     # ---- validation (fail before any cluster resource is touched) ----
     if plan["notify_count"] < 1:
         raise RuntimeError("kvtest config requires notify_count >= 1")
-    if plan.get("dual"):
-        # a dual instance never notifies itself -> sampling pool is C-1
-        if plan["notify_count"] > len(plan["clients"]) - 1:
-            raise RuntimeError(
-                "notify_count={} exceeds the dual-role sampling pool {} "
-                "(client.count_per_node x N - 1; own reader excluded)".format(
-                    plan["notify_count"], len(plan["clients"]) - 1))
-    elif plan["notify_count"] > len(plan["readers"]):
+    if plan["notify_count"] > len(plan["readers"]):
         raise RuntimeError("notify_count={} exceeds reader count {} "
                            "(reader.count_per_node x N)".format(
                                plan["notify_count"], len(plan["readers"])))
@@ -8372,9 +8162,7 @@ def run_kvtest_scenario(cluster, globals_cfg, cfg, ts, args):
             primary_node_name = (plan["writers"] or plan["readers"])[0]["node"]
             node = get_node(cluster, primary_node_name)
             host = node["ip"]
-            if plan.get("dual"):
-                _total, _extra = len(plan["clients"]), " (dual)"
-            elif plan.get("split_pod"):
+            if plan.get("split_pod"):
                 _total = len(plan["clients"])
                 _extra = " (每 pod 1 writer + 1 reader)"
             else:
@@ -8521,9 +8309,9 @@ def run_kvtest_scenario(cluster, globals_cfg, cfg, ts, args):
                 "local_port_base", 12345) or 12345)
             entry["_lhost_port"] = local_port_base + cnt
             # per-instance integer QPS split of the node's rate
-            if role in ("writer", "dual"):
+            if role == "writer":
                 cpn = int((cfg.get("client", {}) or {}).get("count_per_node", 1)) \
-                    if plan.get("dual") or plan.get("split_pod") else \
+                    if plan.get("split_pod") else \
                     int((cfg.get("writer", {}) or {}).get("count_per_node", 1))
                 entry["_qps"] = _kvtest_split_qps(plan["per_node_qps"], cpn,
                                                   entry["local"])
@@ -8663,49 +8451,33 @@ def run_kvtest_scenario(cluster, globals_cfg, cfg, ts, args):
                         service_targets=_spdiag_service_targets(cluster, matrix))
                 except Exception as exc:
                     log("[WARN] [profile] start failed: {}".format(exc))
-            if plan.get("dual"):
-                stage = "launch dual instances ({})".format(ds)
-                # one process hosts writer+reader: prepare all configs (and
-                # the peer child's remove-keys/setup) BEFORE any process
-                # exists, then fire paused processes. The cross-child barrier
-                # runs after health gates, immediately before /start.
-                for c in plan["clients"]:
-                    _prepare_instance(c, "dual", ds, key_pool, all_instances,
-                                      lhost_counter)
-                _push_instances(plan["clients"])
-                _fire_instances(plan["clients"])
-                stage = "health gate (dual, {})".format(ds)
+            # start_paused keeps writer threads inert until the /start
+            # fan-out below, and a C++ writer only starts sending at
+            # /start (main.cpp /start -> writer->Start) — so the classic
+            # "readers before writers" ordering contract is satisfied
+            # as long as every health gate passes before /start. Default:
+            # prepare+fire both roles in one batch and gate them together
+            # (saves one serial config-push round and one whole gate,
+            # ~35s at recall scale); kvtest.reader_first_launch=true
+            # restores the legacy two-phase stagger.
+            def _prepare_role(role, entries):
+                nonlocal stage
+                stage = "launch {}s ({})".format(role, ds)
+                for e in entries:
+                    _prepare_instance(e, role, ds, key_pool,
+                                      all_instances, lhost_counter)
+                _push_instances(entries)
+
+            def _gate_role(entries, what):
+                nonlocal stage
+                stage = "health gate ({}, {})".format(what, ds)
                 if not dry:
-                    _kvtest_health_gate(cluster, plan["clients"],
-                                        health_timeout_s, "dual instances")
-            else:
-                # start_paused keeps writer threads inert until the /start
-                # fan-out below, and a C++ writer only starts sending at
-                # /start (main.cpp /start -> writer->Start) — so the classic
-                # "readers before writers" ordering contract is satisfied
-                # as long as every health gate passes before /start. Default:
-                # prepare+fire both roles in one batch and gate them together
-                # (saves one serial config-push round and one whole gate,
-                # ~35s at recall scale); kvtest.reader_first_launch=true
-                # restores the legacy two-phase stagger.
-                def _prepare_role(role, entries):
-                    nonlocal stage
-                    stage = "launch {}s ({})".format(role, ds)
-                    for e in entries:
-                        _prepare_instance(e, role, ds, key_pool,
-                                          all_instances, lhost_counter)
-                    _push_instances(entries)
+                    _kvtest_health_gate(cluster, entries,
+                                        health_timeout_s, what)
 
-                def _gate_role(entries, what):
-                    nonlocal stage
-                    stage = "health gate ({}, {})".format(what, ds)
-                    if not dry:
-                        _kvtest_health_gate(cluster, entries,
-                                            health_timeout_s, what)
-
-                _kvtest_launch_split_roles(
-                    plan, _kvtest_split_launch_order(cfg),
-                    _prepare_role, _fire_instances, _gate_role)
+            _kvtest_launch_split_roles(
+                plan, _kvtest_split_launch_order(cfg),
+                _prepare_role, _fire_instances, _gate_role)
             # All processes are healthy but start_paused=true keeps writer
             # threads inert. /start releases the same deployment for warmup
             # (when configured) or directly for measurement.
@@ -9847,7 +9619,7 @@ def write_scenario_csv(local_log_dir, cfg, ts, cfg_path, cluster=None,
                 op = (cfg.get("writer", {}) or {}).get("operation", "")
             else:
                 op = (cfg.get("reader", {}) or {}).get("operation", "")
-            # client_count = 本行角色对应的客户端进程总数（dual 模式写/读
+            # client_count = 本行角色对应的客户端进程总数（split 模式写/读
             # 两侧都等于 N*count_per_node；分离模式各取各自的规划数）。
             # 合并了旧的 writer_count/reader_count 两列——role 列已区分角色。
             # 优先用运行期记录的真实总数（plan here uses node_count=1，不能
@@ -9996,28 +9768,6 @@ def write_scenario_csv(local_log_dir, cfg, ts, cfg_path, cluster=None,
                 if not m:
                     continue
                 reader_files[int(m.group(2))] = (m.group(1), p)
-            # dual-role logs: writer and reader output are SEPARATE files
-            # (*.writer.log / *.reader.log); legacy mixed logs (single
-            # *.log) still parse — role split by op filter
-            dual_writer_files = {}   # id -> (nodename, path)
-            dual_reader_files = {}   # id -> (nodename, path)
-            for p in _glob_log_sources(
-                    local_log_dir, "{}.{}.dual_*.log".format(name, run_name)):
-                base = os.path.basename(p)
-                if base.endswith(".stats.json"):
-                    base = base[:-len(".stats.json")]
-                if ".ylt." in base:
-                    continue
-                m = re.search(r"\.dual_(.+)_c(\d+)_p(\d+)\.(writer|reader)\.log$",
-                              base)
-                if m:
-                    target = (dual_reader_files if m.group(4) == "reader"
-                              else dual_writer_files)
-                    target[int(m.group(2))] = (m.group(1), p)
-                    continue
-                m = re.search(r"\.dual_(.+)_c(\d+)_p(\d+)\.log$", base)
-                if m:
-                    dual_writer_files[int(m.group(2))] = (m.group(1), p)
             for gid in sorted(writer_files):
                 nodename, f = writer_files[gid]
                 agg = parse_benchmark_log(f, op_filter="pipeline_write")
@@ -10051,41 +9801,6 @@ def write_scenario_csv(local_log_dir, cfg, ts, cfg_path, cluster=None,
                 metrics_into(row, agg, ds_bytes, with_queue=True,
                              throughput_mb=busy_throughput_mb(
                                  (f for _n, f in reader_files.values()),
-                                 "pipeline_read", ds_bytes))
-                rows.append(row)
-            # dual-role rows: writer metrics from the writer log, reader
-            # metrics from the reader log (legacy mixed logs fall back)
-            for cid in sorted(dual_writer_files):
-                nodename, f = dual_writer_files[cid]
-                agg = parse_benchmark_log(f, op_filter="pipeline_write")
-                row = base_row("writer", "c{}".format(cid), nodename, ds)
-                metrics_into(row, agg, ds_bytes)
-                rows.append(row)
-            for cid in sorted(dual_reader_files or dual_writer_files):
-                nodename, f = (dual_reader_files.get(cid)
-                               or dual_writer_files[cid])
-                agg = parse_benchmark_log(f, op_filter="pipeline_read")
-                row = base_row("reader", "c{}".format(cid), nodename, ds)
-                metrics_into(row, agg, ds_bytes, with_queue=True)
-                rows.append(row)
-            if dual_writer_files:
-                agg = parse_benchmark_log(
-                    [f for _n, f in dual_writer_files.values()],
-                    op_filter="pipeline_write")
-                row = base_row("writer", "TOTAL", "", ds)
-                metrics_into(row, agg, ds_bytes,
-                             throughput_mb=busy_throughput_mb(
-                                 (f for _n, f in dual_writer_files.values()),
-                                 "pipeline_write", ds_bytes))
-                rows.append(row)
-                reader_src = dual_reader_files or dual_writer_files
-                agg = parse_benchmark_log(
-                    [f for _n, f in reader_src.values()],
-                    op_filter="pipeline_read")
-                row = base_row("reader", "TOTAL", "", ds)
-                metrics_into(row, agg, ds_bytes, with_queue=True,
-                             throughput_mb=busy_throughput_mb(
-                                 (f for _n, f in reader_src.values()),
                                  "pipeline_read", ds_bytes))
                 rows.append(row)
     elif is_kvtest:
