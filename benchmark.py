@@ -65,6 +65,8 @@ import bench_etcd
 
 from moonperf.deployments.base import deployment_for  # noqa: E402
 from moonperf.engines import base as engine_base  # noqa: E402
+from moonperf.engines.kvtest import plan as kvtest_engine_plan  # noqa: E402
+from moonperf.scenarios import base as scenario_base  # noqa: E402
 import moonperf.registry as cell_registry  # noqa: E402
 
 ROOT = os.path.dirname(os.path.abspath(__file__))
@@ -479,35 +481,13 @@ def _kvtest_report_context(cluster, ts, remote_log_dir, is_k8s):
 
 
 def data_size_list(cfg):
-    """Validate and return the scenario's data_size entries.
-
-    ``data_size`` must be a non-empty array of size strings (e.g.
-    ``["8MB"]`` or ``["128KB", "1MB", "4MB", "8MB"]``). Both basic and
-    pipeline scenarios sweep over the entries: one full run per size.
-    """
-    raw = cfg.get("data_size")
-    if not isinstance(raw, list) or not raw:
-        raise RuntimeError(
-            'data_size must be a non-empty array, e.g. ["8MB"] '
-            'or ["128KB", "1MB", "4MB", "8MB"] (got {})'.format(raw))
-    return [str(s) for s in raw]
+    """Validate and return the scenario's data_size entries (shared)."""
+    return scenario_base.data_size_list(cfg)
 
 
 def build_runs(cfg):
-    """Resolve the basic run matrix.
-
-    The matrix is the cross product: every params (num_clients,
-    num_threads) combo runs once per data_size, ordered outer-by-size so
-    the remote value.bin rebuild happens once per size group.
-
-    Returns a list of (num_clients, num_threads, data_size) tuples.
-    """
-    sizes = data_size_list(cfg)
-    params = cfg["params"]
-    combos = [(int(p["num_clients"]), int(p["num_threads"])) for p in params]
-    if not combos:
-        raise RuntimeError("params resolved to an empty run matrix")
-    return [(c, t, ds) for ds in sizes for (c, t) in combos]
+    """basic run matrix (delegates to the scenario module)."""
+    return scenario_base.runs("basic", cfg)
 
 
 _STORE_METRICS = (
@@ -1462,83 +1442,8 @@ def _pipeline_key_budget(globals_cfg, writer_count, ds_bytes, batch_size,
 
 
 def pipeline_plan(cfg, node_count=1):
-    """Derive the writer/reader process plan from a pipeline config.
-
-    Cluster-oriented: both roles start count_per_node processes on EVERY
-    node of the cluster (N = cluster.json nodes on ssh / Ready k8s nodes),
-    so:
-      writer total = writer.count_per_node * N
-      reader pool = reader.count_per_node * N
-    ("1w*xr" is simply writer.count_per_node=1 + notify_count=x.)
-
-    Port bases are configurable per role — writer.port_base (default 9101,
-    the writer HTTP /start port) and reader.port_base (default 9201, the
-    reader HTTP /notify port). Ports number PER NODE: the i-th process of
-    a node gets port_base + i (k8s pods all use port_base itself — every
-    pod has its own network namespace).
-
-    Per-node write QPS = base_qps * qps_multiple. It is split evenly across
-    the writers on that node, and cluster total is per-node QPS
-    times N. Writers get global gids 1..W and readers global indices 0..R-1
-    in node order. The plan carries the node SLOT; the caller materializes
-    concrete node names (ssh cluster nodes / k8s pod names) into entry["node"].
-    The reader pool must cover notify_count.
-
-    The legacy writer/reader client_nodes lists are gone — the benchmark
-    faces the whole cluster, not per-role node assignments.
-    """
-    writer_cfg = cfg.get("writer", {}) or {}
-    reader_cfg = cfg.get("reader", {}) or {}
-    client_cfg = cfg.get("client", {}) or {}
-    if client_cfg:
-        raise RuntimeError(
-            "pipeline 不再支持 client 块（dual 模式已移除，Q29）：改用 "
-            "writer/reader 的 count_per_node/port_base（split 是唯一拓扑）")
-    w_cpn = int(writer_cfg.get("count_per_node", 1))
-    r_cpn = int(reader_cfg.get("count_per_node", 1))
-    w_base = int(writer_cfg.get("port_base", 9101))
-    r_base = int(reader_cfg.get("port_base", 9201))
-    # ---- qps is PER-NODE: base_qps (x qps_multiple) is the rate ONE node
-    # sustains; every client of that node shares it equally. Cluster total
-    # = per_node x N. ----
-    base_qps = float(cfg.get("base_qps", 0))
-    qps_multiple = float(cfg.get("qps_multiple", 1))
-    per_node_qps = base_qps * qps_multiple
-    total_qps = per_node_qps * node_count
-    notify_async = writer_cfg.get("notify_async", False)
-    if not isinstance(notify_async, bool):
-        raise RuntimeError("writer.notify_async must be a JSON boolean")
-    notify_max_inflight = int(writer_cfg.get("notify_max_inflight", 256))
-    if notify_max_inflight < 1:
-        raise RuntimeError("writer.notify_max_inflight must be >= 1")
-    notify_queue_size = int(writer_cfg.get("notify_queue_size", notify_max_inflight))
-    if notify_queue_size < 1:
-        raise RuntimeError("writer.notify_queue_size must be >= 1")
-    writers = []
-    readers = []
-    for slot in range(node_count):
-        for local in range(w_cpn):
-            writers.append({"gid": len(writers) + 1, "slot": slot,
-                            "local": local, "port": w_base + local})
-        for local in range(r_cpn):
-            readers.append({"index": len(readers), "slot": slot,
-                            "local": local, "port": r_base + local})
-    per_writer_qps = (per_node_qps / w_cpn) if w_cpn else per_node_qps
-    return {
-        "writers": writers,
-        "readers": readers,
-        "total_qps": total_qps,
-        "per_node_qps": per_node_qps,
-        "per_writer_qps": per_writer_qps,
-        "notify_count": int(cfg.get("notify_count", 1)),
-        "notify_threads": int(writer_cfg.get("notify_threads", 1)),
-        "notify_async": notify_async,
-        "notify_max_inflight": notify_max_inflight,
-        "notify_queue_size": notify_queue_size,
-        "reader_threads": int(reader_cfg.get("num_threads", 1)),
-        "writer_port_base": w_base,
-        "reader_port_base": r_base,
-    }
+    """pipeline process plan (delegates to the scenario module)."""
+    return scenario_base.plan("pipeline", cfg, node_count)
 
 
 # --------------------------------------------------------------------------
@@ -1605,81 +1510,11 @@ _KVTEST_PID_MARKER = "run_kvtest.sh"
 
 
 def kvtest_plan(cfg, node_count=1):
-    """Build the kvtest process plan on top of the pipeline topology.
-
-    A ``client`` block always means one writer + one reader PROCESS per client
-    pod (split).  ``client.process_mode`` is a removed knob — presence is only
-    warned about.
-
-    Without a ``client`` block, writer and reader processes remain separately
-    deployed as in pipeline mode (separate).
-
-    kvtest namespaces keys and notify senders by ``instance_id``, so every
-    actual process gets a cluster-global id: writers take 0..W-1 and readers
-    continue at W.
-    """
-    client_cfg = cfg.get("client", {}) or {}
+    """kvtest process plan: pipeline load plan + engine-side split adaptation."""
     base_cfg = dict(cfg)
     base_cfg.pop("client", None)
-    plan = pipeline_plan(base_cfg, node_count=node_count)
-    writer_cfg = cfg.get("writer", {}) or {}
-    reader_cfg = cfg.get("reader", {}) or {}
-    plan["writer_threads"] = max(1, int(writer_cfg.get("num_threads", 1) or 1))
-    if client_cfg:
-        if "process_mode" in client_cfg:
-            log("[WARN] kvtest client.process_mode 已删除（固定 split，"
-                "同 pod 内 writer/reader 两个进程）；忽略配置值 {}"
-                .format(client_cfg.get("process_mode")))
-        writer_base = int(writer_cfg.get("port_base", 9101))
-        reader_base = int(reader_cfg.get("port_base", 9201))
-        if writer_base == reader_base:
-            raise RuntimeError(
-                "kvtest split requires different writer.port_base "
-                "and reader.port_base")
-        c_cpn = int(client_cfg.get("count_per_node", 1))
-        c_base = int(client_cfg.get("port_base", 9301))
-        clients = []
-        for slot in range(node_count):
-            for local in range(c_cpn):
-                clients.append({"id": len(clients), "slot": slot,
-                                "local": local, "port": c_base + local})
-        writers = []
-        readers = []
-        for index, client in enumerate(clients):
-            writer = dict(client)
-            writer.update({
-                "iid": index,
-                "pair_index": index,
-                "port": writer_base + client["local"],
-            })
-            reader = dict(client)
-            reader.update({
-                "iid": len(clients) + index,
-                "pair_index": index,
-                "port": reader_base + client["local"],
-            })
-            writers.append(writer)
-            readers.append(reader)
-        per_client_qps = (plan["per_node_qps"] / c_cpn) if c_cpn \
-            else plan["per_node_qps"]
-        plan.update({
-            "split_pod": True,
-            "process_mode": "split",
-            "clients": clients,
-            "writers": writers,
-            "readers": readers,
-            "per_writer_qps": per_client_qps,
-            "writer_port_base": writer_base,
-            "reader_port_base": reader_base,
-        })
-    else:
-        plan["process_mode"] = "separate"
-        base = len(plan["writers"])
-        for i, w in enumerate(plan["writers"]):
-            w["iid"] = i
-        for r in plan["readers"]:
-            r["iid"] = base + r["index"]
-    return plan
+    plan = pipeline_plan(base_cfg, node_count)
+    return kvtest_engine_plan.adapt_plan(cfg, plan, node_count)
 
 
 def _kvtest_split_qps(per_node_qps, cpn, local):
@@ -3401,47 +3236,19 @@ def _build_report_params(cfg, meta, nodes=0):
     return out
 
 
-_UNIT_COMBO_RE = re.compile(r"benchmark_c(\d+)_t(\d+)")
-
-
 def _unit_of(path, mode):
-    """(key, dir_name, label, c, t, size) for one stats/trace file.
+    """Report unit for one stats/trace file (delegates to the scenario).
 
-    basic: 单元 = (c, t, data_size) —— 目录 c{c}_t{t}_{size}
-    pipeline: 单元 = data_size（pipeline 的 c1_t{N} 里 t 是 reader_threads，
-    不是 combo，绝不能当 combo 解析）—— 目录 {size}
-    解析失败（旧命名）退化为一个 "all" 单元。
-    """
-    base = os.path.basename(str(path))
-    size = None
-    m = _LOG_SIZE_RE.search(base)
-    if m:
-        size = (m.group(1) + m.group(2)).upper()
-    mc = _UNIT_COMBO_RE.search(base)
-    c = t = None
-    if mc:
-        c, t = int(mc.group(1)), int(mc.group(2))
-    if mode != "basic" or c is None:
-        sz = size or "all"
-        return (("size", sz), sz, sz, c, t, size)
-    sz = size or "all"
-    return (("basic", c, t, sz),
-            "c{}_t{}_{}".format(c, t, sz),
-            "c{}×t{}{}".format(c, t, " · " + sz if size else ""),
-            c, t, size)
+    Legacy artifacts may still carry mode="kvtest"; their unit shape is the
+    pipeline one (size)."""
+    name = mode if mode in scenario_base.SCENARIO_NAMES else "pipeline"
+    return scenario_base.unit_of(name, path)
 
 
 def _unit_groups(paths, mode):
     """Group file paths by report unit, preserving discovery order."""
-    out = {}
-    for p in paths:
-        key, name, label, c, t, size = _unit_of(p, mode)
-        u = out.get(key)
-        if u is None:
-            u = out[key] = {"paths": [], "name": name, "label": label,
-                            "c": c, "t": t, "size": size}
-        u["paths"].append(p)
-    return out
+    name = mode if mode in scenario_base.SCENARIO_NAMES else "pipeline"
+    return scenario_base.unit_groups(name, paths)
 
 
 def _stats_window(loaded):

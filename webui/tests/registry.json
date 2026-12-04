@@ -7762,6 +7762,21 @@
     "test_dispatch_uses_engine_and_rejects_unsupported_cell"
    ],
    "e2e": []
+  },
+  {
+   "id": "E-466",
+   "module": "benchmark",
+   "desc": "场景轴：moonperf/scenarios 唯一注册表，basic=combo×size / pipeline=writer→reader；benchmark 仅委托",
+   "req": "",
+   "unit": [
+    "test_scenario_registry_exposes_basic_and_pipeline",
+    "test_basic_plan_is_size_outer_combo_inner",
+    "test_pipeline_plan_shape_and_qps",
+    "test_scenario_units_basic_vs_pipeline",
+    "test_unit_groups_share_key_shape",
+    "test_kvtest_plan_builds_on_pipeline_base"
+   ],
+   "e2e": []
   }
  ]
 }
