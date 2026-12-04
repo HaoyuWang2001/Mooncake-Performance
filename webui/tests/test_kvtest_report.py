@@ -151,7 +151,8 @@ def _partial(d, prods, ds="8MB"):
     out = os.path.join(d, "report", ds, "partial.json.gz")
     mod.run({"dir": d, "out": out, "ds": ds,
              "meta": {"config": "kvtest_demo", "mode": "pipeline",
-                      "engine": "kvtest", "unit": ds,
+                      "scenario": "pipeline", "engine": "kvtest",
+                      "deploy": "ssh", "unit": ds,
                       "run_id": "20260101-0001",
                       "host_log_root": "/var/lib/mooncake-bench"},
              "instances": instances})

@@ -1,6 +1,6 @@
 {
  "benchmark.py": {
-  "kvtest": 377,
+  "kvtest": 378,
   "pipeline": 281,
   "basic": 84,
   "k8s": 504,
@@ -22,14 +22,14 @@
   "dual": 2
  },
  "scripts/report.py": {
-  "kvtest": 31,
-  "pipeline": 31,
-  "basic": 21,
-  "k8s": 3,
+  "kvtest": 32,
+  "pipeline": 32,
+  "basic": 22,
+  "k8s": 4,
   "pod": 69,
-  "ssh": 4,
-  "engine": 10,
-  "scenario": 27,
+  "ssh": 5,
+  "engine": 12,
+  "scenario": 29,
   "dual": 42
  },
  "scripts/logstats.py": {

@@ -365,5 +365,6 @@ def test_meta_base_carries_warmup_s():
     cfg = {"_kvtest_warmup_duration": 5.0}
     meta = bm._kvtest_report_meta_base(
         cfg, __import__("types").SimpleNamespace(
-            cluster="c", global_cfg="g", profile="p"), "cfg", "8MB")
+            cluster="c", global_cfg="g", profile="p", deploy="ssh"),
+        "cfg", "8MB")
     assert meta["warmup_s"] == 5.0

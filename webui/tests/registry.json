@@ -7833,6 +7833,19 @@
     "test_new_meta_shape_is_authoritative"
    ],
    "e2e": []
+  },
+  {
+   "id": "E-473",
+   "module": "report",
+   "desc": "D 层产物身份契约：partial/reduced/单元 meta 必须带 scenario/engine/deploy",
+   "req": "",
+   "unit": [
+    "test_canonical_meta_requires_three_axes",
+    "test_finalize_rejects_meta_without_identity",
+    "test_finalize_accepts_canonical_meta",
+    "test_kvtest_meta_base_has_identity"
+   ],
+   "e2e": []
   }
  ]
 }

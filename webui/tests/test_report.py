@@ -2936,6 +2936,7 @@ def test_report_started_time_uses_data_timestamp(tmp_path, fake_sketch):
         cluster = ""
         global_cfg = ""
         profile = ""
+        deploy = "ssh"
         dry_run = False
 
     written = bm._generate_report_units({}, str(logs), A(), mode="pipeline")
