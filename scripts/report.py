@@ -1374,6 +1374,26 @@ def _volume_block(blk, traces):
     return out
 
 
+def canonical_meta(meta, where="artifact"):
+    """Validate the canonical artifact identity (D-layer contract).
+
+    Every partial/reduced/unit-meta product must name all three axes; a
+    missing axis is an explicit error here, not a later rendering surprise.
+    """
+    m = dict(meta or {})
+    missing = []
+    if m.get("scenario") not in ("basic", "pipeline"):
+        missing.append("scenario")
+    if m.get("engine") not in ("python", "kvtest"):
+        missing.append("engine")
+    if m.get("deploy") not in ("k8s", "ssh"):
+        missing.append("deploy")
+    if missing:
+        raise ValueError("{}: artifact meta missing/invalid: {}".format(
+            where, ", ".join(missing)))
+    return m
+
+
 def _scenario_of(meta):
     """Report format: basic | pipeline (legacy name "scenario").
 

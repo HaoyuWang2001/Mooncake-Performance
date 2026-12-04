@@ -38,7 +38,7 @@ def test_pod_path_to_site_passthrough():
 
 def test_meta_base_merges_context():
     args = SimpleNamespace(cluster="c.json", global_cfg="g.json",
-                           profile="p.json")
+                           profile="p.json", deploy="ssh")
     meta = bm._kvtest_report_meta_base({}, args, "cfg", "8KB", context={
         "run_id": "20261126-1141",
         "host_log_root": "/var/lib/mooncake-bench",

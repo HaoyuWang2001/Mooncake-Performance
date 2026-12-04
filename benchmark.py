@@ -3247,7 +3247,10 @@ def _finalize_partial(partial_path, local_log_dir, early_stop=False):
     rp = _report_module()
     with gzip.open(partial_path, "rb") as f:
         data = json.loads(f.read().decode("utf-8"))
-    meta = data.get("meta") or {}
+    meta = rp.canonical_meta(data.get("meta") or {},
+                             "finalize {}".format(os.path.basename(
+                                 os.path.dirname(partial_path))))
+    data["meta"] = meta
     if early_stop:
         meta["early_stop"] = True
     t0, t1 = meta.get("ts_from"), meta.get("ts_to")
@@ -3352,6 +3355,7 @@ def _generate_report_units(cfg, local_log_dir, args, early_stop=False,
             "unit_threads": u["t"],
         }
         meta["params"] = _build_report_params(cfg, meta, nodes=nodes)
+        meta = rp.canonical_meta(meta, "unit meta " + u["name"])
         for _k, _v in (cfg.get("_report_context") or {}).items():
             if _v:
                 meta[_k] = _v
@@ -7012,7 +7016,7 @@ def _kvtest_report_meta_base(cfg, args, cfg_name, ds,
         meta["params"] = _build_report_params(cfg, meta, nodes=nodes)
     except Exception as exc:
         log_detail("[kvtest] controller meta params failed: {}".format(exc))
-    return meta
+    return _report_module().canonical_meta(meta, "kvtest meta " + cfg_name)
 
 
 def _kvtest_gzip_remote_files(cluster, node_name, files):
