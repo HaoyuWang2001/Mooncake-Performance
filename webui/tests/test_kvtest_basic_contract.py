@@ -109,3 +109,40 @@ def test_kvtest_basic_meta_carries_basic_scenario():
         {"scenario": "basic", "protocol": "tcp"}, args, "cfg", "8MB")
     assert meta["scenario"] == "basic" and meta["mode"] == "basic"
     assert meta["engine"] == "kvtest" and meta["deploy"] == "ssh"
+
+
+def test_kvtest_basic_csv_is_per_instance_with_basic_header(tmp_path):
+    import json
+    d = tmp_path
+    unit = d / "report" / "8MB"
+    unit.mkdir(parents=True)
+    pcts = {k: 1.0 for k in ("p50_ms", "p90_ms", "p95_ms", "p99_ms",
+                             "p999_ms", "p9999_ms")}
+    inst = {"total": 10, "success": 9, "failure": 1, "wall_s": 10.0,
+            "bytes": 10 * 1024 * 1024, "avg_ms": 1.0, "min_ms": 0.5,
+            "max_ms": 2.0, "pcts": dict(pcts), "thresholds": {},
+            "notify": {}, "queue": {}}
+    red = {"meta": {"config": "cfg", "scenario": "basic",
+                    "engine": "kvtest", "deploy": "ssh"},
+           "sizes": {"8MB": {"role_summaries": {"writer": dict(pcts)}}},
+           "instances": [
+               dict(inst, role="writer", iid=0, node="n1"),
+               dict(inst, role="writer", iid=1, node="n2")]}
+    (unit / "reduced.json").write_text(json.dumps(red), encoding="utf-8")
+    cfg = {"scenario": "basic", "engine": "kvtest", "operation": "put",
+           "protocol": "tcp", "data_size": ["8MB"], "duration": 10,
+           "batch_size": 1, "base_qps": 100, "qps_multiple": 1,
+           "kvtest": {"key_pool_size": 128},
+           "writer": {"count_per_node": 2, "port_base": 9101,
+                      "num_threads": 4},
+           "_writer_count": 2}
+    rows = bm.write_scenario_csv(str(d), cfg, "ts", "cfg.json",
+                                 result_dir=str(d))
+    assert len(rows) == 2                       # 每实例一行，不含 TOTAL
+    assert rows[0]["num_clients"] == 1
+    assert rows[0]["num_threads"] == 4
+    assert rows[0]["key_count"] == 128
+    assert rows[0]["scenario"] == "basic"
+    assert rows[0]["qps"] == 0.9
+    head = open(str(d / "cfg.csv"), encoding="utf-8").readline().strip()
+    assert head.split(",") == bm.BASIC_CSV_HEADER

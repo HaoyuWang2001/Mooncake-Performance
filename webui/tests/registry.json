@@ -7854,7 +7854,8 @@
     "test_kvtest_basic_plan_matches_benchmark_entrypoint",
     "test_kvtest_plan_routes_basic_to_single_role",
     "test_single_role_k8s_roles_skip_empty_side",
-    "test_kvtest_basic_meta_carries_basic_scenario"
+    "test_kvtest_basic_meta_carries_basic_scenario",
+    "test_kvtest_basic_csv_is_per_instance_with_basic_header"
    ],
    "e2e": []
   }
