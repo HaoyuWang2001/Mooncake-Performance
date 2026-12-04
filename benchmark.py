@@ -5436,8 +5436,12 @@ def _pipeline_k8s_roles(plan):
     ELEMENTS and unpack the role STRING ("too many values to unpack")."""
     if plan.get("split_pod"):
         return (("client", plan["clients"], plan["writer_port_base"]),)
-    return (("reader", plan["readers"], plan["reader_port_base"]),
-            ("writer", plan["writers"], plan["writer_port_base"]))
+    roles = []
+    if plan["readers"]:
+        roles.append(("reader", plan["readers"], plan["reader_port_base"]))
+    if plan["writers"]:
+        roles.append(("writer", plan["writers"], plan["writer_port_base"]))
+    return tuple(roles)
 
 
 def _kvtest_bind_split_pods(plan):
@@ -6996,8 +7000,9 @@ def _kvtest_report_meta_base(cfg, args, cfg_name, ds,
     remote_log_dir / k8s_namespace) so both the controller partial and the
     orchestrator finalize can point at the on-node per-process directories
     (the sidecar no longer exists)."""
+    _scenario = (cfg or {}).get("scenario") or "pipeline"
     meta = {
-        "config": cfg_name, "mode": "pipeline", "scenario": "pipeline",
+        "config": cfg_name, "mode": _scenario, "scenario": _scenario,
         "engine": "kvtest",
         "deploy": getattr(args, "deploy", "") or "",
         "launch_mode": "single",
