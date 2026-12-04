@@ -46,7 +46,7 @@ def test_basic_k8s_numa_node_validation():
             assert "k8s_numa_node" in str(exc)
 
     demo = bm.load_scenario_config(
-        os.path.join(bm.CONFIGS_DIR, "basic", "demo.json"))
+        os.path.join(bm.CONFIGS_DIR, "python", "basic", "demo.json"))
     assert bm.basic_k8s_numa_node(demo) == 0
 
 

@@ -46,14 +46,14 @@ _CFG = {"cluster": "configs/_ssh/cluster.example.json",
 
 def test_run_argv_verbose():
     argv = _build_run_argv({
-        "selector": {"files": ["configs/basic/put.json"]},
+        "selector": {"files": ["configs/python/basic/put.json"]},
         "flags": dict(_CFG, verbose=True)})
     assert "--verbose" in argv
 
 
 def test_run_argv_no_verbose():
     argv = _build_run_argv({
-        "selector": {"files": ["configs/basic/put.json"]},
+        "selector": {"files": ["configs/python/basic/put.json"]},
         "flags": dict(_CFG)})
     assert "--verbose" not in argv
 

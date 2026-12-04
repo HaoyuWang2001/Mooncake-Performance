@@ -30,7 +30,6 @@ from .paths import INSTANCES_DIR, ROOT
 
 SNAPSHOT_VERSION = 1
 DEPLOY_DIRS = {"ssh": "configs/_ssh", "k8s": "configs/_k8s"}
-INHERIT_CATS = ("basic", "pipeline")
 K8S_TEMPLATE_KEYS = ("template", "deployment_template", "monitor_template")
 
 
@@ -126,21 +125,20 @@ def _chain_fragments(paths):
     out = []
     for path in paths:
         cfg_dir = os.path.dirname(os.path.realpath(path))
-        for cat in INHERIT_CATS:
-            cat_dir = os.path.realpath(os.path.join(bm.CONFIGS_DIR, cat))
-            if cfg_dir == cat_dir or cfg_dir.startswith(cat_dir + os.sep):
-                chain = [cat_dir]
-                rel = os.path.relpath(cfg_dir, cat_dir)
-                if rel != ".":
-                    acc = cat_dir
-                    for part in rel.split(os.sep):
-                        acc = os.path.join(acc, part)
-                        chain.append(acc)
-                for level in chain:
-                    frag = os.path.join(level, "_configs.json")
-                    if os.path.isfile(frag):
-                        out.append(frag)
-                break
+        root = os.path.realpath(bm.CONFIGS_DIR)
+        if not (cfg_dir == root or cfg_dir.startswith(root + os.sep)):
+            continue
+        chain = [root]
+        rel = os.path.relpath(cfg_dir, root)
+        if rel != ".":
+            acc = root
+            for part in rel.split(os.sep):
+                acc = os.path.join(acc, part)
+                chain.append(acc)
+        for level in chain:
+            frag = os.path.join(level, "_configs.json")
+            if os.path.isfile(frag):
+                out.append(frag)
     return out
 
 

@@ -37,7 +37,7 @@ def test_registry_declares_eight_cells():
 def test_cli_sets_explicit_deploy():
     for flag, want in (("--ssh", "ssh"), ("--k8s", "k8s")):
         args, _paths = bm.parse_arguments(
-            [flag, "--config", "configs/pipeline/demo/simple_rank.json",
+            [flag, "--config", "configs/python/pipeline/demo/simple_rank.json",
              "--cluster", "configs/_{}/cluster.example.json".format(want),
              "--global", "configs/_{}/global.example.json".format(want),
              "--profile", "configs/_{}/profile.example.json".format(want)])
@@ -46,7 +46,7 @@ def test_cli_sets_explicit_deploy():
 
 
 def test_webui_flags_deploy_and_rejects_mode():
-    body = {"selector": {"files": ["configs/pipeline/demo/simple_rank.json"]},
+    body = {"selector": {"files": ["configs/python/pipeline/demo/simple_rank.json"]},
             "flags": {"deploy": "k8s",
                       "cluster": "configs/_k8s/cluster.example.json",
                       "global": "configs/_k8s/global.example.json",
