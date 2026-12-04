@@ -59,7 +59,7 @@ def _fake_run_argv(monkeypatch, sec=30):
 
 def _req(flags=None):
     return {"selector": {"dirs": [], "files": ["configs/basic/get.json"]},
-            "flags": flags or {"mode": "ssh", "cluster": "c/a.json",
+            "flags": flags or {"deploy": "ssh", "cluster": "c/a.json",
                                "global": "g/a.json", "profile": "p.json"}}
 
 

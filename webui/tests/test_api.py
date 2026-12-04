@@ -224,7 +224,7 @@ def test_instance_snapshot_and_cleanup():
     code, d = _req("POST", "/api/instances", {
         "name": "zz-snapshot-smoke",
         "selector": {"files": ["configs/basic/get.json"]},
-        "flags": {"mode": "ssh", "cluster": "configs/cluster.json",
+        "flags": {"deploy": "ssh", "cluster": "configs/cluster.json",
                   "global": "configs/global.json",
                   "profile": "configs/_ssh/profile.json"}})
     assert code == 200

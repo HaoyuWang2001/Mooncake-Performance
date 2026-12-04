@@ -132,7 +132,6 @@ def test_architecture_census_ratchet():
         "变体名出现次数增加（解耦只能单向前进）：\n" + "\n".join(problems))
 
 
-@pytest.mark.xfail(strict=True, reason="目标包未落地（P1/P2）")
 def test_architecture_package_layout():
     """目标包布局 + 唯一格注册表（8 格，supported/unsupported 显式）。"""
     assert os.path.isdir(PKG), "moonperf/ 尚未创建"
@@ -161,7 +160,6 @@ def test_architecture_package_layout():
             sorted(UNSUPPORTED_CELLS), sorted(unsupported)))
 
 
-@pytest.mark.xfail(strict=True, reason="目标包未落地（P1/P2）")
 def test_architecture_import_boundaries():
     """导入方向：engines 不依赖 deployments/scenarios；scenarios 不依赖 engines；
     deployments 不依赖 engines/scenarios；core 只依赖端口，不依赖任何变体。"""
@@ -184,7 +182,6 @@ def test_architecture_import_boundaries():
         "{} -> {}".format(p, m) for p, m in bad)
 
 
-@pytest.mark.xfail(strict=True, reason="目标包未落地（P1/P2）")
 def test_architecture_census_package_zero():
     """包内不得出现他维度的变体名（core 零变体名，scenarios 零引擎名，
     engines 零部署名，deployments 零引擎/场景名）。"""

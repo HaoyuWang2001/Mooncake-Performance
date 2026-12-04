@@ -37,7 +37,7 @@ def _h(body):
 
 
 REQ = {"selector": {"files": ["configs/basic/get.json"]},
-       "flags": {"mode": "ssh", "launch_mode": "single",
+       "flags": {"deploy": "ssh", "launch_mode": "single",
                  "cluster": "configs/cluster.json",
                  "global": "configs/global.json",
                  "profile": "configs/_ssh/profile.json"}}
@@ -81,7 +81,7 @@ def test_snapshot_freezes_deployment_scenario_and_fragments(tmp_path, monkeypatc
 
 def test_k8s_templates_frozen_and_cluster_rewritten(tmp_path):
     req = {"selector": {"files": ["configs/basic/get.json"]},
-           "flags": {"mode": "k8s", "launch_mode": "single",
+           "flags": {"deploy": "k8s", "launch_mode": "single",
                      "cluster": "configs/_k8s/cluster.json",
                      "global": "configs/_k8s/global.json",
                      "profile": "configs/_k8s/profile.example.json"}}

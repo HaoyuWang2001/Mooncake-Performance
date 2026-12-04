@@ -71,7 +71,7 @@ def test_children_share_ready_dir_with_distinct_roles(tmp_path):
 
 def test_children_support_bare_metal_ssh_mode(tmp_path):
     args = SimpleNamespace(
-        mode="ssh",
+        deploy="ssh",
         rank_cluster="rank-cluster.json", rank_global="rank-global.json",
         recall_cluster="recall-cluster.json",
         recall_global="recall-global.json", profile="profile.json",
@@ -139,7 +139,7 @@ def test_dual_webui_command():
     body = {
         "selector": {"dirs": ["configs/pipeline/demo"]},
         "flags": {
-            "mode": "k8s",
+            "deploy": "k8s",
             "launch_mode": "rank_recall",
             "rank_cluster": "configs/_k8s/cluster.example.json",
             "rank_global": "configs/_k8s/global.example.json",
@@ -159,7 +159,7 @@ def test_dual_webui_command():
 def test_dual_selection_requires_both_work_modes():
     body = {
         "selector": {"files": ["configs/pipeline/demo/simple_rank.json"]},
-        "flags": {"mode": "k8s", "launch_mode": "rank_recall"},
+        "flags": {"deploy": "k8s", "launch_mode": "rank_recall"},
     }
     try:
         _build_run_argv(body)

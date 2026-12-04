@@ -3626,6 +3626,7 @@ def _generate_report_units(cfg, local_log_dir, args, early_stop=False,
             "mode": mode,
             "scenario": mode,
             "engine": engine,
+            "deploy": getattr(args, "deploy", "") or "",
             "launch_mode": launch_mode,
             "clients": n_clients,
             "qps_target": qps_target,
@@ -7462,7 +7463,9 @@ def _kvtest_report_meta_base(cfg, args, cfg_name, ds,
     (the sidecar no longer exists)."""
     meta = {
         "config": cfg_name, "mode": "pipeline", "scenario": "pipeline",
-        "engine": "kvtest", "launch_mode": "single",
+        "engine": "kvtest",
+        "deploy": getattr(args, "deploy", "") or "",
+        "launch_mode": "single",
         "qps_target": qps_target, "protocol": cfg.get("protocol") or "",
         "cluster_cfg": os.path.basename(getattr(args, "cluster", "") or ""),
         "global_cfg": os.path.basename(getattr(args, "global_cfg", "") or ""),
@@ -10328,17 +10331,17 @@ def parse_arguments(argv=None):
                      "日志）")
     # deployment config dir per mode (default --ssh for backward compat);
     # explicit --cluster/--global/--profile always win over the mode defaults
-    args.mode = "k8s" if args.k8s else "ssh"
-    args.mode_dir = os.path.join(CONFIGS_DIR, "_k8s" if args.k8s else "_ssh")
+    args.deploy = "k8s" if args.k8s else "ssh"
+    args.deploy_dir = os.path.join(CONFIGS_DIR, "_k8s" if args.k8s else "_ssh")
     if args.cluster is None:
-        args.cluster = os.path.join(args.mode_dir, "cluster.json")
+        args.cluster = os.path.join(args.deploy_dir, "cluster.json")
     if args.global_cfg is None:
-        args.global_cfg = os.path.join(args.mode_dir, "global.json")
+        args.global_cfg = os.path.join(args.deploy_dir, "global.json")
     standalone_cleanup = bool(
         args.clean_up and not (args.config or args.config_dir))
     if args.profile is None and not standalone_cleanup \
             and not args.rebuild_report:
-        args.profile = os.path.join(args.mode_dir, "profile.json")
+        args.profile = os.path.join(args.deploy_dir, "profile.json")
     if args.rebuild_report:
         # --rebuild-report is purely local: cluster/global/profile existence
         # is irrelevant (the CSV cluster context is discovered from the
@@ -10350,8 +10353,8 @@ def parse_arguments(argv=None):
             required.append(("profile", args.profile))
     for name, path in required:
         if not os.path.exists(path):
-            example = os.path.join(args.mode_dir, name + ".example.json")
-            target = os.path.join(args.mode_dir, name + ".json")
+            example = os.path.join(args.deploy_dir, name + ".example.json")
+            target = os.path.join(args.deploy_dir, name + ".json")
             sys.exit("[ERROR] {} config not found: {}\n"
                      "       copy {} to {} and edit it first.".format(
                          name, path, example, target))
@@ -10583,19 +10586,19 @@ def _rebuild_cluster_context(ts_dir, log_dir, args=None):
                     globals_cfg = load_json(path)
                 except (OSError, ValueError):
                     globals_cfg = None
-    mode = ""
+    deploy = ""
     if cluster_path:
         parts = os.path.normpath(os.path.abspath(cluster_path)).split(os.sep)
         if "_k8s" in parts:
-            mode = "k8s"
+            deploy = "k8s"
         elif "_ssh" in parts:
-            mode = "ssh"
+            deploy = "ssh"
     elif args is not None:
-        mode = getattr(args, "mode", "") or ""
+        deploy = getattr(args, "deploy", "") or ""
     store_nodes = []
-    if mode != "k8s" and globals_cfg:
+    if deploy != "k8s" and globals_cfg:
         store_nodes = globals_cfg.get("mooncake_store_nodes", []) or []
-    return cluster, store_nodes, mode
+    return cluster, store_nodes, deploy
 
 
 def _rebuild_config_csv(name, log_dir, ts_dir, cfg, cluster, store_nodes):
@@ -10644,10 +10647,10 @@ def _rebuild_csv_unit(name, log_dir, ts_dir, args=None):
     if src != "report/cfg.json":
         # snapshot/repo configs cannot know the runtime-resolved keys
         _backfill_runtime_keys(cfg, log_dir)
-    cluster, store_nodes, mode = _rebuild_cluster_context(ts_dir, log_dir, args)
+    cluster, store_nodes, deploy = _rebuild_cluster_context(ts_dir, log_dir, args)
     rows, scenario = _rebuild_config_csv(name, log_dir, ts_dir, cfg,
                                          cluster, store_nodes)
-    return rows, scenario, mode
+    return rows, scenario, deploy
 
 
 def _infer_csv_scenario(fields):
@@ -10908,6 +10911,7 @@ def _rebuild_single_run(ts_dir, args=None):
             meta = {
                 "config": name, "mode": mode,
                 "scenario": mode, "engine": _engine,
+                "deploy": base.get("deploy") or "",
                 "launch_mode": base.get("launch_mode") or "",
                 "clients": n_clients,
                 "qps_target": base.get("qps_target") or 0,
@@ -11068,7 +11072,7 @@ def main(args, cfg_paths):
                 or os.environ.get("MC_BENCH_VERBOSE", "") == "1")
     log_phase("run 参数与环境")
     cluster = load_json(args.cluster)
-    if args.mode == "k8s":
+    if args.deploy == "k8s":
         cluster["_controller"] = build_controller(cluster)
         k8s_settings(cluster)      # fail fast on missing ns/image/workspaces
         try:
@@ -11109,14 +11113,14 @@ def main(args, cfg_paths):
     log("store mem: [探测] total={} available={}; [配置]use={}".format(
         _fmt_gib(_b), _fmt_gib(_free), _fmt_gib(_a)))
     log("store mem: 本测试实际将使用容量={}".format(_fmt_gib(_eff)))
-    if args.mode == "k8s":
+    if args.deploy == "k8s":
         globals_cfg["_pod_workspace"] = k8s_settings(cluster)["pod_workspace"]
     # startup summary (mode, config paths, k8s settings)
     log("mode={} dry_run={} cluster={} global={} profile={}".format(
-        args.mode, args.dry_run, os.path.relpath(args.cluster, ROOT),
+        args.deploy, args.dry_run, os.path.relpath(args.cluster, ROOT),
         os.path.relpath(args.global_cfg, ROOT),
         os.path.relpath(args.profile, ROOT) if args.profile else "-"))
-    if args.mode == "k8s":
+    if args.deploy == "k8s":
         _ks = k8s_settings(cluster)
         log("[k8s] namespace={} | image={} | yaml={}".format(
             _ks["namespace"], _ks["image"],
@@ -11140,7 +11144,7 @@ def main(args, cfg_paths):
     # .state ledger check: reap any leftovers from previous runs
     # (crashed/killed orchestrator) BEFORE anything else touches nodes.
     if not args.dry_run:
-        if args.mode == "k8s":
+        if args.deploy == "k8s":
             try:
                 reap_k8s_namespaces(cluster)
             except Exception as exc:
@@ -11191,7 +11195,7 @@ def main(args, cfg_paths):
         log("Results: {}".format(ts_dir))
         log("benchmark log: {}".format(
             os.path.join(ts_dir, "benchmark.log")))
-    if args.mode == "k8s":
+    if args.deploy == "k8s":
         log_phase("run 初始化")
         k8s_workspace_dirs(cluster, dry_run=args.dry_run)
         k8s_prerun(cluster, dry_run=args.dry_run)
@@ -11219,6 +11223,7 @@ def main(args, cfg_paths):
         _check_stop()
         cfg = load_scenario_config(cfg_path)
         cfg["__cfg_path__"] = cfg_path
+        cfg["_deploy"] = args.deploy
         name = os.path.splitext(os.path.basename(cfg_path))[0]
         try:
             if cfg.get("scenario") == "pipeline":
@@ -11232,7 +11237,7 @@ def main(args, cfg_paths):
                 if scenario not in ("pipeline", "kvtest"):
                     scenario = "basic"
                 store_nodes = (globals_cfg.get("mooncake_store_nodes", []) or []) \
-                    if args.mode != "k8s" else []
+                    if args.deploy != "k8s" else []
                 # CSV + report map/reduce only read already-pulled LOCAL
                 # artifacts: dispatch them to the background worker so they
                 # overlap this config's teardown and the next one's
@@ -11294,7 +11299,7 @@ def main(args, cfg_paths):
     if not args.no_report:
         if _REPORT_ACC:
             try:
-                ov = _render_run_overview(ts_dir, args.mode)
+                ov = _render_run_overview(ts_dir, args.deploy)
                 log("[report] overview -> {}".format(
                     os.path.relpath(ov, ROOT)))
             except Exception as exc:
@@ -11347,9 +11352,9 @@ def main(args, cfg_paths):
                 cleanup_pods(cluster, [sweep_remove["node"]], False)
             except Exception as exc:
                 log("[WARN] k8s pod cleanup after sweep-end: {}".format(exc))
-    if not (args.mode == "k8s" and cluster.get("_k8s_keep_ns")):
+    if not (args.deploy == "k8s" and cluster.get("_k8s_keep_ns")):
         _remove_service_cleanup(cluster)
-    if args.mode == "k8s" and not args.dry_run:
+    if args.deploy == "k8s" and not args.dry_run:
         if cluster.get("_k8s_keep_ns"):
             log("[k8s] namespace {} kept for troubleshooting; teardown "
                 "deferred until STOP/Ctrl+C".format(
@@ -11378,7 +11383,7 @@ def main(args, cfg_paths):
             log("[WARN] .state reap failed: {}".format(exc))
         cleanup_cluster(cluster, globals_cfg, dry_run=False)
         log("cleanup done")
-    if (args.mode == "k8s" and not args.dry_run
+    if (args.deploy == "k8s" and not args.dry_run
             and cluster.get("_k8s_keep_ns")
             and not getattr(args, "clean_up", False)):
         _k8s_hold_for_debug(cluster)

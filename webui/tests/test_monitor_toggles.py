@@ -9,9 +9,9 @@ import benchmark as bm  # noqa: E402
 from webui.backend.routers import runs as runs_mod  # noqa: E402
 
 
-def _build(flags, mode="ssh", launch_mode="single"):
+def _build(flags, deploy="ssh", launch_mode="single"):
     body = {"selector": {"files": ["some/case.json"]},
-            "flags": dict(flags, mode=mode, launch_mode=launch_mode)}
+            "flags": dict(flags, deploy=deploy, launch_mode=launch_mode)}
     # keep the test independent of which lab configs exist on the host
     orig_isfile, orig_isdir = runs_mod.os.path.isfile, runs_mod.os.path.isdir
     runs_mod.os.path.isfile = lambda p: True
@@ -38,7 +38,7 @@ def test_webui_dual_mode_forwards_monitors():
                    "rank_cluster": "rc.json", "rank_global": "rg.json",
                    "recall_cluster": "cc.json", "recall_global": "cg.json",
                    "profile": "p.json"},
-                  mode="k8s", launch_mode="rank_recall")
+                  deploy="k8s", launch_mode="rank_recall")
     assert argv[1].endswith("run_rank_recall.py")
     assert argv[argv.index("--monitor-mem") + 1] == "off"
     assert argv[argv.index("--monitor-urma") + 1] == "on"

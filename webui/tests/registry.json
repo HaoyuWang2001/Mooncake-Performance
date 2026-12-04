@@ -7717,6 +7717,20 @@
     "test_migrate_rejects_colliding_port_bases"
    ],
    "e2e": []
+  },
+  {
+   "id": "E-463",
+   "module": "benchmark",
+   "desc": "部署为显式键：registry 8 格 + CLI/WebUI/meta deploy + 旧 mode 显式拒绝",
+   "req": "",
+   "unit": [
+    "test_registry_declares_eight_cells",
+    "test_cli_sets_explicit_deploy",
+    "test_webui_flags_deploy_and_rejects_mode",
+    "test_snapshot_effective_flags_deploy_and_rejects_mode",
+    "test_report_meta_carries_deploy"
+   ],
+   "e2e": []
   }
  ]
 }

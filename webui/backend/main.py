@@ -160,7 +160,7 @@ def _generate_openapi():
     paths["/api/config/chain"]["get"]["parameters"] = [_q("path", required=True)]
     paths["/api/config"].update(_put("Save config (validate + atomic write, no backup)"))
     paths["/api/config/validate"] = _post("Validate config content without saving")
-    paths["/api/run"] = _post("Launch benchmark run (mode: ssh/k8s)")
+    paths["/api/run"] = _post("Launch benchmark run (deploy: ssh/k8s)")
     paths["/api/run"]["post"]["responses"]["409"] = {"description": "Shared resource conflict / same instance running / scheduler executing"}
     paths["/api/cleanup"] = _post("Standalone clean-up (k8s namespace/workspace or SSH remote_dir)")
     paths["/api/cleanup"]["post"]["responses"]["409"] = {"description": "Shared resource conflict / scheduler executing"}

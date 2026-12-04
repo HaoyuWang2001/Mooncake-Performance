@@ -29,7 +29,7 @@ import benchmark as bm
 from .paths import INSTANCES_DIR, ROOT
 
 SNAPSHOT_VERSION = 1
-MODE_DIRS = {"ssh": "configs/_ssh", "k8s": "configs/_k8s"}
+DEPLOY_DIRS = {"ssh": "configs/_ssh", "k8s": "configs/_k8s"}
 INHERIT_CATS = ("basic", "pipeline", "kvtest")
 K8S_TEMPLATE_KEYS = ("template", "deployment_template", "monitor_template")
 
@@ -62,18 +62,20 @@ def _require_inside_root(path, what):
 
 
 def resolve_effective_flags(flags):
-    """补全缺省 mode/launch_mode/cluster/global/profile（不修改入参）。"""
+    """补全缺省 deploy/launch_mode/cluster/global/profile（不修改入参）。"""
     out = dict(flags or {})
-    mode = out.get("mode") or "ssh"
-    if mode not in ("ssh", "k8s"):
-        raise SnapshotError("flags.mode 必须是 'ssh' 或 'k8s'")
+    if "mode" in out:
+        raise SnapshotError("flags.mode 已移除：改用 flags.deploy（k8s|ssh）")
+    deploy = out.get("deploy") or "ssh"
+    if deploy not in ("ssh", "k8s"):
+        raise SnapshotError("flags.deploy 必须是 'ssh' 或 'k8s'")
     launch = out.get("launch_mode") or "single"
     if launch not in ("single", "rank_recall"):
         raise SnapshotError("flags.launch_mode 必须是 'single' 或 'rank_recall'")
-    if launch == "rank_recall" and mode != "k8s":
+    if launch == "rank_recall" and deploy != "k8s":
         raise SnapshotError("rank_recall 启动方式目前只支持 k8s")
-    mode_dir = MODE_DIRS[mode]
-    out["mode"] = mode
+    deploy_dir = DEPLOY_DIRS[deploy]
+    out["deploy"] = deploy
     out["launch_mode"] = launch
     if launch == "rank_recall":
         for key in ("rank_cluster", "rank_global",
@@ -82,11 +84,11 @@ def resolve_effective_flags(flags):
                 raise SnapshotError("缺少 {} 配置".format(key))
     else:
         if not out.get("cluster"):
-            out["cluster"] = mode_dir + "/cluster.json"
+            out["cluster"] = deploy_dir + "/cluster.json"
         if not out.get("global"):
-            out["global"] = mode_dir + "/global.json"
+            out["global"] = deploy_dir + "/global.json"
     if not out.get("profile"):
-        out["profile"] = mode_dir + "/profile.json"
+        out["profile"] = deploy_dir + "/profile.json"
     return out
 
 
