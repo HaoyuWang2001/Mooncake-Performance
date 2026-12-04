@@ -7788,6 +7788,18 @@
     "test_build_instance_config_delegates_to_engine"
    ],
    "e2e": []
+  },
+  {
+   "id": "E-468",
+   "module": "benchmark",
+   "desc": "runner 阶段契约：StageTracker 记录顺序，失败路径必带当前阶段与历史；禁止裸 stage 赋值",
+   "req": "",
+   "unit": [
+    "test_stage_tracker_records_order_and_rejects_empty",
+    "test_runner_failure_paths_carry_stage_history",
+    "test_every_stage_assignment_goes_through_tracker"
+   ],
+   "e2e": []
   }
  ]
 }
