@@ -80,7 +80,7 @@ def test_post_process_pipeline_report_then_csv(tmp_path, monkeypatch):
         lambda cfg, log_dir, args, **kw: calls.append(("report", kw)) or
         [str(tmp_path / "report.html")])
 
-    cfg = {"__cfg_path__": "configs/pipeline/demo/x.json"}
+    cfg = {"__cfg_path__": "configs/python/pipeline/demo/x.json"}
     args = SimpleNamespace(_matrix=None)
     scenario, rows = bm._post_process_config(
         cfg, "x", "pipeline", "ts", str(tmp_path),
@@ -110,7 +110,7 @@ def test_post_process_kvtest_uses_map_reduce_chain(tmp_path, monkeypatch):
         lambda *a, **k: calls.append("pipeline-report") or [])
 
     scenario, rows = bm._post_process_config(
-        {"__cfg_path__": "configs/pipeline/kvtest/demo/x.json",
+        {"__cfg_path__": "configs/kvtest/pipeline/demo/x.json",
          "scenario": "pipeline", "engine": "kvtest"},
         "x", "pipeline",
         "ts", str(tmp_path), {"nodes": {}}, [], {},
@@ -128,7 +128,7 @@ def test_post_process_persists_effective_cfg(tmp_path, monkeypatch):
     monkeypatch.setattr(
         bm, "write_scenario_csv", lambda *a, **k: [{"instance": "TOTAL"}])
     monkeypatch.setattr(bm, "_generate_reports", lambda *a, **k: [])
-    cfg = {"__cfg_path__": "configs/pipeline/demo/x.json",
+    cfg = {"__cfg_path__": "configs/python/pipeline/demo/x.json",
            "scenario": "pipeline", "protocol": "ub", "duration": 30,
            "_writer_count": 3, "_key_space": {"8MB": 4096}}
     bm._post_process_config(
@@ -262,7 +262,7 @@ def test_main_report_overlaps_next_scenario(tmp_path, monkeypatch):
         result_dir=str(ts_dir), no_report=False, png=True,
         pull_raw_logs=True, keep_intermediates=False,
         clean_up=False, _matrix=None)
-    bm.main(args, ["configs/basic/a.json", "configs/basic/b.json"])
+    bm.main(args, ["configs/python/basic/a.json", "configs/python/basic/b.json"])
 
     assert calls["reports"] == ["a.json", "b.json"]
     assert calls["overview"] == 1

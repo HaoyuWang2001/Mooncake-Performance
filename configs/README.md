@@ -10,9 +10,14 @@
 configs/
   _k8s/            k8s 通道专属模板与实例（cluster / global / profile / templates）
   _ssh/            ssh 通道专属模板与实例（cluster / global / profile）
-  basic/           basic 场景配置（engine=python）
-  pipeline/        pipeline 场景配置（engine=python）
-  pipeline/kvtest/ pipeline 负载 + engines.kvtest（C++ kvtest 引擎）
+  python/          python 引擎配置
+    _configs.json   engine=python
+    basic/          basic 场景（scenario=basic）
+    pipeline/       pipeline 场景（scenario=pipeline）
+  kvtest/          kvtest 引擎配置
+    _configs.json   engine=kvtest
+    basic/          basic 场景（scenario=basic）
+    pipeline/       pipeline 场景（scenario=pipeline）
   _spdiag_trees/   spdiag 文本打点树定义
   _trace_trees/    trace 阶段树定义
   cluster.json     共享运行时上下文（gitignored）

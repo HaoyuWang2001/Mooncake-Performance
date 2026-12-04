@@ -24,7 +24,7 @@ from webui.backend.common import ApiError
 
 
 def test_partition_uses_inherited_work_mode():
-    groups = partition_configs(["configs/pipeline/demo"], [])
+    groups = partition_configs(["configs/python/pipeline/demo"], [])
     assert [os.path.basename(p) for p in groups["rank"]] == ["simple_rank.json"]
     assert [os.path.basename(p) for p in groups["recall"]] == ["simple_recall.json"]
 
@@ -137,7 +137,7 @@ def test_parallel_local_logs_stay_in_nested_child_result_dir():
 
 def test_dual_webui_command():
     body = {
-        "selector": {"dirs": ["configs/pipeline/demo"]},
+        "selector": {"dirs": ["configs/python/pipeline/demo"]},
         "flags": {
             "deploy": "k8s",
             "launch_mode": "rank_recall",
@@ -158,7 +158,7 @@ def test_dual_webui_command():
 
 def test_dual_selection_requires_both_work_modes():
     body = {
-        "selector": {"files": ["configs/pipeline/demo/simple_rank.json"]},
+        "selector": {"files": ["configs/python/pipeline/demo/simple_rank.json"]},
         "flags": {"deploy": "k8s", "launch_mode": "rank_recall"},
     }
     try:

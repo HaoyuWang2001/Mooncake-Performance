@@ -93,7 +93,7 @@ def test_failure_paths_clean_up_and_mark_reported():
 @pytest.mark.parametrize("cfg", [
     "mock/smoke/put.json",
     "mock/smoke/pipeline.json",
-    "configs/pipeline/kvtest/demo/simple_kvtest.json",
+    "configs/kvtest/pipeline/demo/simple_kvtest.json",
 ])
 def test_all_runners_reach_dry_run_complete(tmp_path, cfg):
     cluster = os.path.join(ROOT, "configs", "_ssh", "cluster.json")

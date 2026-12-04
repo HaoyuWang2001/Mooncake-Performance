@@ -65,35 +65,34 @@ def test_engine_block_requires_selected_section():
 
 
 def _repo_configs():
-    for cat in ("basic", "pipeline"):
-        base = os.path.join(ROOT, "configs", cat)
-        for dirpath, dirs, files in os.walk(base):
-            dirs[:] = sorted(d for d in dirs if not d.startswith("_"))
-            for name in sorted(files):
-                if name.endswith(".json") and not name.startswith("_"):
-                    yield cat, os.path.join(dirpath, name)
+    for eng in ("python", "kvtest"):
+        for scen in ("basic", "pipeline"):
+            base = os.path.join(ROOT, "configs", eng, scen)
+            for dirpath, dirs, files in os.walk(base):
+                dirs[:] = sorted(d for d in dirs if not d.startswith("_"))
+                for name in sorted(files):
+                    if name.endswith(".json") and not name.startswith("_"):
+                        yield eng, scen, os.path.join(dirpath, name)
 
 
-def test_repo_configs_are_engine_neutral_pipeline_or_basic():
-    assert not os.path.isdir(os.path.join(ROOT, "configs", "kvtest")), \
-        "configs/kvtest 应已溶解为 pipeline 负载 + engines.kvtest"
+def test_repo_configs_use_engine_scenario_layout():
+    for legacy in ("basic", "pipeline"):
+        assert not os.path.isdir(os.path.join(ROOT, "configs", legacy)), legacy
+    assert os.path.isdir(os.path.join(ROOT, "configs", "kvtest", "basic"))
     seen = 0
-    for cat, path in _repo_configs():
+    for eng, scen, path in _repo_configs():
         cfg = bm.load_scenario_config(path)
         seen += 1
         rel = os.path.relpath(path, ROOT)
-        assert cfg.get("scenario") in ("basic", "pipeline"), rel
-        assert cfg.get("engine") in eb.ENGINE_NAMES, rel
-        if cfg["engine"] == "kvtest":
-            assert cfg["scenario"] == "pipeline", rel
-            assert cfg.get("kvtest"), rel
-        if cat == "basic":
-            assert cfg["engine"] == "python", rel
+        assert cfg["engine"] == eng, rel
+        assert cfg["scenario"] == scen, rel
+        if eng == "kvtest":
+            assert "engines" not in cfg, rel
     assert seen >= 10, "仓库配置扫描过少，疑似路径失效"
 
 
 def test_cli_engine_must_agree_with_config_pin():
-    path = os.path.join(ROOT, "configs", "pipeline", "kvtest",
+    path = os.path.join(ROOT, "configs", "kvtest", "pipeline",
                         "smoke", "kvtest_smoke.json")
     if not os.path.isfile(path):
         pytest.skip("仓库未包含 kvtest smoke 配置")

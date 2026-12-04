@@ -9507,17 +9507,10 @@ def load_scenario_config(cfg_path, configs_root=None, engine=None):
 
     Identity: ``scenario`` ∈ {basic, pipeline}; ``engine`` ∈ {python, kvtest}
     is resolved from ``--engine`` (the *engine* argument) or the config pin
-    and must agree.  Engine-specific keys live in ``engines.<engine>``; only
-    the selected block is merged (channel isolation), other blocks are
-    reported and ignored.
-
-    Configs under configs/<category>/ inherit shared defaults from every
-    _configs.json on the directory chain from the category root down to the
-    config's own directory, e.g. for 2-nodes/rank/x.json:
-      configs/pipeline/_configs.json
-      -> configs/pipeline/2-nodes/_configs.json
-      -> configs/pipeline/2-nodes/rank/_configs.json
-      -> the config file itself
+    and must agree.  Layout is ``configs/<engine>/<scenario>/``; every
+    ``_configs.json`` on the ancestor chain (from ``configs/`` down to the
+    file's own directory) is deep-merged, outermost first.  The path's engine
+    and scenario directories must match the effective identity.
     Each level supplements/overrides the level above (dicts deep-merge,
     other values replace); the config file is merged last and always wins.
     External config paths (outside configs/) get no inheritance. The
@@ -9528,36 +9521,47 @@ def load_scenario_config(cfg_path, configs_root=None, engine=None):
         raise RuntimeError(
             "{} is a shared-defaults fragment, not a runnable scenario".format(cfg_path))
     cfg_dir = os.path.normpath(os.path.dirname(os.path.abspath(cfg_path)))
-    root = configs_root or CONFIG_INHERIT_ROOT
+    root = os.path.normpath(configs_root or CONFIG_INHERIT_ROOT)
     merged = {}
-    for category in ("basic", "pipeline", "kvtest"):
-        category_dir = os.path.normpath(os.path.join(root, category))
-        if cfg_dir == category_dir or cfg_dir.startswith(category_dir + os.sep):
-            # directory chain: category root -> ... -> the config's own dir
-            chain = [category_dir]
-            rel = os.path.relpath(cfg_dir, category_dir)
-            if rel != ".":
-                acc = category_dir
-                for part in rel.split(os.sep):
-                    acc = os.path.join(acc, part)
-                    chain.append(acc)
-            for level in chain:
-                frag = os.path.join(level, "_configs.json")
-                if os.path.isfile(frag):
-                    _deep_merge(merged, load_json(frag))
-            break
+    under_root = (cfg_dir == root or cfg_dir.startswith(root + os.sep))
+    if under_root:
+        # generic ancestor chain: configs/ -> <engine>/ -> <scenario>/ -> ...
+        chain = [root]
+        rel_dir = os.path.relpath(cfg_dir, root)
+        if rel_dir != ".":
+            acc = root
+            for part in rel_dir.split(os.sep):
+                acc = os.path.join(acc, part)
+                chain.append(acc)
+        for level in chain:
+            frag = os.path.join(level, "_configs.json")
+            if os.path.isfile(frag):
+                _deep_merge(merged, load_json(frag))
     _deep_merge(merged, cfg)
-    # 引擎身份：CLI --engine 与配置钉死必须一致（缺失即报错，无默认引擎）；
-    # engines.<engine> 只合并选中的块，其它块告警后忽略（通道隔离）。
+    if "engines" in merged:
+        raise RuntimeError(
+            "engines.<engine> is retired: put keys at the top level and use "
+            "configs/<engine>/<scenario>/ (config {})".format(cfg_path))
     _engine = engine_base.resolve_engine(engine, merged.get("engine"))
-    if merged.get("engines"):
-        merged, _ignored = engine_base.apply_engine_block(merged, _engine)
-        if _ignored:
-            log_detail("[engine] {} selected; ignored engine block(s): {}"
-                       .format(_engine, ", ".join(_ignored)))
-    else:
-        merged.pop("engines", None)
+    _scenario = merged.get("scenario")
+    if _scenario not in scenario_base.SCENARIO_NAMES:
+        raise RuntimeError(
+            "scenario must be basic|pipeline (config {}): got {!r}".format(
+                cfg_path, _scenario))
+    if under_root:
+        parts = os.path.relpath(cfg_dir, root).split(os.sep)
+        if parts and parts[0] in engine_base.ENGINE_NAMES:
+            if parts[0] != _engine:
+                raise RuntimeError(
+                    "config path pins engine={} but the effective engine is "
+                    "{}: {}".format(parts[0], _engine, cfg_path))
+            if (len(parts) > 1 and parts[1] in scenario_base.SCENARIO_NAMES
+                    and parts[1] != _scenario):
+                raise RuntimeError(
+                    "config path pins scenario={} but the effective scenario "
+                    "is {}: {}".format(parts[1], _scenario, cfg_path))
     merged["engine"] = _engine
+    merged["scenario"] = _scenario
     # pipeline roles are cluster-oriented now (count_per_node x N on every
     # cluster node); the legacy per-role node lists are ignored with a WARN
     for role in ("writer", "reader"):

@@ -19,28 +19,23 @@ ROUTES = []
 
 # ------------------------------------------------------------- 校验（复用编排器）
 
-INHERIT_CATS = ("basic", "pipeline")
-
-
 def _inheritance_chain(path):
-    """-> (scenario 类别 | None, [各级目录（场景根 -> 文件所在目录）])。
-
-    与 validate_config_content 的继承语义一致：basic/pipeline 参与
-    `_configs.json` 继承；其它（cluster/global/profile、_ssh/_k8s 等）不继承。
-    """
+    """-> (root marker, [configs 根 -> 文件所在目录])；外部路径 -> (None, [])。"""
     rp = os.path.realpath(path)
-    for cat in INHERIT_CATS:
-        cdir = os.path.realpath(os.path.join(bm.CONFIGS_DIR, cat))
-        if rp == cdir or rp.startswith(cdir + os.sep):
-            chain = [cdir]
-            rel = os.path.relpath(os.path.dirname(rp), cdir)
-            if rel != ".":
-                acc = cdir
-                for part in rel.split(os.sep):
-                    acc = os.path.join(acc, part)
-                    chain.append(acc)
-            return cat, chain
-    return None, []
+    root = os.path.realpath(bm.CONFIGS_DIR)
+    if not (rp == root or rp.startswith(root + os.sep)):
+        return None, []
+    rel = os.path.relpath(os.path.dirname(rp), root)
+    first = rel.split(os.sep)[0]
+    if first not in bm.engine_base.ENGINE_NAMES:
+        return None, []
+    chain = [root]
+    if rel != ".":
+        acc = root
+        for part in rel.split(os.sep):
+            acc = os.path.join(acc, part)
+            chain.append(acc)
+    return "configs", chain
 
 
 def validate_config_content(path, content):
@@ -56,10 +51,9 @@ def validate_config_content(path, content):
     if base.startswith("_"):
         # shared-defaults fragment: syntax is all we can check
         return errors
-    scenario_dir, chain = _inheritance_chain(path)
-    if scenario_dir is None:
+    root_marker, chain = _inheritance_chain(path)
+    if root_marker is None:
         return errors  # cluster/global/profile/external: syntax only
-    # inheritance: _configs.json chain merged under the new content
     merged = {}
     for level in chain:
         frag = os.path.join(level, "_configs.json")
@@ -69,27 +63,37 @@ def validate_config_content(path, content):
             except ValueError:
                 pass
     bm._deep_merge(merged, cfg)
-    # engine identity: pinned engine (or the only declared block) selects the
-    # channel; engine-specific keys live under engines.<engine> (Q17).
     engine = merged.get("engine")
-    if not engine and isinstance(merged.get("engines"), dict) \
-            and len(merged["engines"]) == 1:
-        engine = next(iter(merged["engines"]))
     try:
         engine = bm.engine_base.resolve_engine(None, engine)
-        if merged.get("engines"):
-            merged, _ignored = bm.engine_base.apply_engine_block(
-                merged, engine)
+        if "engines" in merged:
+            raise RuntimeError(
+                "engines.<engine> is retired: put keys at the top level and "
+                "use configs/<engine>/<scenario>/")
+        scenario = merged.get("scenario")
+        if scenario not in ("basic", "pipeline"):
+            raise RuntimeError(
+                "scenario must be basic|pipeline (got {!r})".format(scenario))
+        parts = os.path.relpath(os.path.realpath(os.path.dirname(path)),
+                                os.path.realpath(bm.CONFIGS_DIR)).split(os.sep)
+        if parts and parts[0] in bm.engine_base.ENGINE_NAMES and parts[0] != engine:
+            raise RuntimeError(
+                "config path pins engine={} but effective engine is {}".format(
+                    parts[0], engine))
+        if (len(parts) > 1 and parts[1] in ("basic", "pipeline")
+                and parts[1] != scenario):
+            raise RuntimeError(
+                "config path pins scenario={} but effective scenario is {}"
+                .format(parts[1], scenario))
         merged["engine"] = engine
     except RuntimeError as exc:
         errors.append(str(exc))
-        engine = None
-    # required-field checks (same validators the orchestrator uses)
+        engine, scenario = None, None
     try:
         bm.data_size_list(merged)
     except (RuntimeError, KeyError) as exc:
         errors.append(str(exc))
-    if scenario_dir == "basic":
+    if scenario == "basic":
         params = merged.get("params")
         if not isinstance(params, list) or not params:
             errors.append("params must be a non-empty array of "
@@ -100,12 +104,12 @@ def validate_config_content(path, content):
             errors.append(str(exc))
     elif engine == "kvtest":
         try:
-            bm.kvtest_plan(merged, 1)  # node_count=1: shape validation only
+            bm.kvtest_plan(merged, 1)
         except (RuntimeError, KeyError, ValueError) as exc:
             errors.append("kvtest plan invalid: {}".format(exc))
     elif engine == "python":
         try:
-            bm.pipeline_plan(merged, 1)  # node_count=1: shape validation only
+            bm.pipeline_plan(merged, 1)
         except (RuntimeError, KeyError, ValueError) as exc:
             errors.append("pipeline plan invalid: {}".format(exc))
     if merged.get("protocol") not in (None, "tcp", "rdma", "ub"):

@@ -36,7 +36,7 @@ def _h(body):
     return h
 
 
-REQ = {"selector": {"files": ["configs/basic/get.json"]},
+REQ = {"selector": {"files": ["configs/python/basic/get.json"]},
        "flags": {"deploy": "ssh", "launch_mode": "single",
                  "cluster": "configs/cluster.json",
                  "global": "configs/global.json",
@@ -63,7 +63,7 @@ def test_snapshot_freezes_deployment_scenario_and_fragments(tmp_path, monkeypatc
     manifest = json.load(open(os.path.join(root, "snapshot.json"),
                               encoding="utf-8"))
     files = [f["path"] for f in manifest["files"]]
-    for need in ("configs/basic/get.json", "configs/basic/_configs.json",
+    for need in ("configs/python/basic/get.json", "configs/python/basic/_configs.json",
                  "configs/cluster.json", "configs/global.json",
                  "configs/_ssh/profile.json"):
         assert need in files, "missing {}".format(need)
@@ -74,13 +74,13 @@ def test_snapshot_freezes_deployment_scenario_and_fragments(tmp_path, monkeypatc
         snap["dir"] + "/files/configs/")
     assert snap["configs_root"].endswith("/files/configs")
     # 内容逐字节一致
-    a = open(os.path.join(root, "files/configs/basic/get.json")).read()
-    b = open(os.path.join(ROOT, "configs/basic/get.json")).read()
+    a = open(os.path.join(root, "files/configs/python/basic/get.json")).read()
+    b = open(os.path.join(ROOT, "configs/python/basic/get.json")).read()
     assert a == b
 
 
 def test_k8s_templates_frozen_and_cluster_rewritten(tmp_path):
-    req = {"selector": {"files": ["configs/basic/get.json"]},
+    req = {"selector": {"files": ["configs/python/basic/get.json"]},
            "flags": {"deploy": "k8s", "launch_mode": "single",
                      "cluster": "configs/_k8s/cluster.json",
                      "global": "configs/_k8s/global.json",
@@ -106,8 +106,8 @@ def test_k8s_templates_frozen_and_cluster_rewritten(tmp_path):
 
 
 def test_run_uses_only_snapshot_and_is_immune_to_live_edits(tmp_path, monkeypatch):
-    src = os.path.join(ROOT, "configs/basic/get.json")
-    live_rel = "configs/basic/zz-snap-test.json"
+    src = os.path.join(ROOT, "configs/python/basic/get.json")
+    live_rel = "configs/python/basic/zz-snap-test.json"
     live = os.path.join(ROOT, live_rel)
     shutil.copy(src, live)
     try:
@@ -144,7 +144,7 @@ def test_run_uses_only_snapshot_and_is_immune_to_live_edits(tmp_path, monkeypatc
         out = ir.api_instance_run(None, {}, iid)
         assert out["run"]["id"] == "rSNAP"
         argv = captured["argv"]
-        # 所有配置路径都在实例快照目录内（无实时 configs/basic/zz-snap-test.json）
+        # 所有配置路径都在实例快照目录内（无实时 configs/python/basic/zz-snap-test.json）
         assert any(iid in a and "zz-snap-test.json" in a for a in argv)
         assert not any(a == live_rel for a in argv)
         env = captured["env"]
@@ -189,7 +189,7 @@ def test_legacy_instance_without_snapshot_runs_live(tmp_path, monkeypatch):
 
     monkeypatch.setattr(ir.runmgr, "MGR", _FakeMgr())
     ir.api_instance_run(None, {}, inst["id"])
-    assert "configs/basic/get.json" in captured["argv"]
+    assert "configs/python/basic/get.json" in captured["argv"]
     assert not captured["env"]
 
 
@@ -239,9 +239,9 @@ def test_partition_configs_with_snapshot_root(tmp_path):
 
 def test_snapshot_list_and_file_endpoints(tmp_path):
     """快照清单（分组 + 与实时配置对比）与单文件读取。"""
-    live_rel = "configs/basic/zz-snap-view.json"
+    live_rel = "configs/python/basic/zz-snap-view.json"
     live = os.path.join(ROOT, live_rel)
-    shutil.copy(os.path.join(ROOT, "configs/basic/get.json"), live)
+    shutil.copy(os.path.join(ROOT, "configs/python/basic/get.json"), live)
     try:
         req = {"selector": {"files": [live_rel]}, "flags": dict(REQ["flags"])}
         iid = instances.new_id()
@@ -252,7 +252,7 @@ def test_snapshot_list_and_file_endpoints(tmp_path):
         by_path = {f["path"]: f for f in listing["files"]}
         assert by_path[live_rel]["group"] == "场景配置"
         assert by_path[live_rel]["live"] == "same"
-        assert by_path["configs/basic/_configs.json"]["group"] == "继承碎片"
+        assert by_path["configs/python/basic/_configs.json"]["group"] == "继承碎片"
         assert by_path["configs/cluster.json"]["group"] == "部署配置"
         assert by_path["snapshot.json"]["group"] == "元数据"
         assert by_path["instance.json"]["group"] == "元数据"
@@ -298,7 +298,7 @@ def test_snapshot_endpoints_reject_legacy_instance(tmp_path):
 
 def test_audit_snapshot_copy(tmp_path, monkeypatch):
     src = tmp_path / "inst"
-    (src / "files/configs/basic").mkdir(parents=True)
+    (src / "files/configs/python/basic").mkdir(parents=True)
     (src / "snapshot.json").write_text("{}", encoding="utf-8")
     (src / "instance.json").write_text("{}", encoding="utf-8")
     ts = tmp_path / "ts"
@@ -306,6 +306,6 @@ def test_audit_snapshot_copy(tmp_path, monkeypatch):
     monkeypatch.setenv("MC_INSTANCE_SNAPSHOT", str(src))
     bm._copy_audit_snapshot(str(ts))
     assert (ts / "snapshot/snapshot.json").is_file()
-    assert (ts / "snapshot/files/configs/basic").is_dir()
+    assert (ts / "snapshot/files/configs/python/basic").is_dir()
     # 幂等：再次调用不覆盖/不报错
     bm._copy_audit_snapshot(str(ts))

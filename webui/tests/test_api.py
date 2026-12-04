@@ -55,12 +55,12 @@ def test_configs_inventory():
     assert code == 200
     assert "configs/cluster.json" in d["general"]
     assert not any(p.endswith(".example.json") for p in d["general"])
-    assert "basic" in d["categories"] and "pipeline" in d["categories"]
-    assert d["categories"]["basic"]["config_count"] > 0
+    assert "python" in d["categories"] and "kvtest" in d["categories"]
+    assert d["categories"]["python"]["config_count"] > 0
 
 
 def test_config_get_put_validate():
-    tmp = "configs/basic/zz-webui-test.json"   # basic 子目录内才有语义校验
+    tmp = "configs/python/basic/zz-webui-test.json"   # basic 子目录内才有语义校验
     try:
         # 语义校验失败 -> 422
         code, d = _req("PUT", "/api/config", {"path": tmp,
@@ -93,7 +93,7 @@ def test_config_get_put_validate():
 def test_config_chain_inheritance():
     """配置继承链：各级 _configs.json（含缺失级）+ 本文件 + 合并后的生效配置。"""
     root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-    tmp = "configs/basic/zz-chain-test.json"
+    tmp = "configs/python/basic/zz-chain-test.json"
     fp = os.path.join(root, tmp)
     try:
         with open(fp, "w", encoding="utf-8") as f:
@@ -102,31 +102,37 @@ def test_config_chain_inheritance():
                        "params": [{"num_clients": 1, "num_threads": 1}]}, f)
         code, d = _req("GET", "/api/config/chain?path=" + tmp)
         assert code == 200 and d["inherits"] is True
-        assert d["category"] == "basic"
+        assert d["category"] == "configs"
         paths = [lv["path"] for lv in d["levels"]]
-        assert paths[0] == "configs/basic/_configs.json"
+        assert paths[0] == "configs/_configs.json"
+        assert "configs/python/_configs.json" in paths
+        assert "configs/python/basic/_configs.json" in paths
         assert paths[-1] == tmp
         assert d["levels"][-1]["kind"] == "self"
-        assert all(lv["exists"] for lv in d["levels"])
+        assert all(lv["exists"] for lv in d["levels"]
+                   if lv["path"] != "configs/_configs.json")
         eff = json.loads(d["effective"])
         assert eff["scenario"] == "basic" and "data_size" in eff
         # 已有多级链：pipeline 根 + rank 子目录两级都存在
         code, d = _req("GET",
-            "/api/config/chain?path=configs/pipeline/rank/rank_balanced_1w10r_1x.json")
+            "/api/config/chain?path=configs/python/pipeline/rank/rank_balanced_1w10r_1x.json")
         assert code == 200 and d["inherits"] is True
-        assert [lv["exists"] for lv in d["levels"]][:2] == [True, True]
+        assert any(lv["path"] == "configs/python/_configs.json" and lv["exists"]
+                   for lv in d["levels"])
+        assert any(lv["path"] == "configs/python/pipeline/_configs.json"
+                   and lv["exists"] for lv in d["levels"])
         # 子目录缺失的 _configs.json 也列出（exists=False）
         code, d = _req("GET",
-            "/api/config/chain?path=configs/pipeline/smoke/rank_smoke.json")
+            "/api/config/chain?path=configs/python/pipeline/smoke/rank_smoke.json")
         assert code == 200 and d["inherits"] is True
-        assert [lv["exists"] for lv in d["levels"]][:2] == [True, False]
+        assert [lv["exists"] for lv in d["levels"]][:2] == [False, True]
         # 非继承配置：只有 self，无 effective
         code, d = _req("GET", "/api/config/chain?path=configs/cluster.json")
         assert code == 200 and d["inherits"] is False
         assert [lv["kind"] for lv in d["levels"]] == ["self"]
         assert d["effective"] == ""
         # 不存在 / 越界
-        code, _ = _req("GET", "/api/config/chain?path=configs/basic/nope.json")
+        code, _ = _req("GET", "/api/config/chain?path=configs/python/basic/nope.json")
         assert code == 404
         code, _ = _req("GET", "/api/config/chain?path=../etc/passwd")
         assert code == 404
@@ -223,7 +229,7 @@ def test_instance_snapshot_and_cleanup():
         os.path.abspath(__file__))))
     code, d = _req("POST", "/api/instances", {
         "name": "zz-snapshot-smoke",
-        "selector": {"files": ["configs/basic/get.json"]},
+        "selector": {"files": ["configs/python/basic/get.json"]},
         "flags": {"deploy": "ssh", "cluster": "configs/cluster.json",
                   "global": "configs/global.json",
                   "profile": "configs/_ssh/profile.json"}})
@@ -233,7 +239,7 @@ def test_instance_snapshot_and_cleanup():
     snap_dir = os.path.join(root, "webui/data/instances", iid)
     assert os.path.isfile(os.path.join(snap_dir, "snapshot.json"))
     assert os.path.isfile(os.path.join(
-        snap_dir, "files/configs/basic/_configs.json"))
+        snap_dir, "files/configs/python/basic/_configs.json"))
     # 快照查看接口：清单 + 单文件原文（含 k8s/部署配置分组信息）
     code, snap = _req("GET", "/api/instances/{}/snapshot".format(iid))
     assert code == 200 and snap["files"]

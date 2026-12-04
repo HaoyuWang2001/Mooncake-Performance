@@ -7739,7 +7739,7 @@
     "test_engine_resolution_is_explicit",
     "test_engine_block_channels_are_isolated",
     "test_engine_block_requires_selected_section",
-    "test_repo_configs_are_engine_neutral_pipeline_or_basic",
+    "test_repo_configs_use_engine_scenario_layout",
     "test_cli_engine_must_agree_with_config_pin",
     "test_dispatch_uses_engine_and_rejects_unsupported_cell"
    ],

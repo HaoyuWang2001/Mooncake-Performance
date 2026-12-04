@@ -135,7 +135,7 @@ def test_kvtest_warmup_duration_and_no_warmup_override():
         assert "warmup.duration" in str(exc)
 
     inherited = bm.load_scenario_config(os.path.join(
-        ROOT, "configs", "pipeline", "kvtest", "smoke",
+        ROOT, "configs", "kvtest", "pipeline", "smoke",
         "kvtest_smoke.json"))
     assert inherited["warmup"]["duration"] == 5
 
@@ -510,7 +510,7 @@ def _summary(iid, up_total, get_total, verify):
 
 
 def _smoke_path(name):
-    return os.path.join(ROOT, "configs", "pipeline", "kvtest",
+    return os.path.join(ROOT, "configs", "kvtest", "pipeline",
                         "smoke", name)
 
 
@@ -564,13 +564,13 @@ def test_kvtest_parallel_smoke_plan_shapes():
 # -------------------------------------------------- loader / webui wiring
 
 def test_kvtest_loader_inherits_fragment():
-    # the shipped smoke scenario sits under configs/pipeline/kvtest/ and must pick up
+    # the shipped smoke scenario sits under configs/kvtest/pipeline/ and must pick up
     # the category root defaults (scenario/protocol/duration/kvtest block)
-    path = os.path.join(ROOT, "configs", "pipeline", "kvtest", "smoke",
+    path = os.path.join(ROOT, "configs", "kvtest", "pipeline", "smoke",
         "kvtest_smoke.json")
     if not os.path.isfile(path):        # tolerate trimmed checkouts
         import pytest
-        pytest.skip("configs/pipeline/kvtest/smoke not present")
+        pytest.skip("configs/kvtest/pipeline/smoke not present")
     merged = bm.load_scenario_config(path)
     assert merged["scenario"] == "pipeline"
     assert merged["engine"] == "kvtest"
@@ -588,23 +588,23 @@ def test_webui_validate_and_inventory():
     from webui.backend.routers import configs as cfg_router
     # valid kvtest content passes the kvtest_plan shape validation
     smoke = json.load(open(os.path.join(
-        ROOT, "configs", "pipeline", "kvtest", "smoke",
+        ROOT, "configs", "kvtest", "pipeline", "smoke",
         "kvtest_smoke.json"),
         encoding="utf-8"))
     errs = cfg_router.validate_config_content(
-        os.path.join(bm.CONFIGS_DIR, "pipeline", "kvtest", "smoke",
+        os.path.join(bm.CONFIGS_DIR, "kvtest", "pipeline", "smoke",
                      "zz-test.json"),
         json.dumps(smoke))
     assert errs == []
     # protocol outside tcp/rdma/ub is rejected
     bad = dict(smoke, protocol="xxx")
     errs = cfg_router.validate_config_content(
-        os.path.join(bm.CONFIGS_DIR, "pipeline", "kvtest", "smoke",
+        os.path.join(bm.CONFIGS_DIR, "kvtest", "pipeline", "smoke",
                      "zz-test.json"),
         json.dumps(bad))
     assert any("protocol" in e for e in errs)
-    # the config inventory exposes kvtest as a subtree of the pipeline category
+    # inventory is engine-grouped: python/kvtest, with scenario subtrees
     inv = cfg_router.api_configs(None, {})
-    assert "kvtest" not in inv["categories"]
-    assert "pipeline" in inv["categories"]
-    assert inv["categories"]["pipeline"]["config_count"] >= 5
+    assert "python" in inv["categories"] and "kvtest" in inv["categories"]
+    assert "pipeline" not in inv["categories"]
+    assert inv["categories"]["kvtest"]["config_count"] >= 3
