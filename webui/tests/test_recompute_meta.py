@@ -18,7 +18,7 @@ ROWS = "".join(
 def test_derive_log_meta_from_names(tmp_path):
     cases = {
         "cfg.benchmark_c1_t1_8MB.log": dict(size="8MB", role=None, node=None),
-        "cfg.benchmark_c1_t8_8MB.dual_n1_c0_p9301.reader.log":
+        "cfg.benchmark_c1_t8_8MB.reader_n1_c0_p9301.reader.log":
             dict(size="8MB", role="reader", node="n1"),
         "cfg.benchmark_c1_t8_128KB.writer_n2_w0.log":
             dict(size="128KB", role="writer", node="n2"),
@@ -31,7 +31,7 @@ def test_derive_log_meta_from_names(tmp_path):
 
 
 def test_collect_local_stats_keeps_size_role_node(tmp_path):
-    log = tmp_path / "cfg.benchmark_c1_t8_8MB.dual_n1_c0_p9301.writer.log"
+    log = tmp_path / "cfg.benchmark_c1_t8_8MB.writer_n1_c0_p9301.writer.log"
     log.write_text(ROWS, encoding="utf-8")
     stats = bm._collect_local_stats(str(tmp_path))
     assert stats and stats[0].endswith(".stats.json")

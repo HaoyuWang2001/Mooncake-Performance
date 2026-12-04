@@ -2526,12 +2526,12 @@ def test_report_engine_scenario_inference_and_pipeline_params():
     assert bm._report_engine({"engine": "kvtest"}) == "kvtest"
     assert bm._report_engine({}, None, "kvtest") == "kvtest"
     assert bm._report_engine({"engine": "python"}, None, "kvtest") == "python"
-    assert bm._report_scenario({"scenario": "kvtest"}, None, "kvtest") == \
-        "pipeline"
+    with pytest.raises(ValueError):
+        bm._report_scenario({"scenario": "kvtest"}, None, "kvtest")
     assert bm._report_scenario({"scenario": "pipeline"}, None,
                                "python") == "pipeline"
-    assert bm._report_scenario({"scenario": "get_buffer_multi"}, None,
-                               "python") == "basic"
+    with pytest.raises(ValueError):
+        bm._report_scenario({"scenario": "get_buffer_multi"}, None, "python")
     cfg = {"scenario": "pipeline", "base_qps": 10, "qps_multiple": 1,
            "notify_count": 2}
     ps = dict(bm._build_report_params(

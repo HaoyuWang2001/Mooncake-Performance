@@ -65,7 +65,7 @@ def ensure_utf8_stdio():
             pass
 
 
-# --- dual-sink logging: console summary + full benchmark.log --------------
+# --- two-sink logging: console summary + full benchmark.log ---------------
 # log()        console (summary) AND the full log file
 # log_detail() the full log file ALWAYS; console only when verbose
 # log_agg()    multi-node similar lines: full log file ALWAYS (verbatim);
