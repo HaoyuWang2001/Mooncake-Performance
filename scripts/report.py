@@ -1386,8 +1386,7 @@ def _scenario_of(meta):
     mode = m.get("mode")
     if mode in ("basic", "pipeline"):
         return mode
-    if "kvtest" in (mode, m.get("engine")):
-        return "pipeline"
+    # 旧 mode=kvtest（引擎写进形态槽）不再推断为 pipeline：旧 run 不迁移。
     return "basic"
 
 
@@ -1396,7 +1395,8 @@ def _engine_of(meta):
     eng = m.get("engine")
     if eng in ("python", "kvtest"):
         return eng
-    return "kvtest" if m.get("mode") in ("kvtest",) else "python"
+    # 旧 meta 无 engine：不再从 mode=kvtest 反推引擎；徽记退化为 python。
+    return "python"
 
 
 def reduce_scenario(stats, meta, monitors=None, traces=None,
