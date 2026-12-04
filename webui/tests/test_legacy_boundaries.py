@@ -13,12 +13,12 @@ sys.path.insert(0, os.path.join(ROOT, "scripts"))
 import report as rp  # noqa: E402
 
 
-def test_legacy_meta_mode_kvtest_is_normalised():
-    # 旧 run：引擎写在形态槽位（mode=kvtest），无 scenario/engine
-    assert rp._scenario_of({"mode": "kvtest"}) == "pipeline"
-    assert rp._engine_of({"mode": "kvtest"}) == "kvtest"
-    # 旧 run 也可能只有 engine=kvtest（无 mode/scenario）
-    assert rp._scenario_of({"engine": "kvtest"}) == "pipeline"
+def test_legacy_meta_mode_kvtest_is_not_inferred():
+    # 旧 run 不迁移：mode=kvtest 不再推断 pipeline/引擎，退化为 basic/python
+    assert rp._scenario_of({"mode": "kvtest"}) == "basic"
+    assert rp._engine_of({"mode": "kvtest"}) == "python"
+    # 只有 engine 没有 scenario 也不推断形态
+    assert rp._scenario_of({"engine": "kvtest"}) == "basic"
     assert rp._engine_of({"engine": "kvtest"}) == "kvtest"
 
 

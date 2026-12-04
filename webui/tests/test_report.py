@@ -2583,14 +2583,15 @@ def test_kvtest_basic_is_single_overview(tmp_path):
     assert "总览" in joined and "角色" not in joined
 
 
-def test_legacy_kvtest_mode_keeps_pipeline_shape(tmp_path):
-    """旧产物 meta.mode="kvtest"（无 scenario/engine）仍按 pipeline 形态。"""
+def test_explicit_kvtest_pipeline_shape(tmp_path):
+    """显式 scenario=pipeline + engine=kvtest 的产物按 pipeline 形态。"""
     a = _stats(tmp_path, "w.writer", "writer", node="n1")
     b = _stats(tmp_path, "r.reader", "reader", node="n1")
     a2 = _stats(tmp_path, "w2.writer", "writer", node="n2")
     b2 = _stats(tmp_path, "r2.reader", "reader", node="n2")
     data = rp.reduce_scenario(rp.load([a, b, a2, b2]),
-                              {"config": "legacy", "mode": "kvtest"})
+                              {"config": "legacy", "scenario": "pipeline",
+                               "engine": "kvtest"})
     z = data["sizes"]["8MB"]
     assert "node:n1:writer" in z["objects"]
     assert "node:n1:reader" in z["objects"]
