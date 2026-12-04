@@ -4,15 +4,15 @@
   "traffic_mode": "balanced",
   "qps_multiple": 1,
   "notify_count": 1,
-  "client": {
-    "count_per_node": 6,
-    "port_base": 9301
-  },
   "writer": {
+    "count_per_node": 6,
+    "port_base": 9301,
     "operation": "upsert_from",
     "notify_threads": 1
   },
   "reader": {
+    "count_per_node": 6,
+    "port_base": 9401,
     "operation": "get_buffer",
     "num_threads": 1
   },

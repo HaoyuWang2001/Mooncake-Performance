@@ -82,7 +82,7 @@ def test_all_call_sites_wired():
     notify 有两个实现（legacy BaseHTTPRequestHandler 与 fast 轻量 handler），
     两者都必须发 warmup/measured 阶段标记。"""
     src = open(CLIENT, encoding="utf-8").read()
-    assert src.count("_phase_marker(") == 11   # 1 def + 10 call sites
+    assert src.count("_phase_marker(") == 10   # 1 def + 9 call sites
     for needle in (
             '_phase_marker("warmup", "start")   # warmup window opens (incl. prefill puts)',
             '_phase_marker("measured", "start")   # measured window opens',
@@ -91,8 +91,7 @@ def test_all_call_sites_wired():
             '_phase_marker("measured", "start")     # measured window opens',
             '_phase_marker("measured", "end")       # measured window closed',
             '_phase_marker("warmup" if is_warmup else "measured", "start")',
-            '_phase_marker("measured", "end")   # reader window closed (pure-reader pods)',
-            '_phase_marker("measured", "end")   # no-op when the writer already ended'):
+            '_phase_marker("measured", "end")   # reader window closed (pure-reader pods)'):
         assert needle in src, needle
     # marker writes to stderr (fd2 -> runner's glog redirect), never stdout
     assert 'sys.stderr.write("MC_PHASE ' in src

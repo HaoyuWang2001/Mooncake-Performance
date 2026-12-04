@@ -84,26 +84,29 @@ def test_write_scenario_csv_from_stats_only(tmp_path, monkeypatch):
     os.makedirs(str(tmp_path / "results" / "20261112-1000"))
     logdir = tmp_path / "logs" / "rank_smoke"
     logdir.mkdir(parents=True)
-    stem = "rank_smoke.benchmark_c1_t1_8MB.dual_node1_c0_p9301"
-    _mk_stats(str(logdir), stem + ".writer", WRITER_ROWS, SUMMARY_W)
-    _mk_stats(str(logdir), stem + ".reader", READER_ROWS, SUMMARY_R)
+    wstem = "rank_smoke.benchmark_c1_t1_8MB.writer_node1_w1"
+    rstem = "rank_smoke.benchmark_c1_t1_8MB.reader_node1_r0_p9201"
+    _mk_stats(str(logdir), wstem, WRITER_ROWS, SUMMARY_W)
+    _mk_stats(str(logdir), rstem, READER_ROWS, SUMMARY_R)
     cfg = {
         "scenario": "pipeline", "protocol": "ub", "work_mode": "rank",
         "data_size": ["8MB"], "batch_size": 1, "duration": 0,
-        "client": {"count_per_node": 1},
+        "writer": {"count_per_node": 1, "port_base": 9101},
+        "reader": {"count_per_node": 1, "num_threads": 1,
+                   "port_base": 9201},
         "_writer_count": 1, "_reader_count": 1,
         "_key_space": {"8MB": 1000},
     }
     rows = bm.write_scenario_csv(
         str(logdir), cfg, "20261112-1000", "rank_smoke.json")
     roles = [(r["role"], r["instance"]) for r in rows]
-    assert ("writer", "c0") in roles and ("reader", "c0") in roles
+    assert ("writer", "w1") in roles and ("reader", "r0") in roles
     assert ("writer", "TOTAL") in roles and ("reader", "TOTAL") in roles
-    w = [r for r in rows if r["role"] == "writer" and r["instance"] == "c0"][0]
+    w = [r for r in rows if r["role"] == "writer" and r["instance"] == "w1"][0]
     assert w["total"] == 200 and w["success"] == 200
     assert w["client_count"] == 1
     assert "queue_wait_avg_ms" not in w   # writer rows carry no qw
-    r = [r for r in rows if r["role"] == "reader" and r["instance"] == "c0"][0]
+    r = [r for r in rows if r["role"] == "reader" and r["instance"] == "r0"][0]
     assert r["queue_wait_avg_ms"] == 0.5
     assert r["max_depth"] == 5
     # YLT semantics on the stats-first path: qps = successful requests/wall,
@@ -124,8 +127,8 @@ def test_stats_first_csv_tolerates_old_stats_products(tmp_path, monkeypatch):
     os.makedirs(str(tmp_path / "results" / "20261112-1000"))
     logdir = tmp_path / "logs" / "rank_smoke"
     logdir.mkdir(parents=True)
-    stem = "rank_smoke.benchmark_c1_t1_8MB.dual_node1_c0_p9301"
-    sp = _mk_stats(str(logdir), stem + ".writer", WRITER_ROWS, SUMMARY_W)
+    stem = "rank_smoke.benchmark_c1_t1_8MB.writer_node1_w1"
+    sp = _mk_stats(str(logdir), stem, WRITER_ROWS, SUMMARY_W)
     st = json.load(open(sp, encoding="utf-8"))
     for key in ("p90_ms",) + tuple(bm.LATENCY_THRESHOLD_COLUMNS):
         st["global"].pop(key, None)
@@ -136,13 +139,15 @@ def test_stats_first_csv_tolerates_old_stats_products(tmp_path, monkeypatch):
     cfg = {
         "scenario": "pipeline", "protocol": "ub", "work_mode": "rank",
         "data_size": ["8MB"], "batch_size": 1, "duration": 0,
-        "client": {"count_per_node": 1},
+        "writer": {"count_per_node": 1, "port_base": 9101},
+        "reader": {"count_per_node": 1, "num_threads": 1,
+                   "port_base": 9201},
         "_writer_count": 1, "_reader_count": 1,
         "_key_space": {"8MB": 1000},
     }
     rows = bm.write_scenario_csv(
         str(logdir), cfg, "20261112-1000", "rank_smoke.json")
-    w = [r for r in rows if r["role"] == "writer" and r["instance"] == "c0"][0]
+    w = [r for r in rows if r["role"] == "writer" and r["instance"] == "w1"][0]
     assert w["p90_ms"] == 0 and w[">2000us"] == 0
     assert w["qps"] == 20.0 and w["total"] == 200
 

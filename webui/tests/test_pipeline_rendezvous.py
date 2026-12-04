@@ -64,23 +64,6 @@ def test_pipeline_plan_qps_per_node_semantics():
     assert plan["per_writer_qps"] == 52.5    # 105 per node / 2 writers
 
 
-def test_pipeline_plan_dual_client_mode():
-    cfg = {"base_qps": 105, "qps_multiple": 1, "notify_count": 10,
-           "client": {"count_per_node": 2, "port_base": 9301},
-           "writer": {"operation": "put_batch", "notify_threads": 10},
-           "reader": {"operation": "get", "num_threads": 1}}
-    plan = bm.pipeline_plan(cfg, node_count=6)
-    assert plan["dual"] is True
-    assert len(plan["clients"]) == 12          # 2 per node x 6 nodes
-    assert [c["id"] for c in plan["clients"]] == list(range(12))
-    # per-node port numbering; k8s overrides all to port_base at
-    # materialization time (every pod has its own netns)
-    assert [c["port"] for c in plan["clients"]] == [9301, 9302] * 6
-    assert plan["per_node_qps"] == 105
-    assert plan["per_writer_qps"] == 52.5      # 105 / 2 clients per node
-    assert plan["writers"] is plan["clients"] and plan["readers"] is plan["clients"]
-
-
 def test_pipeline_client_timeout_covers_long_recall_window():
     cfg = {"duration": 300, "warmup": {"duration": 5}}
     timeout_s = bm._pipeline_client_timeout(
@@ -207,18 +190,20 @@ def test_etcd_range_via_controller_proxy(endpoints):
 
 def test_pipeline_k8s_roles_shape():
     """k8s deployment role list shape: each item must be an unpackable
-    (role, entries, port_base) 3-tuple — dual yields ONE 'client' entry,
-    separate yields reader+writer. Locks the regression where the dual
+    (role, entries, port_base) 3-tuple — split-pod yields ONE 'client' entry,
+    separate yields reader+writer. Locks the regression where the split-pod
     branch returned the bare tuple and the for-loop unpacked its elements
     ('too many values to unpack (expected 3)')."""
-    dual = bm.pipeline_plan(
-        {"client": {"count_per_node": 2, "port_base": 9301},
-         "writer": {}, "reader": {}}, node_count=2)
-    roles = bm._pipeline_k8s_roles(dual)
+    split = bm.kvtest_plan(
+        {"scenario": "kvtest",
+         "client": {"count_per_node": 2, "port_base": 9301},
+         "writer": {"count_per_node": 2, "port_base": 9101},
+         "reader": {"count_per_node": 2, "port_base": 9201}}, node_count=2)
+    roles = bm._pipeline_k8s_roles(split)
     items = list(roles)
     assert len(items) == 1
     role, entries, base = items[0]           # must unpack cleanly
-    assert role == "client" and base == 9301 and len(entries) == 4
+    assert role == "client" and base == 9101 and len(entries) == 4
     assert all(isinstance(i, tuple) and len(i) == 3 for i in items)
 
     sep = bm.pipeline_plan(

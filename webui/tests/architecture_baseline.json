@@ -1,14 +1,14 @@
 {
  "benchmark.py": {
-  "kvtest": 382,
-  "pipeline": 295,
+  "kvtest": 379,
+  "pipeline": 275,
   "basic": 85,
-  "k8s": 573,
-  "pod": 584,
-  "ssh": 139,
+  "k8s": 572,
+  "pod": 581,
+  "ssh": 138,
   "engine": 32,
   "scenario": 240,
-  "dual": 89
+  "dual": 4
  },
  "utils.py": {
   "kvtest": 0,
@@ -56,13 +56,13 @@
  },
  "scripts/mooncake_benchmark_client.py": {
   "kvtest": 0,
-  "pipeline": 125,
-  "basic": 14,
+  "pipeline": 100,
+  "basic": 13,
   "k8s": 1,
-  "pod": 6,
+  "pod": 5,
   "ssh": 1,
   "engine": 0,
-  "scenario": 39,
-  "dual": 34
+  "scenario": 38,
+  "dual": 0
  }
 }

@@ -100,7 +100,7 @@ def test_warmup_drains_before_measurement(monkeypatch):
 
 
 def test_notify_plan_validation():
-    for cfg in ({"writer": {}}, {"client": {"count_per_node": 2}, "writer": {}}):
+    for cfg in ({"writer": {}},):
         assert bm.pipeline_plan(cfg)["notify_async"] is False
         cfg["writer"].update(notify_async=True, notify_max_inflight=17)
         plan = bm.pipeline_plan(cfg)
@@ -171,14 +171,16 @@ def test_async_client_lifetime_includes_both_drains():
 
 
 def test_notify_metrics_exported_to_csv(tmp_path):
-    log = tmp_path / "test.benchmark_c1_t1_8MB.dual_worker_c0_p9301.writer.log"
+    log = tmp_path / "test.benchmark_c1_t1_8MB.writer_worker_w1.log"
     log.write_text('SUMMARY\t' + json.dumps(dict(
         mode="pipeline_writer_summary", notify_submitted=3, notify_ok=2,
         notify_fail=1, notify_avg_ms=12, notify_drain_ms=9)) + '\n', encoding="utf-8")
     cfg = dict(scenario="pipeline", protocol="tcp", data_size=["8MB"],
-               duration=30, client={"count_per_node": 1},
-               writer={"operation": "put", "notify_async": True},
-               reader={"operation": "get"})
+               duration=30,
+               writer={"operation": "put", "notify_async": True,
+                       "count_per_node": 1},
+               reader={"operation": "get", "count_per_node": 1,
+                       "num_threads": 1})
     rows = bm.write_scenario_csv(str(tmp_path), cfg, "ts", "test.json",
                                  result_dir=str(tmp_path))
     writer = next(row for row in rows if row["role"] == "writer")
@@ -193,8 +195,8 @@ def notify_server(monkeypatch):
     handler = client._PipelineNotifyHandler
     queue = Queue(maxsize=8192)
     for key, value in dict(queue=queue, deadline=time.time() + 60,
-                           qlock=threading.Lock(), qdepth=0, qmax=0,
-                           start_event=threading.Event()).items():
+                           qlock=threading.Lock(), qdepth=0,
+                           qmax=0).items():
         monkeypatch.setattr(handler, key, value)
     server = client._PipelineNotifyServer(("127.0.0.1", 0), handler)
     thread = threading.Thread(target=server.serve_forever, daemon=True)
@@ -211,10 +213,10 @@ def test_http_keepalive_reuses_connection_and_frames_all_replies(notify_server):
     try:
         for i in range(20):
             pool.send(reader, "/notify?key=k{}&writer_id=0".format(i))
-        for path in ("/health", "/start", "/unknown", "/shutdown"):
+        for path in ("/health", "/unknown", "/shutdown"):
             pool.send(reader, path)
         assert queue.qsize() == 20
-        assert pool.created == 1 and pool.reused == 23
+        assert pool.created == 1 and pool.reused == 22
     finally:
         pool.close()
 

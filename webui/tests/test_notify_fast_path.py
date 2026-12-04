@@ -47,8 +47,7 @@ def test_query_parser_matches_urllib(query):
 class _StateSnapshot(object):
     """Save/restore the reader-side class state around a test."""
 
-    ATTRS = ("queue", "deadline", "exit_grace", "start_event",
-             "qdepth", "qmax", "qlock")
+    ATTRS = ("queue", "deadline", "exit_grace", "qdepth", "qmax", "qlock")
 
     def __init__(self):
         handler = client._PipelineNotifyHandler
@@ -68,7 +67,6 @@ def reader(request):
     handler.queue = queue
     handler.deadline = time.time() + 60.0
     handler.exit_grace = 5.0
-    handler.start_event = threading.Event()
     handler.qdepth = 0
     handler.qmax = 0
     handler.qlock = threading.Lock()
@@ -153,15 +151,6 @@ def test_warmup_flag_and_phase_marker(reader):
     finally:
         sock.close()
     assert reader["queue"].get_nowait()[3] is True
-
-
-def test_start_sets_event(reader):
-    sock = _connect(reader["port"])
-    try:
-        _request(sock, "/start")
-    finally:
-        sock.close()
-    assert reader["handler"].start_event.is_set()
 
 
 def test_shutdown_closes_window(reader):

@@ -26,7 +26,7 @@ configs/pipeline/
 ├── recall/                     # 召排（6 个，平铺，恒 1w1r）
 │   ├── _configs.json
 │   └── recall_{pulse,balanced}_1w1r_{1,2,3}x.json
-├── smoke/                      # 双角色最小场景集（client 块选择 dual 模式）
+├── smoke/                      # 双角色最小场景集（split：writer/reader 进程分离）
 │   ├── rank_smoke.json         # 105qps/1x/1写10读/client N*2/store N*1/8MB（需 N>=6）
 │   └── recall_smoke.json       # 35qps/1x/1写1读/client N*6/store N*2/3.5MB
 └── demo/                       # 传统分离角色冒烟（2 个）
@@ -47,11 +47,11 @@ configs/pipeline/
 
 ## 双角色模式（smoke/）
 
-`client` 块出现即选择 dual 部署：`{"count_per_node": X, "port_base": 9301}`。每个
-client 进程 = 1 writer + 1 reader（单端口四 endpoint）；notify 抽样排除自身，
-**校验条件 notify_count ≤ client 数 - 1**；`store_count_per_node` 为记录性元数据
-（进 CSV `store_count` 列，store 由外部部署）。qps 为单节点语义：每 client =
-节点速率 / cpn。
+dual（单进程同时承担 writer+reader）已移除（Q29）：split 是唯一拓扑。
+每个角色用各自的 `count_per_node` / `port_base`（必须不同），notify 抽样池 =
+reader 进程数，**校验条件 notify_count ≤ reader 数**；`store_count_per_node` 为
+记录性元数据（进 CSV `store_count` 列，store 由外部部署）。qps 为单节点语义：
+每 writer = 节点速率 / writer cpn。
 
 **key 空间**：pipeline **没有 `key_count` 参数**（残留字段 WARN+忽略）——可写量完全由 store
 容量决定：`floor(effective × 0.9 / data_size / writers)`，经 `--key-count` 恒注入（写满回绕，
@@ -60,9 +60,9 @@ put 家族先删后写、upsert_from 覆盖写）。**容量解析**：探测恒
 **effective = min(A, B)**（A>B 用满集群、A<B 只用部分），单源直用，双缺场景 FAIL。
 启动摘要与场景头（资源创建前）会打印 configured/probed/effective 与每 size 的 per-writer key 数。
 
-**日志分离**：dual client 的 writer/reader 输出写入两个日志
-（`*.dual_<node>_c<id>_p<port>.writer.log` / `.reader.log`），CSV 与 latency/queue-wait
-绘图按角色分开，不再混在一起。
+**日志分离**：writer/reader 进程各自一个日志
+（`*.writer_<node>_w<gid>.log` / `*.reader_<node>_r<idx>_p<port>.log`），CSV 与
+latency/queue-wait 绘图按角色分开，不再混在一起。
 
 ## writer 块
 
