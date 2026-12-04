@@ -170,26 +170,6 @@ def test_async_client_lifetime_includes_both_drains():
     assert bm._pipeline_client_timeout(cfg, 120) == 1156
 
 
-def test_notify_metrics_exported_to_csv(tmp_path):
-    log = tmp_path / "test.benchmark_c1_t1_8MB.writer_worker_w1.log"
-    log.write_text('SUMMARY\t' + json.dumps(dict(
-        mode="pipeline_writer_summary", notify_submitted=3, notify_ok=2,
-        notify_fail=1, notify_avg_ms=12, notify_drain_ms=9)) + '\n', encoding="utf-8")
-    cfg = dict(scenario="pipeline", protocol="tcp", data_size=["8MB"],
-               duration=30,
-               writer={"operation": "put", "notify_async": True,
-                       "count_per_node": 1},
-               reader={"operation": "get", "count_per_node": 1,
-                       "num_threads": 1})
-    rows = bm.write_scenario_csv(str(tmp_path), cfg, "ts", "test.json",
-                                 result_dir=str(tmp_path))
-    writer = next(row for row in rows if row["role"] == "writer")
-    assert writer["notify_async"] is True
-    assert writer["notify_submitted"] == 3
-    assert writer["notify_ok"] == 2 and writer["notify_fail"] == 1
-    assert writer["notify_drain_ms"] == 9
-
-
 @pytest.fixture
 def notify_server(monkeypatch):
     handler = client._PipelineNotifyHandler

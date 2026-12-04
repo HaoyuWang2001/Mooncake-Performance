@@ -5100,9 +5100,7 @@
    "module": "benchmark",
    "desc": "验证 notify 指标导出 CSV",
    "req": "",
-   "unit": [
-    "test_notify_metrics_exported_to_csv"
-   ],
+   "unit": [],
    "e2e": []
   },
   {

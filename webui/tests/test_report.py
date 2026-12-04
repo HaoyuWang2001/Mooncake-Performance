@@ -275,8 +275,9 @@ def test_rebuild_combined_parent_rebuilds_children(tmp_path, monkeypatch):
     assert units["units"] and units["units"][0]["report_html"].endswith(
         "report.html")
     # 子 CSV + 子 detail
-    assert (parent / "rank" / "rank_smoke.csv").is_file()
-    assert (parent / "rank" / "benchmark_detail.csv").is_file()
+    # 无 reduced.json：CSV 保留原样（此处本就没有），报表/overview 仍重建
+    assert not (parent / "rank" / "rank_smoke.csv").exists()
+    assert not (parent / "rank" / "benchmark_detail.csv").exists()
     # 父总览重渲染（rank_smoke 卡片）
     ov = (parent / "report" / "overview.html").read_text(encoding="utf-8")
     assert "rank_smoke" in ov
