@@ -113,3 +113,35 @@ def test_dispatch_uses_engine_and_rejects_unsupported_cell():
     assert "unsupported" in str(exc.value).lower()
     with pytest.raises(RuntimeError):
         bm._scenario_runner("python", "unknown")
+
+
+def test_engine_adapter_owns_kvtest_artifacts_and_instance_config():
+    from moonperf.engines.kvtest import config as kc
+    assert bm.KVTEST_WRITER_OPS is kc.WRITER_OPS
+    assert bm.KVTEST_READER_OPS is kc.READER_OPS
+    assert bm._kvtest_writer_operation({"writer": {"operation": "put_batch"}}) \
+        == "put_batch"
+    assert bm._kvtest_artifact_base("cfg", 1, 9101, "8MB") == \
+        kc.artifact_base("cfg", 1, 9101, "8MB")
+    assert bm._kvtest_artifact_prefix("cfg").startswith("kv")
+
+
+def test_build_instance_config_delegates_to_engine(monkeypatch):
+    from moonperf.engines.kvtest import config as kc
+    seen = {}
+
+    def fake(cfg, globals_cfg, plan, entry, role, ds_label, key_pool,
+             all_instances, targets, key_namespace=None):
+        seen.update(targets=targets, role=role, ns=key_namespace)
+        return {"built": True}
+
+    monkeypatch.setattr(kc, "build_instance_config", fake)
+    monkeypatch.setattr(bm, "_kvtest_store_targets",
+                        lambda g, c: ("meta", "master"))
+    out = bm.build_kvtest_instance_config(
+        {"protocol": "tcp"}, {}, {}, {"writer_threads": 1},
+        {"iid": 0, "port": 9101, "_out_dir": "/o"}, "writer", "8MB", 10, [],
+        key_namespace="rank")
+    assert out == {"built": True}
+    assert seen == {"targets": ("meta", "master"), "role": "writer",
+                    "ns": "rank"}

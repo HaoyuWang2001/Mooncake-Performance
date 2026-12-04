@@ -984,6 +984,34 @@ def parse_data_size(data_size_str):
         return int(float(data_size_str))
 
 
+def parse_size_bytes(value):
+    """Parse an int/float byte count or strings like 512KB / 1GB (1024 base)."""
+    if isinstance(value, bool):
+        raise RuntimeError("invalid size (bool): {!r}".format(value))
+    if isinstance(value, (int, float)):
+        n = int(value)
+    else:
+        raw = str(value).strip().upper()
+        units = {"B": 1, "KB": 1024, "MB": 1024 ** 2,
+                 "GB": 1024 ** 3, "TB": 1024 ** 4}
+        n = None
+        for unit in sorted(units, key=len, reverse=True):
+            if raw.endswith(unit):
+                try:
+                    n = int(float(raw[:-len(unit)].strip()) * units[unit])
+                except ValueError:
+                    pass
+                break
+        if n is None:
+            try:
+                n = int(float(raw))
+            except ValueError:
+                raise RuntimeError("invalid size string: {!r}".format(value))
+    if n <= 0:
+        raise RuntimeError("size must be positive: {!r}".format(value))
+    return n
+
+
 def percentile(sorted_vals, p):
     if not sorted_vals:
         return 0.0

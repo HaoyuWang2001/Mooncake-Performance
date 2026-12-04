@@ -46,7 +46,7 @@ from utils import (StopRequested, _drain_chan, _ssh_client, _ssh_drop,
                    flush_agg, get_node, is_k8s_node,
                    kubectl_exec_line, kubectl_prefix, load_json, log,
                    log_agg, log_detail, log_phase, parse_data_size,
-                   percentile,
+                   parse_size_bytes, percentile,
                    close_detail_log, request_stop, run_ssh, scp_pull,
                    scp_push, set_detail_log, set_stop_file, set_verbose,
                    ssh_check_output, stop_requested, verbose_enabled)
@@ -64,7 +64,13 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "scr
 import bench_etcd
 
 from moonperf.deployments.base import deployment_for  # noqa: E402
+from moonperf.core import paths as core_paths  # noqa: E402
+from moonperf.core import workers as core_workers  # noqa: E402
+from moonperf.core.stages import StageTracker  # noqa: E402
 from moonperf.engines import base as engine_base  # noqa: E402
+from moonperf.engines.kvtest import config as kvtest_config  # noqa: E402
+from moonperf.engines.kvtest import plan as kvtest_engine_plan  # noqa: E402
+from moonperf.scenarios import base as scenario_base  # noqa: E402
 import moonperf.registry as cell_registry  # noqa: E402
 
 ROOT = os.path.dirname(os.path.abspath(__file__))
@@ -479,35 +485,13 @@ def _kvtest_report_context(cluster, ts, remote_log_dir, is_k8s):
 
 
 def data_size_list(cfg):
-    """Validate and return the scenario's data_size entries.
-
-    ``data_size`` must be a non-empty array of size strings (e.g.
-    ``["8MB"]`` or ``["128KB", "1MB", "4MB", "8MB"]``). Both basic and
-    pipeline scenarios sweep over the entries: one full run per size.
-    """
-    raw = cfg.get("data_size")
-    if not isinstance(raw, list) or not raw:
-        raise RuntimeError(
-            'data_size must be a non-empty array, e.g. ["8MB"] '
-            'or ["128KB", "1MB", "4MB", "8MB"] (got {})'.format(raw))
-    return [str(s) for s in raw]
+    """Validate and return the scenario's data_size entries (shared)."""
+    return scenario_base.data_size_list(cfg)
 
 
 def build_runs(cfg):
-    """Resolve the basic run matrix.
-
-    The matrix is the cross product: every params (num_clients,
-    num_threads) combo runs once per data_size, ordered outer-by-size so
-    the remote value.bin rebuild happens once per size group.
-
-    Returns a list of (num_clients, num_threads, data_size) tuples.
-    """
-    sizes = data_size_list(cfg)
-    params = cfg["params"]
-    combos = [(int(p["num_clients"]), int(p["num_threads"])) for p in params]
-    if not combos:
-        raise RuntimeError("params resolved to an empty run matrix")
-    return [(c, t, ds) for ds in sizes for (c, t) in combos]
+    """basic run matrix (delegates to the scenario module)."""
+    return scenario_base.runs("basic", cfg)
 
 
 _STORE_METRICS = (
@@ -1462,83 +1446,8 @@ def _pipeline_key_budget(globals_cfg, writer_count, ds_bytes, batch_size,
 
 
 def pipeline_plan(cfg, node_count=1):
-    """Derive the writer/reader process plan from a pipeline config.
-
-    Cluster-oriented: both roles start count_per_node processes on EVERY
-    node of the cluster (N = cluster.json nodes on ssh / Ready k8s nodes),
-    so:
-      writer total = writer.count_per_node * N
-      reader pool = reader.count_per_node * N
-    ("1w*xr" is simply writer.count_per_node=1 + notify_count=x.)
-
-    Port bases are configurable per role — writer.port_base (default 9101,
-    the writer HTTP /start port) and reader.port_base (default 9201, the
-    reader HTTP /notify port). Ports number PER NODE: the i-th process of
-    a node gets port_base + i (k8s pods all use port_base itself — every
-    pod has its own network namespace).
-
-    Per-node write QPS = base_qps * qps_multiple. It is split evenly across
-    the writers on that node, and cluster total is per-node QPS
-    times N. Writers get global gids 1..W and readers global indices 0..R-1
-    in node order. The plan carries the node SLOT; the caller materializes
-    concrete node names (ssh cluster nodes / k8s pod names) into entry["node"].
-    The reader pool must cover notify_count.
-
-    The legacy writer/reader client_nodes lists are gone — the benchmark
-    faces the whole cluster, not per-role node assignments.
-    """
-    writer_cfg = cfg.get("writer", {}) or {}
-    reader_cfg = cfg.get("reader", {}) or {}
-    client_cfg = cfg.get("client", {}) or {}
-    if client_cfg:
-        raise RuntimeError(
-            "pipeline 不再支持 client 块（dual 模式已移除，Q29）：改用 "
-            "writer/reader 的 count_per_node/port_base（split 是唯一拓扑）")
-    w_cpn = int(writer_cfg.get("count_per_node", 1))
-    r_cpn = int(reader_cfg.get("count_per_node", 1))
-    w_base = int(writer_cfg.get("port_base", 9101))
-    r_base = int(reader_cfg.get("port_base", 9201))
-    # ---- qps is PER-NODE: base_qps (x qps_multiple) is the rate ONE node
-    # sustains; every client of that node shares it equally. Cluster total
-    # = per_node x N. ----
-    base_qps = float(cfg.get("base_qps", 0))
-    qps_multiple = float(cfg.get("qps_multiple", 1))
-    per_node_qps = base_qps * qps_multiple
-    total_qps = per_node_qps * node_count
-    notify_async = writer_cfg.get("notify_async", False)
-    if not isinstance(notify_async, bool):
-        raise RuntimeError("writer.notify_async must be a JSON boolean")
-    notify_max_inflight = int(writer_cfg.get("notify_max_inflight", 256))
-    if notify_max_inflight < 1:
-        raise RuntimeError("writer.notify_max_inflight must be >= 1")
-    notify_queue_size = int(writer_cfg.get("notify_queue_size", notify_max_inflight))
-    if notify_queue_size < 1:
-        raise RuntimeError("writer.notify_queue_size must be >= 1")
-    writers = []
-    readers = []
-    for slot in range(node_count):
-        for local in range(w_cpn):
-            writers.append({"gid": len(writers) + 1, "slot": slot,
-                            "local": local, "port": w_base + local})
-        for local in range(r_cpn):
-            readers.append({"index": len(readers), "slot": slot,
-                            "local": local, "port": r_base + local})
-    per_writer_qps = (per_node_qps / w_cpn) if w_cpn else per_node_qps
-    return {
-        "writers": writers,
-        "readers": readers,
-        "total_qps": total_qps,
-        "per_node_qps": per_node_qps,
-        "per_writer_qps": per_writer_qps,
-        "notify_count": int(cfg.get("notify_count", 1)),
-        "notify_threads": int(writer_cfg.get("notify_threads", 1)),
-        "notify_async": notify_async,
-        "notify_max_inflight": notify_max_inflight,
-        "notify_queue_size": notify_queue_size,
-        "reader_threads": int(reader_cfg.get("num_threads", 1)),
-        "writer_port_base": w_base,
-        "reader_port_base": r_base,
-    }
+    """pipeline process plan (delegates to the scenario module)."""
+    return scenario_base.plan("pipeline", cfg, node_count)
 
 
 # --------------------------------------------------------------------------
@@ -1548,56 +1457,25 @@ def pipeline_plan(cfg, node_count=1):
 # our pipeline-style operation names -> kvtest-native names. The binary
 # normalizes both forms, but writing the native form keeps summary.json op
 # keys stable for the CSV aggregation.
-KVTEST_WRITER_OPS = {
-    "put": "upsert",
-    "upsert": "upsert",
-    "setStringView": "upsert",
-    "put_batch": "batch_upsert_from",
-    "batch_upsert_from": "batch_upsert_from",
-    "batchUpsertFrom": "batch_upsert_from",
-    "mSet": "batch_upsert_from",
-    "put_from": "upsert_from",
-    "upsert_from": "upsert_from",
-    "upsertFrom": "upsert_from",
-    "remove": "remove",
-    "del": "remove",
-}
-KVTEST_READER_OPS = {
-    "get": "get_buffer",
-    "get_batch": "batch_get_buffer",
-    "batch_get_buffer": "batch_get_buffer",
-    "batchGetBuffer": "batch_get_buffer",
-    "mGet": "batch_get_buffer",
-    "get_into": "get_buffer",
-    "get_buffer": "get_buffer",
-    "getBuffer": "get_buffer",
-    "exist": "exist",
-    "isExist": "exist",
-}
+KVTEST_WRITER_OPS = kvtest_config.WRITER_OPS
+KVTEST_READER_OPS = kvtest_config.READER_OPS
 
 
 def _kvtest_artifact_prefix(cfg_name):
-    """Short, stable per-config prefix for remote/local kvtest artifacts.
-
-    The full config name already appears in the parent local directory. K8s
-    pod names can be 80+ characters, so repeating config+pod in every file
-    exceeded Windows MAX_PATH before plotting even started.
-    """
-    digest = hashlib.sha1(cfg_name.encode("utf-8")).hexdigest()[:10]
-    return "kv" + digest
+    return kvtest_config.artifact_prefix(cfg_name)
 
 
 def _kvtest_artifact_base(cfg_name, iid, port, data_size):
-    return "{}.i{}_p{}.kvtest_{}".format(
-        _kvtest_artifact_prefix(cfg_name), iid, port, data_size)
+    return kvtest_config.artifact_base(cfg_name, iid, port, data_size)
 
 
 def _kvtest_writer_operation(cfg):
-    return ((cfg.get("writer", {}) or {}).get("operation") or "upsert_from")
+    return kvtest_config.writer_operation(cfg)
 
 
 def _kvtest_reader_operation(cfg):
-    return ((cfg.get("reader", {}) or {}).get("operation") or "get_buffer")
+    return kvtest_config.reader_operation(cfg)
+
 
 # runner-script marker for pid liveness probes of kvtest instances (the
 # ledger pid is the run_kvtest.sh bash wrapper; see _PIPELINE_PID_MARKER)
@@ -1605,81 +1483,11 @@ _KVTEST_PID_MARKER = "run_kvtest.sh"
 
 
 def kvtest_plan(cfg, node_count=1):
-    """Build the kvtest process plan on top of the pipeline topology.
-
-    A ``client`` block always means one writer + one reader PROCESS per client
-    pod (split).  ``client.process_mode`` is a removed knob — presence is only
-    warned about.
-
-    Without a ``client`` block, writer and reader processes remain separately
-    deployed as in pipeline mode (separate).
-
-    kvtest namespaces keys and notify senders by ``instance_id``, so every
-    actual process gets a cluster-global id: writers take 0..W-1 and readers
-    continue at W.
-    """
-    client_cfg = cfg.get("client", {}) or {}
+    """kvtest process plan: pipeline load plan + engine-side split adaptation."""
     base_cfg = dict(cfg)
     base_cfg.pop("client", None)
-    plan = pipeline_plan(base_cfg, node_count=node_count)
-    writer_cfg = cfg.get("writer", {}) or {}
-    reader_cfg = cfg.get("reader", {}) or {}
-    plan["writer_threads"] = max(1, int(writer_cfg.get("num_threads", 1) or 1))
-    if client_cfg:
-        if "process_mode" in client_cfg:
-            log("[WARN] kvtest client.process_mode 已删除（固定 split，"
-                "同 pod 内 writer/reader 两个进程）；忽略配置值 {}"
-                .format(client_cfg.get("process_mode")))
-        writer_base = int(writer_cfg.get("port_base", 9101))
-        reader_base = int(reader_cfg.get("port_base", 9201))
-        if writer_base == reader_base:
-            raise RuntimeError(
-                "kvtest split requires different writer.port_base "
-                "and reader.port_base")
-        c_cpn = int(client_cfg.get("count_per_node", 1))
-        c_base = int(client_cfg.get("port_base", 9301))
-        clients = []
-        for slot in range(node_count):
-            for local in range(c_cpn):
-                clients.append({"id": len(clients), "slot": slot,
-                                "local": local, "port": c_base + local})
-        writers = []
-        readers = []
-        for index, client in enumerate(clients):
-            writer = dict(client)
-            writer.update({
-                "iid": index,
-                "pair_index": index,
-                "port": writer_base + client["local"],
-            })
-            reader = dict(client)
-            reader.update({
-                "iid": len(clients) + index,
-                "pair_index": index,
-                "port": reader_base + client["local"],
-            })
-            writers.append(writer)
-            readers.append(reader)
-        per_client_qps = (plan["per_node_qps"] / c_cpn) if c_cpn \
-            else plan["per_node_qps"]
-        plan.update({
-            "split_pod": True,
-            "process_mode": "split",
-            "clients": clients,
-            "writers": writers,
-            "readers": readers,
-            "per_writer_qps": per_client_qps,
-            "writer_port_base": writer_base,
-            "reader_port_base": reader_base,
-        })
-    else:
-        plan["process_mode"] = "separate"
-        base = len(plan["writers"])
-        for i, w in enumerate(plan["writers"]):
-            w["iid"] = i
-        for r in plan["readers"]:
-            r["iid"] = base + r["index"]
-    return plan
+    plan = pipeline_plan(base_cfg, node_count)
+    return kvtest_engine_plan.adapt_plan(cfg, plan, node_count)
 
 
 def _kvtest_split_qps(per_node_qps, cpn, local):
@@ -1738,16 +1546,8 @@ def apply_cli_overrides(cfg, args):
 
 
 def scenario_paths(globals_cfg, ts, cfg_name, local_result_dir=None):
-    pod_ws = globals_cfg.get("_pod_workspace")
-    if pod_ws:
-        # k8s: paths inside the pod (workspace/scripts, workspace/logs/<ts>)
-        remote_dir = pod_ws
-        remote_scripts = pod_ws + "/scripts"
-        remote_log_dir = "{}/logs/{}".format(pod_ws, ts)
-    else:
-        remote_dir = globals_cfg["remote_dir"]
-        remote_scripts = remote_dir + "/scripts"
-        remote_log_dir = "{}/{}/logs".format(globals_cfg["remote_results_dir"], ts)
+    remote_dir, remote_scripts, remote_log_dir = core_paths.remote_layout(
+        globals_cfg, ts)
     remote_runner_basic = remote_scripts + "/run_benchmark_basic.sh"
     remote_runner_pipeline = remote_scripts + "/run_benchmark_pipeline.sh"
     # `ts` is also used as the remote/K8s/etcd run identifier.  Parallel
@@ -1756,7 +1556,7 @@ def scenario_paths(globals_cfg, ts, cfg_name, local_result_dir=None):
     # the local filesystem path.  The caller passes the real result directory
     # while standalone runs keep the historical outputs/<ts> fallback.
     result_dir = local_result_dir or os.path.join(RESULTS_DIR, ts)
-    local_log_dir = os.path.join(result_dir, "logs", cfg_name)
+    local_log_dir = core_paths.local_log_dir(result_dir, cfg_name)
     return (remote_dir, remote_scripts, remote_log_dir,
             remote_runner_basic, remote_runner_pipeline, local_log_dir)
 
@@ -1768,7 +1568,7 @@ def remote_profiling_dir(remote_log_dir, cfg_name):
     (SFTP) looks for a literal backslash name. The <cfg_name> subdirectory
     isolates each config's profiling artifacts so multi-config runs never
     overwrite each other."""
-    return "{}/profiling/{}".format(remote_log_dir, cfg_name)
+    return core_paths.remote_profiling_dir(remote_log_dir, cfg_name)
 
 
 def resolve_venv(cluster, globals_cfg):
@@ -1800,34 +1600,6 @@ def resolve_venv(cluster, globals_cfg):
     if legacy:
         return legacy  # legacy bare-string form, kept for old cluster.json
     return ""
-
-
-def parse_size_bytes(value):
-    """Parse an int/float byte count or strings like 512KB / 1GB (1024 base)."""
-    if isinstance(value, bool):
-        raise RuntimeError("invalid size (bool): {!r}".format(value))
-    if isinstance(value, (int, float)):
-        n = int(value)
-    else:
-        raw = str(value).strip().upper()
-        units = {"B": 1, "KB": 1024, "MB": 1024 ** 2,
-                 "GB": 1024 ** 3, "TB": 1024 ** 4}
-        n = None
-        for unit in sorted(units, key=len, reverse=True):
-            if raw.endswith(unit):
-                try:
-                    n = int(float(raw[:-len(unit)].strip()) * units[unit])
-                except ValueError:
-                    pass
-                break
-        if n is None:
-            try:
-                n = int(float(raw))
-            except ValueError:
-                raise RuntimeError("invalid size string: {!r}".format(value))
-    if n <= 0:
-        raise RuntimeError("size must be positive: {!r}".format(value))
-    return n
 
 
 def build_cluster_session(cluster, globals_cfg, remote_dir):
@@ -3401,47 +3173,19 @@ def _build_report_params(cfg, meta, nodes=0):
     return out
 
 
-_UNIT_COMBO_RE = re.compile(r"benchmark_c(\d+)_t(\d+)")
-
-
 def _unit_of(path, mode):
-    """(key, dir_name, label, c, t, size) for one stats/trace file.
+    """Report unit for one stats/trace file (delegates to the scenario).
 
-    basic: 单元 = (c, t, data_size) —— 目录 c{c}_t{t}_{size}
-    pipeline: 单元 = data_size（pipeline 的 c1_t{N} 里 t 是 reader_threads，
-    不是 combo，绝不能当 combo 解析）—— 目录 {size}
-    解析失败（旧命名）退化为一个 "all" 单元。
-    """
-    base = os.path.basename(str(path))
-    size = None
-    m = _LOG_SIZE_RE.search(base)
-    if m:
-        size = (m.group(1) + m.group(2)).upper()
-    mc = _UNIT_COMBO_RE.search(base)
-    c = t = None
-    if mc:
-        c, t = int(mc.group(1)), int(mc.group(2))
-    if mode != "basic" or c is None:
-        sz = size or "all"
-        return (("size", sz), sz, sz, c, t, size)
-    sz = size or "all"
-    return (("basic", c, t, sz),
-            "c{}_t{}_{}".format(c, t, sz),
-            "c{}×t{}{}".format(c, t, " · " + sz if size else ""),
-            c, t, size)
+    Legacy artifacts may still carry mode="kvtest"; their unit shape is the
+    pipeline one (size)."""
+    name = mode if mode in scenario_base.SCENARIO_NAMES else "pipeline"
+    return scenario_base.unit_of(name, path)
 
 
 def _unit_groups(paths, mode):
     """Group file paths by report unit, preserving discovery order."""
-    out = {}
-    for p in paths:
-        key, name, label, c, t, size = _unit_of(p, mode)
-        u = out.get(key)
-        if u is None:
-            u = out[key] = {"paths": [], "name": name, "label": label,
-                            "c": c, "t": t, "size": size}
-        u["paths"].append(p)
-    return out
+    name = mode if mode in scenario_base.SCENARIO_NAMES else "pipeline"
+    return scenario_base.unit_groups(name, paths)
 
 
 def _stats_window(loaded):
@@ -5074,7 +4818,8 @@ def run_basic_scenario(cluster, globals_cfg, cfg, ts, args):
     # with UnboundLocalError (re-assigned inside the try below).
     total_target_qps = float(cfg.get("target_qps", 0) or 0)
     profile_sess = None  # profiling session (set below when matrix is on)
-    stage = "configmap/scripts"
+    stages = StageTracker()
+    stage = stages.enter("configmap/scripts")
     try:
         # ssh: the client node is known from cluster.json (no pod yet);
         # k8s: the pod materializes below and the topology is always
@@ -5139,7 +4884,7 @@ def run_basic_scenario(cluster, globals_cfg, cfg, ts, args):
                 "" if is_k8s else " primary_node={}".format(host)))
         log_phase("资源创建", level=2)
         ensure_configmap(cluster, scenario_params, cluster_session, ts, cfg_name, dry)
-        stage = "deploy pods"
+        stage = stages.enter("deploy pods")
         if is_k8s:
             # k8s: pods are created AFTER the ConfigMap they mount
             primary_node_name = ensure_k8s_pod(cluster, ts, cfg_name, dry)
@@ -5149,7 +4894,7 @@ def run_basic_scenario(cluster, globals_cfg, cfg, ts, args):
         else:
             ensure_pods(cluster, involved_nodes, ts, cfg_name, dry)
         cfg["_primary_node"] = primary_node_name
-        stage = "stage scripts"
+        stage = stages.enter("stage scripts")
         deploy_scripts(cluster, involved_nodes, scenario_params, cluster_session,
                        remote_scripts, remote_log_dir, dry)
         # STOP context: lets the StopRequested handler pull logs while the
@@ -5159,7 +4904,7 @@ def run_basic_scenario(cluster, globals_cfg, cfg, ts, args):
             "local_log_dir": local_log_dir, "remote_log_dir": remote_log_dir,
             "involved_nodes": involved_nodes, "mode": "basic",
         }
-        stage = "remove-keys (pre-run)"
+        stage = stages.enter("remove-keys (pre-run)")
         log_phase("清库 remove-keys", level=2)
         _remove_keys_stage(cluster, globals_cfg, host, node, remote_runner,
                            remote_log_dir, cfg_name, cfg_name, "full",
@@ -5189,21 +4934,21 @@ def run_basic_scenario(cluster, globals_cfg, cfg, ts, args):
                 check_cmd = value_check_cmd(cluster_session["BENCH_REMOTE_DATA_DIR"], scenario, ds_bytes)
                 data_status = ssh_check_output(host, node, check_cmd, dry_run=dry)
                 if data_status != "EXISTS":
-                    stage = "generate-data ({})".format(ds)
+                    stage = stages.enter("generate-data ({})".format(ds))
                     run_stage(host, node, remote_runner,
                               "generate-data", remote_log_dir, cfg_name,
                               extra="--data-size {}".format(ds), dry_run=dry,
                               pull_to=local_log_dir,
                               node_name=primary_node_name, tag="basic")
                 if op in PIPELINE_GET_IFACES:
-                    stage = "prepare-store ({})".format(ds)
+                    stage = stages.enter("prepare-store ({})".format(ds))
                     run_stage(host, node, remote_runner,
                               "prepare-store", remote_log_dir, cfg_name,
                               dry_run=dry, pull_to=local_log_dir,
                               node_name=primary_node_name, tag="basic")
                 current_ds = ds
             if need_remove_before_run:
-                stage = "remove-keys (run {}, {})".format(c, ds)
+                stage = stages.enter("remove-keys (run {}, {})".format(c, ds))
                 _remove_keys_stage(cluster, globals_cfg, host, node,
                                    remote_runner, remote_log_dir, cfg_name,
                                    cfg_name, "full", stage, dry=dry,
@@ -5244,7 +4989,7 @@ def run_basic_scenario(cluster, globals_cfg, cfg, ts, args):
             cfg_duration = float(cfg.get("duration", 0) or 0)
             if cfg_duration > 0:
                 expected = cfg_duration + (5 if warmup == "true" else 0) + 10
-            stage = "benchmark ({}, c{} t{})".format(ds, c, t)
+            stage = stages.enter("benchmark ({}, c{} t{})".format(ds, c, t))
             _hb = (_Heartbeat("basic", expected, hb_interval)
                    if hb_interval else None)
             run_ssh_with_progress(host, node, command,
@@ -5304,7 +5049,7 @@ def run_basic_scenario(cluster, globals_cfg, cfg, ts, args):
         # sweep is deferred to the sweep-end remove-all in main(). The log
         # name is distinct (<cfg>.remove-keys-end.log) so it sits next to the
         # config-start remove-keys log instead of overwriting it.
-        stage = "remove-keys (config end)"
+        stage = stages.enter("remove-keys (config end)")
         log_phase("清理收尾", level=2)
         _remove_keys_stage(cluster, globals_cfg, host, node, remote_runner,
                            remote_log_dir, cfg_name, "remove-keys-end",
@@ -5336,6 +5081,7 @@ def run_basic_scenario(cluster, globals_cfg, cfg, ts, args):
         # the pod table and the raw-log directories. No log extraction.
         if not dry:
             class1 = is_k8s and stage.startswith("deploy")
+            log_detail("[stages] " + " > ".join(stages.history))
             _scenario_failure_report(cluster, cfg_name, stage, exc,
                                      involved_nodes, remote_log_dir, ts,
                                      is_k8s, class1=class1)
@@ -6043,38 +5789,17 @@ def run_pipeline_scenario(cluster, globals_cfg, cfg, ts, args):
     etcd_endpoints = _pipeline_etcd_endpoints(globals_cfg)
     rendezvous_timeout_s = int(globals_cfg.get("rendezvous_timeout_s", 120) or 120)
     run_id = "{}-{}".format(ts, cfg_name)
-    # ---- cluster-oriented node set: both roles run on EVERY cluster node ----
-    is_k8s = cluster.get("_controller") is not None
-    if is_k8s:
-        # k8s channel: N = ALL Ready cluster nodes; one Deployment per role
-        # (pod = process, replicas = count_per_node x N, spread maxSkew=1).
-        # Plan slots materialize to POD names after the Deployments roll out.
-        k8s_nodes = _k8s_pipeline_nodes(cluster, dry)
-        n_nodes = len(k8s_nodes)
-        plan = pipeline_plan(cfg, node_count=n_nodes)
-    else:
-        node_names = sorted(n for n in (cluster.get("nodes") or {})
-                            if not str(n).startswith("_"))
-        if not node_names:
-            raise RuntimeError(
-                "pipeline requires a non-empty cluster node set (N): put worker "
-                "nodes in cluster.json (ssh) or use a k8s cluster with Ready "
-                "nodes")
-        n_nodes = len(node_names)
-        plan = pipeline_plan(cfg, node_count=n_nodes)
-        pool = plan["writers"] + plan["readers"]
-        for entry in pool:
-            entry["node"] = node_names[entry["slot"]]
+    is_k8s, node_names = core_workers.cluster_workers(
+        cluster, dry, _k8s_pipeline_nodes)
+    n_nodes = len(node_names)
+    plan = pipeline_plan(cfg, node_count=n_nodes)
+    if not is_k8s:
+        core_workers.attach_nodes(plan, node_names)
     # record the REAL cluster-wide process counts for the CSV (client_count);
     # write_scenario_csv rebuilds a node_count=1 plan, so it cannot derive N.
     cfg["_writer_count"] = len(plan["writers"])
     cfg["_reader_count"] = len(plan["readers"])
-    if plan["notify_count"] < 1:
-        raise RuntimeError("pipeline config requires notify_count >= 1")
-    if plan["notify_count"] > len(plan["readers"]):
-        raise RuntimeError("notify_count={} exceeds reader count {} "
-                           "(reader.count_per_node x N)".format(
-                               plan["notify_count"], len(plan["readers"])))
+    core_workers.validate_multi_role_plan(plan, cfg, "pipeline")
     # pipeline has NO key_count: the per-writer key space is derived from
     # the store capacity (see _pipeline_key_budget); a leftover field in a
     # scenario is stripped by the loader with a WARN
@@ -6215,11 +5940,12 @@ def run_pipeline_scenario(cluster, globals_cfg, cfg, ts, args):
     reader_pids = []
     writer_pids = []
     profile_sess = None  # profiling session (started at Step 1 or Step 3)
-    stage = "configmap/scripts"
+    stages = StageTracker()
+    stage = stages.enter("configmap/scripts")
     log_phase("资源创建", level=2)
     try:
         ensure_configmap(cluster, scenario_params, cluster_session, ts, cfg_name, dry)
-        stage = "deploy pods"
+        stage = stages.enter("deploy pods")
         if is_k8s:
             # ---- per-role Deployments (pod = process): replicas = cpn x N ----
             _k8s = k8s_settings(cluster)
@@ -6270,7 +5996,7 @@ def run_pipeline_scenario(cluster, globals_cfg, cfg, ts, args):
             else:
                 log("[k8s] pipeline pods ready: {}Pods / {}Nodes{} "
                     "(run={})".format(_total, n_nodes, _extra, _run_label))
-        stage = "stage scripts"
+        stage = stages.enter("stage scripts")
         deploy_scripts(cluster, involved_nodes, scenario_params, cluster_session,
                        remote_scripts, remote_log_dir, dry)
         _STOP_CTX["report"] = {
@@ -6324,7 +6050,7 @@ def run_pipeline_scenario(cluster, globals_cfg, cfg, ts, args):
                     n = get_node(cluster, node_name)
                     data_status = ssh_check_output(n["ip"], n, check_cmd, dry_run=dry)
                     if data_status != "EXISTS":
-                        stage = "generate-data ({})".format(ds)
+                        stage = stages.enter("generate-data ({})".format(ds))
                         run_stage(n["ip"], n, remote_runner,
                                   "generate-data", remote_log_dir, cfg_name,
                                   extra="--data-size {}".format(ds), dry_run=dry,
@@ -6343,7 +6069,7 @@ def run_pipeline_scenario(cluster, globals_cfg, cfg, ts, args):
             # env default (1000) must never decide the write space
             kc = _caps[ds]
             kc_arg = " --key-count {}".format(kc)
-            stage = "remove-keys (pre-run, {})".format(ds)
+            stage = stages.enter("remove-keys (pre-run, {})".format(ds))
             log_phase("清库 remove-keys", level=2)
             _remove_keys_stage(cluster, globals_cfg, host, node,
                                remote_runner, remote_log_dir, cfg_name,
@@ -6384,7 +6110,7 @@ def run_pipeline_scenario(cluster, globals_cfg, cfg, ts, args):
             # are injected by the orchestrator anymore. Log names carry the
             # node segment: per-node port numbering (9201+i) is no longer
             # globally unique once several nodes each run x readers.
-            stage = "launch readers ({})".format(ds)
+            stage = stages.enter("launch readers ({})".format(ds))
             for r in plan["readers"]:
                 rn = get_node(cluster, r["node"])
                 merged_log = "{}.reader_{}_r{}_p{}.log".format(
@@ -6427,7 +6153,7 @@ def run_pipeline_scenario(cluster, globals_cfg, cfg, ts, args):
             # Step 2: etcd barrier — wait for the FULL reader pool to
             # self-register before any writer starts (readers that fail to
             # boot surface here as a timeout with the missing list)
-            stage = "rendezvous (readers, {})".format(ds)
+            stage = stages.enter("rendezvous (readers, {})".format(ds))
             if not dry:
                 t0 = time.time()
                 _pipeline_barrier(cluster, etcd_endpoints,
@@ -6455,7 +6181,7 @@ def run_pipeline_scenario(cluster, globals_cfg, cfg, ts, args):
                         service_targets=_spdiag_service_targets(cluster, matrix))
                 except Exception as exc:
                     log("[WARN] [profile] start failed: {}".format(exc))
-            stage = "launch writers ({})".format(ds)
+            stage = stages.enter("launch writers ({})".format(ds))
             for w in plan["writers"]:
                 wn = get_node(cluster, w["node"])
                 merged_log = "{}.writer_{}_w{}.log".format(
@@ -6495,7 +6221,7 @@ def run_pipeline_scenario(cluster, globals_cfg, cfg, ts, args):
             # run: POST /start to each writer (k8s: direct pod IP; ssh:
             # loopback curl on the writer's node). All writers enter their
             # warmup + measured phases only after this synchronized start.
-            stage = "rendezvous (writers, {})".format(ds)
+            stage = stages.enter("rendezvous (writers, {})".format(ds))
             if not dry:
                 t0 = time.time()
                 _pipeline_barrier(cluster, etcd_endpoints,
@@ -6507,7 +6233,7 @@ def run_pipeline_scenario(cluster, globals_cfg, cfg, ts, args):
                         len(plan["writers"]), len(plan["writers"]),
                         time.time() - t0))
                 # Cross-child rank+recall /start alignment.
-                stage = "/start ({})".format(ds)
+                stage = stages.enter("/start ({})".format(ds))
                 _parallel_start_barrier(args)
                 _items = [(get_node(cluster, w["node"]), w["port"], "",
                            "writer w{}".format(w["gid"]))
@@ -6524,7 +6250,7 @@ def run_pipeline_scenario(cluster, globals_cfg, cfg, ts, args):
                         len(_items), min(_PIPELINE_PARALLEL,
                                          len(_items))))
             # Step 5: wait for all writers to finish (warmup + measured run)
-            stage = "measurement ({})".format(ds)
+            stage = stages.enter("measurement ({})".format(ds))
             log_phase("测量", level=2)
             warmup_duration = float(cfg.get("warmup", {}).get("duration", 0) or 0)
             duration = float(cfg.get("duration", 30))
@@ -6551,7 +6277,7 @@ def run_pipeline_scenario(cluster, globals_cfg, cfg, ts, args):
             if not dry:
                 log("writers exited: {}/{} ({:.1f}s)".format(
                     _wex, len(writer_pids), time.time() - _wt0))
-            stage = "collect (writers, {})".format(ds)
+            stage = stages.enter("collect (writers, {})".format(ds))
             log_phase("收集 (writers)", level=2)
             _groups = [(get_node(cluster, w["node"]),
                         [("{}.writer_{}_w{}.log".format(
@@ -6605,7 +6331,7 @@ def run_pipeline_scenario(cluster, globals_cfg, cfg, ts, args):
             if not dry:
                 log("readers exited: {}/{} ({:.1f}s)".format(
                     _rex, len(reader_pids), time.time() - _rt0))
-            stage = "collect (readers, {})".format(ds)
+            stage = stages.enter("collect (readers, {})".format(ds))
             log_phase("收集 (readers)", level=2)
             _groups = [(get_node(cluster, r["node"]),
                         [("{}.reader_{}_r{}_p{}.log".format(
@@ -6657,7 +6383,7 @@ def run_pipeline_scenario(cluster, globals_cfg, cfg, ts, args):
         # no key count to work with; a full sweep here is short and precise
         # enough. The log name is distinct (<cfg>.remove-keys-end.log) so it
         # sits next to the config-start remove-keys log.
-        stage = "remove-keys (config end)"
+        stage = stages.enter("remove-keys (config end)")
         log_phase("清理收尾", level=2)
         _remove_keys_stage(cluster, globals_cfg, host, node, remote_runner,
                            remote_log_dir, cfg_name, "remove-keys-end",
@@ -6694,6 +6420,7 @@ def run_pipeline_scenario(cluster, globals_cfg, cfg, ts, args):
         # the pod table and the raw-log directories. No log extraction.
         if not dry:
             class1 = is_k8s and stage.startswith("deploy")
+            log_detail("[stages] " + " > ".join(stages.history))
             _scenario_failure_report(cluster, cfg_name, stage, exc,
                                      involved_nodes, remote_log_dir, ts,
                                      is_k8s, class1=class1)
@@ -6837,93 +6564,11 @@ def _kvtest_key_pool(cfg, globals_cfg, plan, writer_count, ds_bytes, ds_label):
 def build_kvtest_instance_config(cfg, globals_cfg, cluster_session, plan,
                                  entry, role, ds_label, key_pool,
                                  all_instances, key_namespace=None):
-    """Per-instance mooncake_kvtest JSON config. __FABRIC_IP__ and
-    __UB_DEVICE__ are late-bound by run_kvtest.sh (per-pod values that only
-    exist at runtime, after env.sh's urma_admin / POD_IP resolution).
-
-    key_namespace: parallel-mode role segment ("rank"/"recall"). Both children
-    of a rank+recall run share ONE store and restart instance ids at 0, so
-    without a segment their key spaces would collide outright."""
-    kv = cfg.get("kvtest", {}) or {}
-    # num_threads is also the baseline subtracted from num_total_threads to
-    # derive the notification-worker count.  Keep the same baseline in pure
-    # reader configs (the reader role does not launch writer loops) so a 4+12
-    # YuanRong-style budget remains num_threads=4, num_total_threads=16 in
-    # both halves of a split pair.
-    writer_threads = plan["writer_threads"]
-    metadata_server, master_addr = _kvtest_store_targets(
-        globals_cfg, cluster_session)
-    writer_op = KVTEST_WRITER_OPS[_kvtest_writer_operation(cfg)]
-    reader_op = KVTEST_READER_OPS[_kvtest_reader_operation(cfg)]
-    rpc_port_offset = int(kv.get("notify_rpc_port_offset", 10000) or 10000)
-    notify_rpc_port = int(entry["port"]) + rpc_port_offset
-    if not 0 < notify_rpc_port <= 65535:
-        raise RuntimeError(
-            "kvtest notify RPC port {} is invalid (HTTP port {} + offset {})"
-            "".format(notify_rpc_port, entry["port"], rpc_port_offset))
-    return {
-        "mode": "pipeline",
-        "instance_id": entry["iid"],
-        "listen_port": entry["port"],
-        "notify_rpc_port": notify_rpc_port,
-        "notify_rpc_threads": int(kv.get("notify_rpc_threads", 4) or 4),
-        "role": role,
-        "pipeline": [writer_op],
-        "notify_pipeline": [reader_op],
-        "target_qps": max(0, int(entry.get("_qps", 0) or 0)),
-        "num_threads": writer_threads,
-        "num_total_threads": writer_threads + plan["reader_threads"],
-        "notify_threads": plan["notify_threads"],
-        "notify_rpc_connections_per_peer": int(
-            kv.get("notify_rpc_connections_per_peer", 4) or 4),
-        "notify_rpc_reuse_limit": int(
-            kv.get("notify_rpc_reuse_limit", 4)),
-        "notify_rpc_timeout_ms": int(
-            kv.get("notify_rpc_timeout_ms", 3000) or 3000),
-        "notify_count": plan["notify_count"],
-        "batch_keys_count": max(1, int(cfg.get("batch_size", 1) or 1)),
-        "key_pool_size": key_pool,
-        # Key space is orchestrator-owned (the binary reads these fields):
-        # warmup MUST use its own prefix or its leases block the first
-        # measurement upserts (OBJECT_HAS_LEASE — 16.8% write failures when a
-        # build tree wrote warmup with the measurement prefix).
-        "key_prefix": "mooncake_kvtest_" + (
-            "{}_".format(key_namespace) if key_namespace else ""),
-        "warmup_key_prefix": "mooncake_kvtest_warmup_" + (
-            "{}_".format(key_namespace) if key_namespace else ""),
-        "notify_queue_max": int(kv.get("notify_queue_max", 8192) or 8192),
-        "enable_jitter": bool(kv.get("enable_jitter", True)),
-        "start_paused": True,
-        "data_sizes": [ds_label],
-        # metrics_<iid>.csv 已废弃（MP 不消费；窗口统计与 seconds 桶重复）：
-        # 固定 0 = C++ 不写窗口文件、不起 flush 线程。显式配置仅 WARN。
-        "metrics_interval_ms": 0,
-        "output_dir": entry["_out_dir"],
-        "cpu_affinity": entry.get("_cpu_affinity", ""),
-        "verify_level": kv.get("verify_level", "size"),
-        "verify_sample_bytes": kv.get("verify_sample_bytes", "4KB"),
-        "verify_sample_step_bytes": kv.get("verify_sample_step_bytes", "1MB"),
-        "verify_fail_op": bool(kv.get("verify_fail_op", False)),
-        "nodes": [
-            {"host": i["host"], "port": i["port"],
-             "notify_rpc_port": int(i["port"]) + rpc_port_offset,
-             "instance_id": i["iid"], "role": i["role"]}
-            for i in all_instances
-        ],
-        "store": {
-            "local_hostname": "__FABRIC_IP__:{}".format(
-                entry.get("_lhost_port", 12345)),
-            "metadata_server": metadata_server,
-            "global_segment_size": 0,
-            "local_buffer_size": int(parse_size_bytes(
-                globals_cfg.get("local_buffer_size", 8589934592))),
-            "protocol": cfg["protocol"],
-            "rdma_devices": "__UB_DEVICE__",
-            "master_server_address": master_addr,
-            "tenant_id": globals_cfg.get("tenant_id", "default"),
-            "replica_num": max(1, int(kv.get("replica_num", 1) or 1)),
-        },
-    }
+    """Per-instance mooncake_kvtest JSON (engine adapter owns the shape)."""
+    targets = _kvtest_store_targets(globals_cfg, cluster_session)
+    return kvtest_config.build_instance_config(
+        cfg, globals_cfg, plan, entry, role, ds_label, key_pool,
+        all_instances, targets, key_namespace=key_namespace)
 
 
 def _kvtest_split_launch_order(cfg):
@@ -7868,38 +7513,17 @@ def run_kvtest_scenario(cluster, globals_cfg, cfg, ts, args):
     is_k8s = cluster.get("_controller") is not None
     matrix = getattr(args, "_matrix", None)
     profile_sess = None  # profiling session (node monitors; started below)
-    # ---- cluster-oriented node set (same as pipeline) ----
-    if is_k8s:
-        k8s_nodes = _k8s_pipeline_nodes(cluster, dry)
-        n_nodes = len(k8s_nodes)
-        plan = kvtest_plan(cfg, node_count=n_nodes)
-    else:
-        node_names = sorted(n for n in (cluster.get("nodes") or {})
-                            if not str(n).startswith("_"))
-        if not node_names:
-            raise RuntimeError(
-                "kvtest requires a non-empty cluster node set (N): put worker "
-                "nodes in cluster.json (ssh) or use a k8s cluster with Ready "
-                "nodes")
-        n_nodes = len(node_names)
-        plan = kvtest_plan(cfg, node_count=n_nodes)
-        pool = plan["writers"] + plan["readers"]
-        for entry in pool:
-            entry["node"] = node_names[entry["slot"]]
+    is_k8s, node_names = core_workers.cluster_workers(
+        cluster, dry, _k8s_pipeline_nodes)
+    n_nodes = len(node_names)
+    plan = kvtest_plan(cfg, node_count=n_nodes)
+    if not is_k8s:
+        core_workers.attach_nodes(plan, node_names)
     # record the REAL cluster-wide process counts for the CSV
     cfg["_writer_count"] = len(plan["writers"])
     cfg["_reader_count"] = len(plan["readers"])
     # ---- validation (fail before any cluster resource is touched) ----
-    if plan["notify_count"] < 1:
-        raise RuntimeError("kvtest config requires notify_count >= 1")
-    if plan["notify_count"] > len(plan["readers"]):
-        raise RuntimeError("notify_count={} exceeds reader count {} "
-                           "(reader.count_per_node x N)".format(
-                               plan["notify_count"], len(plan["readers"])))
-    cfg_duration = cfg.get("duration", None)
-    if not cfg_duration or float(cfg_duration) <= 0:
-        raise RuntimeError("kvtest config requires duration > 0 "
-                           "(missing or invalid)")
+    core_workers.validate_multi_role_plan(plan, cfg, "kvtest")
     warmup_duration = _kvtest_warmup_duration(cfg, args)
     cfg["_kvtest_warmup_duration"] = warmup_duration
     cfg["_kvtest_digest_k"] = _quantile_k(globals_cfg)
@@ -8010,10 +7634,11 @@ def run_kvtest_scenario(cluster, globals_cfg, cfg, ts, args):
     duration = float(cfg.get("duration", 30))
     hb_interval = _heartbeat_interval(globals_cfg)
     log_phase("资源创建", level=2)
-    stage = "configmap/scripts"
+    stages = StageTracker()
+    stage = stages.enter("configmap/scripts")
     try:
         ensure_configmap(cluster, scenario_params, cluster_session, ts, cfg_name, dry)
-        stage = "deploy client pods"
+        stage = stages.enter("deploy client pods")
         if is_k8s:
             # ---- Deployments: normally pod=process; split-pod mode creates
             # one client Deployment and later binds two processes per pod. ----
@@ -8104,10 +7729,10 @@ def run_kvtest_scenario(cluster, globals_cfg, cfg, ts, args):
             "involved_nodes": list(involved_nodes),
             "engine": "kvtest", "mode": "pipeline", "skip_pull": False,
         }
-        stage = "stage scripts"
+        stage = stages.enter("stage scripts")
         deploy_scripts(cluster, involved_nodes, scenario_params, cluster_session,
                        remote_scripts, remote_log_dir, dry)
-        stage = "push binary"
+        stage = stages.enter("push binary")
         # kvtest.binary_local: push the C++ binary to every node/pod; the
         # pushed path then overrides kvtest.binary for the launch commands
         _pushed_binary = _kvtest_deploy_binary(
@@ -8119,7 +7744,7 @@ def run_kvtest_scenario(cluster, globals_cfg, cfg, ts, args):
         # optional NUMA binding (ssh only): same machinery as pipeline —
         # numactl prefix for cpu+mem binding, cpu_affinity in the JSON so the
         # binary re-confirms the affinity itself
-        stage = "numa probe"
+        stage = stages.enter("numa probe")
         membind_mode, numa_strict = resolve_numa_policy(cfg, globals_cfg)
         numa_node_count = {}
         numa_counter = {}
@@ -8315,7 +7940,7 @@ def run_kvtest_scenario(cluster, globals_cfg, cfg, ts, args):
         for ds in sizes:
             # fresh store per size: full remove-all (kvtest keys use the
             # hardcoded mooncake_kvtest_ prefix, but scope=full clears them)
-            stage = "remove-keys (pre-run, {})".format(ds)
+            stage = stages.enter("remove-keys (pre-run, {})".format(ds))
             log_phase("清库 remove-keys", level=2)
             _remove_keys_stage(cluster, globals_cfg, host, node,
                                remote_runner_pipeline, remote_log_dir,
@@ -8355,7 +7980,7 @@ def run_kvtest_scenario(cluster, globals_cfg, cfg, ts, args):
             # restores the legacy two-phase stagger.
             def _prepare_role(role, entries):
                 nonlocal stage
-                stage = "launch {}s ({})".format(role, ds)
+                stage = stages.enter("launch {}s ({})".format(role, ds))
                 for e in entries:
                     _prepare_instance(e, role, ds, key_pool,
                                       all_instances, lhost_counter)
@@ -8363,7 +7988,7 @@ def run_kvtest_scenario(cluster, globals_cfg, cfg, ts, args):
 
             def _gate_role(entries, what):
                 nonlocal stage
-                stage = "health gate ({}, {})".format(what, ds)
+                stage = stages.enter("health gate ({}, {})".format(what, ds))
                 if not dry:
                     _kvtest_health_gate(cluster, entries,
                                         health_timeout_s, what)
@@ -8417,7 +8042,7 @@ def run_kvtest_scenario(cluster, globals_cfg, cfg, ts, args):
                         service_targets=_spdiag_service_targets(cluster, matrix))
                 except Exception as exc:
                     log("[WARN] [profile] start failed: {}".format(exc))
-            stage = "/start ({})".format(ds)
+            stage = stages.enter("/start ({})".format(ds))
             try:
                 _parallel_start_barrier(args)
                 _control("/start", "/start")
@@ -8441,7 +8066,7 @@ def run_kvtest_scenario(cluster, globals_cfg, cfg, ts, args):
                 _remove_service_prewarm_async(cluster, globals_cfg, ts,
                                               cfg_name, dry,
                                               window_s=_total_window)
-                stage = "measurement ({})".format(ds)
+                stage = stages.enter("measurement ({})".format(ds))
                 if warmup_duration > 0:
                     log("[kvtest] measurement window: {:g}s "
                         "(first {:g}s warmup, excluded from formal stats; "
@@ -8473,7 +8098,7 @@ def run_kvtest_scenario(cluster, globals_cfg, cfg, ts, args):
                 for _entry, _pid in instance_pids:
                     _stop_baseline[_entry["iid"]] = _kvtest_summary_stat(
                         cluster, _entry)
-            stage = "/stop ({})".format(ds)
+            stage = stages.enter("/stop ({})".format(ds))
             log("[kvtest] /stop: 通知 {} 个实例停机并落盘...".format(len(items)))
             for _what, _ok, _err in _pipeline_http_parallel(cluster, items,
                                                             "/stop",
@@ -8481,7 +8106,7 @@ def run_kvtest_scenario(cluster, globals_cfg, cfg, ts, args):
                 if not _ok:
                     log("[WARN] {} /stop: {}".format(_what, _err))
             # ---- wait for exit + exit-code ledger ----
-            stage = "wait exit ({})".format(ds)
+            stage = stages.enter("wait exit ({})".format(ds))
             # One shared 30s grace period replaces the old serial 120s per
             # instance waits.  A second /stop is an idempotent recovery probe
             # for older kvtest binaries whose blocking accept() needed a wake
@@ -8547,7 +8172,7 @@ def run_kvtest_scenario(cluster, globals_cfg, cfg, ts, args):
                         "shutdown hang; continuing to collection".format(
                             len(_salvaged), len(_stuck), ds))
             # ---- pod map + trace map + compact transfer ----
-            stage = "collect artifacts ({})".format(ds)
+            stage = stages.enter("collect artifacts ({})".format(ds))
             log_phase("收集", level=2)
             _t_pull = time.time()
             _pull_raw = bool(getattr(args, "png", False)
@@ -8667,7 +8292,7 @@ def run_kvtest_scenario(cluster, globals_cfg, cfg, ts, args):
             profile_sess = None
         # Config end: remove-all — clears everything this config's writers
         # wrote (kvtest keys share the store with nothing else here)
-        stage = "remove-keys (config end)"
+        stage = stages.enter("remove-keys (config end)")
         log_phase("清理收尾", level=2)
         _remove_keys_stage(cluster, globals_cfg, host, node,
                            remote_runner_pipeline, remote_log_dir, cfg_name,
@@ -8689,6 +8314,7 @@ def run_kvtest_scenario(cluster, globals_cfg, cfg, ts, args):
         # describe/event dumps (see _scenario_failure_report).
         if not dry:
             class1 = is_k8s and stage.startswith("deploy")
+            log_detail("[stages] " + " > ".join(stages.history))
             _scenario_failure_report(cluster, cfg_name, stage, exc,
                                      involved_nodes, remote_log_dir, ts,
                                      is_k8s, class1=class1)

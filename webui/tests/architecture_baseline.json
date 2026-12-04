@@ -1,14 +1,14 @@
 {
  "benchmark.py": {
-  "kvtest": 384,
-  "pipeline": 286,
-  "basic": 86,
-  "k8s": 513,
-  "pod": 543,
-  "ssh": 139,
-  "engine": 64,
-  "scenario": 250,
-  "dual": 4
+  "kvtest": 377,
+  "pipeline": 280,
+  "basic": 83,
+  "k8s": 504,
+  "pod": 526,
+  "ssh": 135,
+  "engine": 69,
+  "scenario": 260,
+  "dual": 3
  },
  "utils.py": {
   "kvtest": 0,

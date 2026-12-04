@@ -7762,6 +7762,78 @@
     "test_dispatch_uses_engine_and_rejects_unsupported_cell"
    ],
    "e2e": []
+  },
+  {
+   "id": "E-466",
+   "module": "benchmark",
+   "desc": "场景轴：moonperf/scenarios 唯一注册表，basic=combo×size / pipeline=writer→reader；benchmark 仅委托",
+   "req": "",
+   "unit": [
+    "test_scenario_registry_exposes_basic_and_pipeline",
+    "test_basic_plan_is_size_outer_combo_inner",
+    "test_pipeline_plan_shape_and_qps",
+    "test_scenario_units_basic_vs_pipeline",
+    "test_unit_groups_share_key_shape",
+    "test_kvtest_plan_builds_on_pipeline_base"
+   ],
+   "e2e": []
+  },
+  {
+   "id": "E-467",
+   "module": "kvtest",
+   "desc": "kvtest 引擎适配器拥有操作名映射/紧凑产物名/每实例配置；benchmark 仅委托",
+   "req": "",
+   "unit": [
+    "test_engine_adapter_owns_kvtest_artifacts_and_instance_config",
+    "test_build_instance_config_delegates_to_engine"
+   ],
+   "e2e": []
+  },
+  {
+   "id": "E-468",
+   "module": "benchmark",
+   "desc": "runner 阶段契约：StageTracker 记录顺序，失败路径必带当前阶段与历史；禁止裸 stage 赋值",
+   "req": "",
+   "unit": [
+    "test_stage_tracker_records_order_and_rejects_empty",
+    "test_runner_failure_paths_carry_stage_history",
+    "test_every_stage_assignment_goes_through_tracker"
+   ],
+   "e2e": []
+  },
+  {
+   "id": "E-469",
+   "module": "benchmark",
+   "desc": "runner 行为契约：basic/pipeline/kvtest 阶段顺序、失败清理与 _fail_reported、三场景 dry-run 完成",
+   "req": "",
+   "unit": [
+    "test_basic_stage_order_contract",
+    "test_pipeline_stage_order_contract",
+    "test_kvtest_stage_order_contract",
+    "test_failure_paths_clean_up_and_mark_reported",
+    "test_all_runners_reach_dry_run_complete"
+   ],
+   "e2e": []
+  },
+  {
+   "id": "E-470",
+   "module": "benchmark",
+   "desc": "core 路径布局（remote/local/profiling）三 runner 共用，行为不变",
+   "req": "",
+   "unit": [
+    "test_core_path_layout_is_shared_and_unchanged"
+   ],
+   "e2e": []
+  },
+  {
+   "id": "E-471",
+   "module": "benchmark",
+   "desc": "core 多角色准备段：worker 节点集解析（k8s/ssh）+ 计划校验（notify/duration）",
+   "req": "",
+   "unit": [
+    "test_core_worker_set_and_multi_role_validation"
+   ],
+   "e2e": []
   }
  ]
 }
