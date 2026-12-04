@@ -2713,17 +2713,8 @@ let selObjs = ['all'];       // 选中的曲线对象（总体/角色/node:*/cli
 let curRole = 'reader';
 let totalOn = true;
 let selByRole = {};          /* 各角色记住自己的节点/实例选择（切换不丢弃） */
-function isPipeMode(){
-  const m=D.meta||{};
-  if(m.scenario==='basic'||m.scenario==='pipeline') return m.scenario==='pipeline';
-  const md=String(m.mode||'');   /* 旧产物：kvtest 即 pipeline 形态 */
-  return md==='pipeline'||md==='kvtest';
-}
-function isBasicMode(){
-  const m=D.meta||{};
-  if(m.scenario==='basic'||m.scenario==='pipeline') return m.scenario==='basic';
-  return String(m.mode||'')==='basic';
-}
+function isPipeMode(){ return (D.meta||{}).scenario==='pipeline'; }
+function isBasicMode(){ return (D.meta||{}).scenario==='basic'; }
 function Z(){return S[curSize]||null;}
 function objAll(){
   const z=Z(); const e=(z&&z.objects)||{};
