@@ -578,7 +578,7 @@
    "unit": [
     "test_kvtest_pipeline_role_tree_no_duplicate_node_rows",
     "test_kvtest_basic_is_single_overview",
-    "test_legacy_kvtest_mode_keeps_pipeline_shape",
+    "test_explicit_kvtest_pipeline_shape",
     "test_subtitle_shows_engine"
    ],
    "e2e": []
@@ -7829,7 +7829,7 @@
    "desc": "旧产物边界：mode=kvtest/engine 归一化为 pipeline+kvtest；显式 scenario 优先（B2 删除前锁定）",
    "req": "",
    "unit": [
-    "test_legacy_meta_mode_kvtest_is_normalised",
+    "test_legacy_meta_mode_kvtest_is_not_inferred",
     "test_new_meta_shape_is_authoritative"
    ],
    "e2e": []
