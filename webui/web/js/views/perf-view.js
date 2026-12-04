@@ -356,7 +356,7 @@ const PerfView = {
           </div>
           <div class="inst-meta">
             <span><b>创建</b> <span :title="fmtTimeAbs(it.created)">{{ fmtTimeRel(it.created) }}</span></span>
-            <span><b>模式</b> {{ it.mode === 'k8s' ? 'k8s' : '真机' }}</span>
+            <span><b>模式</b> {{ it.deploy === 'k8s' ? 'k8s' : '真机' }}</span>
             <template v-if="it.launch_mode !== 'rank_recall'">
               <span><b>cluster</b> {{ it.flags.cluster || "-" }}</span>
               <span><b>global</b> {{ it.flags.global || "-" }}</span>
@@ -797,7 +797,7 @@ const PerfView = {
 
     // ---- 实例管理（创建=快照，不运行；运行/停止/删除/详情各自独立）----
     function _instFlags() {
-      return { mode: mode.value, launch_mode: launchMode.value,
+      return { deploy: mode.value, launch_mode: launchMode.value,
                dry_run: flags.dryRun, no_warmup: flags.noWarmup,
                no_report: flags.noReport, png: flags.png,
                pull_raw_logs: flags.pullRawLogs,
@@ -956,7 +956,7 @@ const PerfView = {
       warnings.value = [];
       try {
         const r = await api("POST", "/api/cleanup", {
-          flags: { mode: mode.value, cluster: flags.cluster,
+          flags: { deploy: mode.value, cluster: flags.cluster,
                    global: flags.global },
         });
         warnings.value = r.warnings || [];

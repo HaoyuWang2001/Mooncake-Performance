@@ -433,7 +433,7 @@ const InstanceView = {
           <span class="inst-id mc-mono">{{ detail.instance.id }}</span>
         </div>
         <el-descriptions :column="2" size="small" border class="inst-desc">
-          <el-descriptions-item label="模式">{{ detail.instance.mode === 'k8s' ? 'k8s' : '真机' }}</el-descriptions-item>
+          <el-descriptions-item label="模式">{{ detail.instance.deploy === 'k8s' ? 'k8s' : '真机' }}</el-descriptions-item>
           <el-descriptions-item label="配置">
             目录 {{ detail.instance.selection.dirs.length }} / 文件 {{ detail.instance.selection.files.length }}
           </el-descriptions-item>

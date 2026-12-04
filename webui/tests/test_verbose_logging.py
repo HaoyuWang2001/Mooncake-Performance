@@ -60,7 +60,7 @@ def test_run_argv_no_verbose():
 
 def test_cleanup_argv_verbose():
     argv = _build_cleanup_argv({
-        "flags": dict(_CFG, mode="ssh", verbose=True)})
+        "flags": dict(_CFG, deploy="ssh", verbose=True)})
     assert "--verbose" in argv and "--clean-up" in argv
 
 

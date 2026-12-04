@@ -219,7 +219,7 @@ def test_rebuild_rejects_combined_parent_without_child_logs(outputs):
 
 def test_webui_forwards_plot_and_report_flags():
     body = {"selector": {"files": ["mock/smoke/put.json"]},
-            "flags": {"mode": "ssh",
+            "flags": {"deploy": "ssh",
                       "cluster": "mock/cluster.json",
                       "global": "mock/zz-global-test.json",
                       "profile": "mock/zz-global-test.json",
@@ -233,7 +233,7 @@ def test_webui_forwards_plot_and_report_flags():
 
 def test_webui_png_requires_pull_raw_logs():
     body = {"selector": {"files": ["mock/smoke/put.json"]},
-            "flags": {"mode": "ssh",
+            "flags": {"deploy": "ssh",
                       "cluster": "mock/cluster.json",
                       "global": "mock/zz-global-test.json",
                       "profile": "mock/zz-global-test.json",
@@ -246,7 +246,7 @@ def test_webui_png_requires_pull_raw_logs():
 
 def test_webui_omits_disabled_flags():
     body = {"selector": {"files": ["mock/smoke/put.json"]},
-            "flags": {"mode": "ssh",
+            "flags": {"deploy": "ssh",
                       "cluster": "mock/cluster.json",
                       "global": "mock/zz-global-test.json",
                       "profile": "mock/zz-global-test.json"}}
@@ -259,7 +259,7 @@ def test_webui_omits_disabled_flags():
 def test_rank_recall_forwards_no_report_and_plot_flags():
     from scripts import run_rank_recall as rr
     args = SimpleNamespace(
-        mode="k8s", rank_cluster="mock/cluster.json",
+        deploy="k8s", rank_cluster="mock/cluster.json",
         rank_global="mock/zz-global-test.json",
         recall_cluster="mock/cluster.json",
         recall_global="mock/zz-global-test.json",

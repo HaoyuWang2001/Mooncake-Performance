@@ -26,7 +26,7 @@ def _snap(root):
 def test_apply_image_tag_overrides_base_with_new_tag(tmp_path):
     p = _make_cluster(tmp_path)
     snap = _snap(tmp_path)
-    request = {"flags": {"mode": "k8s", "cluster": "configs/_k8s/cluster.json"}}
+    request = {"flags": {"deploy": "k8s", "cluster": "configs/_k8s/cluster.json"}}
     instances._apply_image_tag_override(snap, request, "newtag")
     out = json.loads(p.read_text())
     assert out["k8s"]["image"] == "mooncake-runtime-x:newtag"
@@ -35,7 +35,7 @@ def test_apply_image_tag_overrides_base_with_new_tag(tmp_path):
 def test_apply_image_tag_empty_is_noop(tmp_path):
     p = _make_cluster(tmp_path)
     snap = _snap(tmp_path)
-    request = {"flags": {"mode": "k8s", "cluster": "configs/_k8s/cluster.json"}}
+    request = {"flags": {"deploy": "k8s", "cluster": "configs/_k8s/cluster.json"}}
     instances._apply_image_tag_override(snap, request, "")
     instances._apply_image_tag_override(snap, request, None)
     out = json.loads(p.read_text())
@@ -45,7 +45,7 @@ def test_apply_image_tag_empty_is_noop(tmp_path):
 def test_apply_image_tag_ssh_mode_is_noop(tmp_path):
     p = _make_cluster(tmp_path)
     snap = _snap(tmp_path)
-    request = {"flags": {"mode": "ssh", "cluster": "configs/_ssh/cluster.json"}}
+    request = {"flags": {"deploy": "ssh", "cluster": "configs/_ssh/cluster.json"}}
     instances._apply_image_tag_override(snap, request, "newtag")
     out = json.loads(p.read_text())
     assert out["k8s"]["image"] == "mooncake-runtime-x:oldtag"
@@ -54,7 +54,7 @@ def test_apply_image_tag_ssh_mode_is_noop(tmp_path):
 def test_apply_image_tag_rejects_slash(tmp_path):
     _make_cluster(tmp_path)
     snap = _snap(tmp_path)
-    request = {"flags": {"mode": "k8s", "cluster": "configs/_k8s/cluster.json"}}
+    request = {"flags": {"deploy": "k8s", "cluster": "configs/_k8s/cluster.json"}}
     with pytest.raises(ApiError):
         instances._apply_image_tag_override(snap, request, "repo/img:tag")
 
@@ -63,7 +63,7 @@ def test_apply_image_tag_rank_recall_patches_both(tmp_path):
     rank = _make_cluster(tmp_path, "configs/_k8s/cluster.rank.json", "mooncake-runtime-x:oldtag")
     recall = _make_cluster(tmp_path, "configs/_k8s/cluster.recall.json", "mooncake-runtime-x:oldtag")
     snap = _snap(tmp_path)
-    request = {"flags": {"mode": "k8s", "launch_mode": "rank_recall",
+    request = {"flags": {"deploy": "k8s", "launch_mode": "rank_recall",
                         "rank_cluster": "configs/_k8s/cluster.rank.json",
                         "recall_cluster": "configs/_k8s/cluster.recall.json"}}
     instances._apply_image_tag_override(snap, request, "fresh")

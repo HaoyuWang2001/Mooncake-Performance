@@ -40,13 +40,15 @@ def _build_run_argv(body, configs_root=None):
     if flags.get("png") and not flags.get("pull_raw_logs"):
         raise ApiError(400, "开启 png 必须开启 pull-raw-logs（PNG 绘图需要"
                             "原始客户端日志）")
-    # mode: "ssh" (default) or "k8s" -> adds --ssh / --k8s to the benchmark argv
-    mode = flags.get("mode") or "ssh"
-    if mode not in ("ssh", "k8s"):
-        raise ApiError(400, "flags.mode must be 'ssh' or 'k8s'")
-    mode_dir = "configs/_k8s" if mode == "k8s" else "configs/_ssh"
+    # deploy: "ssh" (default) or "k8s" -> adds --ssh / --k8s to the benchmark argv
+    if "mode" in flags:
+        raise ApiError(400, "flags.mode 已移除：改用 flags.deploy（k8s|ssh）")
+    deploy = flags.get("deploy") or "ssh"
+    if deploy not in ("ssh", "k8s"):
+        raise ApiError(400, "flags.deploy must be 'ssh' or 'k8s'")
+    deploy_dir = "configs/_k8s" if deploy == "k8s" else "configs/_ssh"
     if launch_mode == "rank_recall":
-        if mode != "k8s":
+        if deploy != "k8s":
             raise ApiError(400, "rank_recall launch mode currently requires k8s")
         # Fail before occupying the benchmark slot when the selection does not
         # actually contain one inherited rank config and one recall config.
@@ -61,7 +63,7 @@ def _build_run_argv(body, configs_root=None):
                               configs_root=_root)
         except Exception as exc:
             raise ApiError(400, "invalid rank_recall selection: {}".format(exc))
-        profile = flags.get("profile") or (mode_dir + "/profile.json")
+        profile = flags.get("profile") or (deploy_dir + "/profile.json")
         pairs = (
             ("rank_cluster", flags.get("rank_cluster")),
             ("rank_global", flags.get("rank_global")),
@@ -98,18 +100,18 @@ def _build_run_argv(body, configs_root=None):
         if flags.get("verbose"):
             dual_argv.append("--verbose")
         return dual_argv
-    cluster = flags.get("cluster") or (mode_dir + "/cluster.json")
-    global_cfg = flags.get("global") or (mode_dir + "/global.json")
-    profile = flags.get("profile") or (mode_dir + "/profile.json")
+    cluster = flags.get("cluster") or (deploy_dir + "/cluster.json")
+    global_cfg = flags.get("global") or (deploy_dir + "/global.json")
+    profile = flags.get("profile") or (deploy_dir + "/profile.json")
     for name, path in (("cluster", cluster), ("global", global_cfg),
                        ("profile", profile)):
         if not os.path.isfile(os.path.join(ROOT, path)):
-            example = mode_dir + "/" + name + ".example.json"
-            target = mode_dir + "/" + name + ".json"
+            example = deploy_dir + "/" + name + ".example.json"
+            target = deploy_dir + "/" + name + ".json"
             raise ApiError(
                 400, "{} config not found: {}. copy {} to {} and edit it "
                      "first".format(name, path, example, target))
-    argv += ["--" + mode, "--cluster", cluster, "--global", global_cfg,
+    argv += ["--" + deploy, "--cluster", cluster, "--global", global_cfg,
              "--profile", profile]
     for flag in ("dry_run", "no_warmup", "no_report", "png",
                  "pull_raw_logs", "keep_intermediates"):
@@ -131,21 +133,23 @@ def _build_run_argv(body, configs_root=None):
 
 def _build_cleanup_argv(body):
     flags = body.get("flags") or {}
-    mode = flags.get("mode") or "ssh"
-    if mode not in ("ssh", "k8s"):
-        raise ApiError(400, "flags.mode must be 'ssh' or 'k8s'")
-    mode_dir = "configs/_k8s" if mode == "k8s" else "configs/_ssh"
-    cluster = flags.get("cluster") or (mode_dir + "/cluster.json")
-    global_cfg = flags.get("global") or (mode_dir + "/global.json")
+    if "mode" in flags:
+        raise ApiError(400, "flags.mode 已移除：改用 flags.deploy（k8s|ssh）")
+    deploy = flags.get("deploy") or "ssh"
+    if deploy not in ("ssh", "k8s"):
+        raise ApiError(400, "flags.deploy must be 'ssh' or 'k8s'")
+    deploy_dir = "configs/_k8s" if deploy == "k8s" else "configs/_ssh"
+    cluster = flags.get("cluster") or (deploy_dir + "/cluster.json")
+    global_cfg = flags.get("global") or (deploy_dir + "/global.json")
     for name, path in (("cluster", cluster), ("global", global_cfg)):
         if not os.path.isfile(os.path.join(ROOT, path)):
-            example = mode_dir + "/" + name + ".example.json"
-            target = mode_dir + "/" + name + ".json"
+            example = deploy_dir + "/" + name + ".example.json"
+            target = deploy_dir + "/" + name + ".json"
             raise ApiError(
                 400, "{} config not found: {}. copy {} to {} and edit it "
                      "first".format(name, path, example, target))
     # standalone clean-up does not need profile/scenario configs
-    argv = ["--" + mode, "--cluster", cluster, "--global", global_cfg,
+    argv = ["--" + deploy, "--cluster", cluster, "--global", global_cfg,
             "--clean-up"]
     if flags.get("verbose"):
         argv.append("--verbose")

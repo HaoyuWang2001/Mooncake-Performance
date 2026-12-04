@@ -152,7 +152,7 @@ def _stop_ctx(tmp_path):
         "args": SimpleNamespace(no_report=False, png=False,
                                 pull_raw_logs=False,
                                 keep_intermediates=False,
-                                dry_run=False, mode="ssh"),
+                                dry_run=False, deploy="ssh"),
         "report": {
             "cfg": {"__cfg_path__": "cfg.json", "scenario": "basic"},
             "cfg_name": "cfg",
@@ -253,7 +253,7 @@ def test_main_report_overlaps_next_scenario(tmp_path, monkeypatch):
         rebuild_report=None, stop_file=None, verbose=False,
         cluster=os.path.join(ROOT, "configs/_ssh/cluster.json"),
         global_cfg=os.path.join(ROOT, "configs/_ssh/global.json"),
-        profile=None, mode="ssh", dry_run=False,
+        profile=None, deploy="ssh", dry_run=False,
         result_dir=str(ts_dir), no_report=False, png=True,
         pull_raw_logs=True, keep_intermediates=False,
         clean_up=False, _matrix=None)

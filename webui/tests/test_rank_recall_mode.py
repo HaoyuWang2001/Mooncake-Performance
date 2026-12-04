@@ -71,7 +71,7 @@ def test_children_share_ready_dir_with_distinct_roles(tmp_path):
 
 def test_children_support_bare_metal_ssh_mode(tmp_path):
     args = SimpleNamespace(
-        mode="ssh",
+        deploy="ssh",
         rank_cluster="rank-cluster.json", rank_global="rank-global.json",
         recall_cluster="recall-cluster.json",
         recall_global="recall-global.json", profile="profile.json",
@@ -139,7 +139,7 @@ def test_dual_webui_command():
     body = {
         "selector": {"dirs": ["configs/pipeline/demo"]},
         "flags": {
-            "mode": "k8s",
+            "deploy": "k8s",
             "launch_mode": "rank_recall",
             "rank_cluster": "configs/_k8s/cluster.example.json",
             "rank_global": "configs/_k8s/global.example.json",
@@ -159,7 +159,7 @@ def test_dual_webui_command():
 def test_dual_selection_requires_both_work_modes():
     body = {
         "selector": {"files": ["configs/pipeline/demo/simple_rank.json"]},
-        "flags": {"mode": "k8s", "launch_mode": "rank_recall"},
+        "flags": {"deploy": "k8s", "launch_mode": "rank_recall"},
     }
     try:
         _build_run_argv(body)
@@ -363,7 +363,8 @@ def test_k8s_prerun_uploads_unique_name_then_renames(tmp_path, monkeypatch):
     script = tmp_path / "k8s-prerun.sh"
     script.write_text("#!/bin/bash\necho hi\n", encoding="utf-8")
     monkeypatch.setattr(bm, "K8S_PRERUN", str(script))
-    monkeypatch.setattr(bm, "k8s_settings",
+    from moonperf.deployments.k8s import lifecycle as _k8s_lifecycle
+    monkeypatch.setattr(_k8s_lifecycle, "k8s_settings",
                         lambda cluster: {"controller_workspace": "/ws"})
     monkeypatch.setattr(bm, "controller_desc", lambda c: "ctl")
     puts = []

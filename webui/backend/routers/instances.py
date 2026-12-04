@@ -37,7 +37,7 @@ def _summary(inst):
         "name": inst.get("name") or iid,
         "created": inst.get("created"),
         "launch_mode": flags.get("launch_mode") or "single",
-        "mode": flags.get("mode") or "ssh",
+        "deploy": flags.get("deploy") or "ssh",
         "status": status,
         "stopping": bool((latest or {}).get("stopping")),
         "last_run": ({k: latest.get(k) for k in
@@ -100,7 +100,7 @@ def _apply_image_tag_override(snap, request, tag):
     if not tag:
         return
     flags = request.get("flags") or {}
-    if (flags.get("mode") or "ssh") != "k8s":
+    if (flags.get("deploy") or "ssh") != "k8s":
         return
     if not isinstance(tag, str) or not tag.strip() or "/" in tag or " " in tag:
         raise ApiError(400, "镜像 TAG 覆盖只能填 TAG（不含 / 或空格）：{}".format(tag))

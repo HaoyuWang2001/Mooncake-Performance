@@ -416,12 +416,12 @@ def api_nodes(handler, query):
             item["expected_ports"] = _expected_ports(n, glob)
         out.append(item)
     if _cluster_nodes(cluster):
-        mode = "ssh"
+        deploy = "ssh"
     elif cluster.get("controller") or "k8s" in cluster:
-        mode = "k8s"
+        deploy = "k8s"
     else:
-        mode = "unknown"
-    return {"cluster": cpath, "global": gpath, "mode": mode,
+        deploy = "unknown"
+    return {"cluster": cpath, "global": gpath, "deploy": deploy,
             "venv": cluster.get("venv") or "", "nodes": out}
 
 

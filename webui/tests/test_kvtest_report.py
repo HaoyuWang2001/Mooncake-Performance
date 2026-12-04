@@ -57,7 +57,7 @@ def _args():
                            keep_intermediates=False, no_report=False,
                            cluster="mock/cluster.json",
                            global_cfg="configs/_ssh/global.json",
-                           profile="configs/_ssh/profile.json", mode="ssh")
+                           profile="configs/_ssh/profile.json", deploy="ssh")
 
 
 def _write_instance(d, iid, role, lats, ds="8MB", warm_rows=0, verify=0,

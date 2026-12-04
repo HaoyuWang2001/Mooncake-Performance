@@ -62,7 +62,7 @@ LISTEN 0 128 127.0.0.1:9999 127.0.0.1:*
 def test_nodes_list_and_roles():
     code, d = _req("GET", "/api/nodes")
     assert code == 200
-    assert d["mode"] == "ssh"
+    assert d["deploy"] == "ssh"
     assert d["cluster"] == "configs/cluster.json"
     assert d["nodes"], "repo cluster.json should expose nodes"
     by_name = {n["name"]: n for n in d["nodes"]}
@@ -78,7 +78,7 @@ def test_nodes_k8s_cluster_exposes_controller():
     """k8s 型配置：无 SSH 节点，但把 controller 作为节点暴露（SSH 探测/套件）。"""
     code, d = _req("GET", "/api/nodes?cluster=configs/_k8s/cluster.json")
     assert code == 200
-    assert d["mode"] == "k8s"
+    assert d["deploy"] == "k8s"
     names = [n["name"] for n in d["nodes"]]
     assert names == ["controller"]
     ctrl = d["nodes"][0]
