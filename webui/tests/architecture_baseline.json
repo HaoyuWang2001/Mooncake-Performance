@@ -22,14 +22,14 @@
   "dual": 2
  },
  "scripts/report.py": {
-  "kvtest": 32,
-  "pipeline": 32,
-  "basic": 22,
+  "kvtest": 29,
+  "pipeline": 29,
+  "basic": 20,
   "k8s": 4,
   "pod": 69,
   "ssh": 5,
-  "engine": 12,
-  "scenario": 29,
+  "engine": 13,
+  "scenario": 30,
   "dual": 42
  },
  "scripts/logstats.py": {

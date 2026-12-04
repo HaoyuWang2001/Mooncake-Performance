@@ -377,7 +377,7 @@ def test_client_identity_survives_duplicate_sources(tmp_path, fake_sketch):
         st = json.load(f)
     assert st["meta"]["source"] == "{}.writer.samples.csv".format(base)
     z2 = rp.reduce_size([st], {"config": "kvtest_demo",
-                               "scenario": "kvtest"})
+                               "scenario": "pipeline", "engine": "kvtest"})
     assert [k for k, v in z2["objects"].items()
             if v.get("kind") == "client"] == ["client:" + base + ".writer"]
     assert z2["clients"][0]["name"] == base + ".writer"

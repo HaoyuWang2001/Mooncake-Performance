@@ -136,7 +136,7 @@ def test_render_scenario_has_monitor_card(tmp_path):
     log_dir = _write_monitors(tmp_path)
     mon = rp.reduce_monitors(str(log_dir))
     data = rp.reduce_scenario([_min_stats()],
-                              {"config": "cfg", "mode": "pipeline"},
+                              {"config": "cfg", "mode": "pipeline", "scenario": "pipeline", "engine": "python"},
                               monitors=mon)
     html, dj = rp.render_scenario(data, str(tmp_path / "report"), ECHARTS)
     src = open(html, encoding="utf-8").read()
@@ -155,7 +155,7 @@ def test_render_scenario_monitor_summary_rows_removed(tmp_path):
     log_dir = _write_monitors(tmp_path)
     mon = rp.reduce_monitors(str(log_dir))
     data = rp.reduce_scenario([_min_stats()],
-                              {"config": "cfg", "mode": "pipeline"},
+                              {"config": "cfg", "mode": "pipeline", "scenario": "pipeline", "engine": "python"},
                               monitors=mon)
     html, _dj = rp.render_scenario(data, str(tmp_path / "report"), ECHARTS)
     src = open(html, encoding="utf-8").read()
@@ -169,7 +169,7 @@ def test_render_scenario_monitor_summary_rows_removed(tmp_path):
 
 def test_render_scenario_without_monitors_hides_card(tmp_path):
     data = rp.reduce_scenario([_min_stats()],
-                              {"config": "cfg", "mode": "pipeline"})
+                              {"config": "cfg", "mode": "pipeline", "scenario": "pipeline", "engine": "python"})
     html, _dj = rp.render_scenario(data, str(tmp_path / "report"), ECHARTS)
     src = open(html, encoding="utf-8").read()
     assert 'id="monitorcard"' not in src
@@ -207,7 +207,7 @@ def test_overview_shows_monitor_summary(tmp_path):
     log_dir = _write_monitors(tmp_path)
     mon = rp.reduce_monitors(str(log_dir))
     data = rp.reduce_scenario([_min_stats()],
-                              {"config": "cfg", "mode": "pipeline"},
+                              {"config": "cfg", "mode": "pipeline", "scenario": "pipeline", "engine": "python"},
                               monitors=mon)
     ov = rp.render_overview(
         {"run": "20261112-1000", "nodes": []},
@@ -292,7 +292,7 @@ def test_render_monitor_placeholder_card_with_reasons(tmp_path):
         "Error:The available slot id is <1>.\n", encoding="utf-8")
     mon = rp.reduce_monitors(str(tmp_path / "logs" / "cfg"))
     data = rp.reduce_scenario([_min_stats()],
-                              {"config": "cfg", "mode": "pipeline"},
+                              {"config": "cfg", "mode": "pipeline", "scenario": "pipeline", "engine": "python"},
                               monitors=mon)
     html, _dj = rp.render_scenario(data, str(tmp_path / "report"), ECHARTS)
     src = open(html, encoding="utf-8").read()

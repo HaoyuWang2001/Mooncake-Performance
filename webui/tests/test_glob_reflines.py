@@ -110,7 +110,7 @@ def test_global_line_values_equal_role_summary(tmp_path):
     logs.mkdir()
     data = rp.reduce_scenario(
         [_stats("a", "writer", "n1", 1.0), _stats("b", "reader", "n2", 2.0)],
-        {"config": "c"})
+        {"config": "c", "scenario": "basic", "engine": "python"})
     sys.path.insert(0, str(tmp_path))
     import test_report as tr
     res = tr._js_check(tmp_path, data, "--add-obj", "node:n2")

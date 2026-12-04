@@ -5682,9 +5682,7 @@
    "module": "benchmark",
    "desc": "验证 stats-only 出 pipeline CSV",
    "req": "",
-   "unit": [
-    "test_write_scenario_csv_from_stats_only"
-   ],
+   "unit": [],
    "e2e": []
   },
   {
@@ -5692,9 +5690,7 @@
    "module": "benchmark",
    "desc": "验证旧 stats 产物缺列仍出表",
    "req": "",
-   "unit": [
-    "test_stats_first_csv_tolerates_old_stats_products"
-   ],
+   "unit": [],
    "e2e": []
   },
   {
@@ -7829,8 +7825,8 @@
    "desc": "旧产物边界：mode=kvtest/engine 归一化为 pipeline+kvtest；显式 scenario 优先（B2 删除前锁定）",
    "req": "",
    "unit": [
-    "test_legacy_meta_mode_kvtest_is_not_inferred",
-    "test_new_meta_shape_is_authoritative"
+    "test_meta_without_both_axes_is_rejected",
+    "test_explicit_axes_are_authoritative"
    ],
    "e2e": []
   },

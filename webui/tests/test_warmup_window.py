@@ -93,7 +93,8 @@ def _map_and_finalize(tmp_path, role, rows, ops, elapsed=35.0, verify=0):
     out = str(logs / "report" / "8MB" / "partial.json.gz")
     mod.run({"dir": str(logs), "out": out, "ds": "8MB",
              "meta": {"config": "cfg", "mode": "pipeline",
-                      "engine": "kvtest"},
+                      "scenario": "pipeline", "engine": "kvtest",
+                      "deploy": "ssh"},
              "instances": [{"iid": 0, "node": "10.0.0.1", "pod": "pod-a",
                             "role": role, "size": "8MB",
                             "stats": base + ".stats.json",
@@ -313,7 +314,8 @@ def test_summary_of_uses_formal_wall_not_cpp_elapsed(tmp_path):
 
 def test_reduce_size_carries_warmup_cutoff(tmp_path):
     st = json.load(open(_stats_product(tmp_path), encoding="utf-8"))
-    blk = rp.reduce_size([st], {"config": "cfg", "scenario": "kvtest"})
+    blk = rp.reduce_size([st], {"config": "cfg", "scenario": "pipeline",
+                                "engine": "kvtest", "deploy": "ssh"})
     assert blk["warmup_cutoff"] == 1005.0
 
 

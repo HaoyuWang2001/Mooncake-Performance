@@ -77,7 +77,7 @@ def test_reduce_roles_clients_sources(tmp_path):
     a = _stats(tmp_path, "a.writer", "writer", node="n1")
     b = _stats(tmp_path, "b.reader", "reader", node="n2")
     data = rp.reduce_scenario(rp.load([a, b]),
-                              {"config": "cfg", "mode": "pipeline"})
+                              {"config": "cfg", "mode": "pipeline", "scenario": "pipeline", "engine": "python"})
     z = data["sizes"]["8MB"]
     roles = {k for k, o in z["objects"].items() if o.get("kind") == "role"}
     # 角色 + 「总体（全部）」聚合（客户端全为 reader/writer 时也必须有）
@@ -105,7 +105,7 @@ def test_render_self_contained_and_data_js(tmp_path):
     a = _stats(tmp_path, "a.writer", "writer")
     b = _stats(tmp_path, "b.writer", "writer")
     data = rp.reduce_scenario(rp.load([a, b]),
-                              {"config": "cfg", "mode": "pipeline"})
+                              {"config": "cfg", "mode": "pipeline", "scenario": "pipeline", "engine": "python"})
     out = str(tmp_path / "report")
     html, dj = rp.render_scenario(data, out, ECHARTS, topk=1)
     html_src = open(html, encoding="utf-8").read()
@@ -132,7 +132,7 @@ def test_render_self_contained_and_data_js(tmp_path):
 def test_data_js_loader_points_to_real_file(tmp_path):
     """report.html 必须引用同目录 data.js（曾经写成 format(True) -> src="True"）。"""
     a = _stats(tmp_path, "a.writer", "writer")
-    data = rp.reduce_scenario(rp.load([a]), {"config": "cfg"})
+    data = rp.reduce_scenario(rp.load([a]), {"config": "cfg", "scenario": "basic", "engine": "python"})
     out = str(tmp_path / "report")
     html, dj = rp.render_scenario(data, out, ECHARTS, topk=1)
     src = open(html, encoding="utf-8").read()
@@ -161,7 +161,7 @@ def test_tier_policy_by_span(tmp_path):
                     for t in range(0, 90001, 60)],
         "minutes": [],
     }
-    z = rp.reduce_size([st], {"config": "c"})
+    z = rp.reduce_size([st], {"config": "c", "scenario": "basic", "engine": "python"})
     # 90000s：1s/10s 桶数超过 8192 -> 只剩 60s 档
     assert z["embed_step"] == 60
     assert [t["key"] for t in z["tiers"]] == ["60", "cnt"]
@@ -169,20 +169,20 @@ def test_tier_policy_by_span(tmp_path):
     assert z["embed_tiers"] == ["60", "cnt"]
     # 1 小时 run：1s 超过 2048 点上限 -> 嵌入自 10s 档起
     st["meta"]["ts_to"] = 3600
-    z2 = rp.reduce_size([st], {"config": "c"})
+    z2 = rp.reduce_size([st], {"config": "c", "scenario": "basic", "engine": "python"})
     assert z2["embed_step"] == 10
     assert [t["key"] for t in z2["tiers"]] == ["1", "10", "60", "cnt"]
     assert z2["tiers"][-1]["step"] == 1          # 3600 点 -> 自适应 = 1s
     # 30 秒 run：无达标尺度 -> 回退 1s
     st["meta"]["ts_to"] = 30
-    z3 = rp.reduce_size([st], {"config": "c"})
+    z3 = rp.reduce_size([st], {"config": "c", "scenario": "basic", "engine": "python"})
     assert [t["key"] for t in z3["tiers"]] == ["1", "cnt"]
 
 
 def test_render_overview(tmp_path):
     a = _stats(tmp_path, "a.writer", "writer")
     data = rp.reduce_scenario(rp.load([a]),
-                              {"config": "rank_smoke", "mode": "pipeline"})
+                              {"config": "rank_smoke", "mode": "pipeline", "scenario": "pipeline", "engine": "python"})
     ov = rp.render_overview(
         {"run": "20261112-1000", "mode": "ssh",
          "nodes": [{"node": "n1", "pods": 1, "bytes": 4096}]},
@@ -292,7 +292,7 @@ def test_summary_three_sections_and_params(tmp_path):
               ["开始时间", "2026-11-12 10:00:00"]]
     data = rp.reduce_scenario(rp.load([a]),
                               {"config": "cfg", "mode": "pipeline",
-                               "launch_mode": "single", "params": params})
+                               "launch_mode": "single", "params": params, "scenario": "pipeline", "engine": "python"})
     out = str(tmp_path / "report")
     html, _dj = rp.render_scenario(data, out, ECHARTS)
     src = open(html, encoding="utf-8").read()
@@ -483,7 +483,7 @@ def test_render_embeds_trimmed_trace_full_in_datajs(tmp_path):
     a = _stats(tmp_path, "a.reader", "reader")
     trs = [_trace_stats2(tmp_path, "n%d.glog" % i, node="n%d" % i,
                          pod="p%d" % i) for i in range(6)]
-    data = rp.reduce_scenario(rp.load([a]), {"config": "cfg"}, traces=trs)
+    data = rp.reduce_scenario(rp.load([a]), {"config": "cfg", "scenario": "basic", "engine": "python"}, traces=trs)
     html, dj = rp.render_scenario(data, str(tmp_path / "o"), ECHARTS)
     import re as _re
     emb = json.loads(_re.search(r"window\.__MC_REPORT__ = (.*?);</script>",
@@ -497,7 +497,7 @@ def test_render_embeds_trimmed_trace_full_in_datajs(tmp_path):
 
 def test_reduce_trace_block_and_sources(tmp_path):
     a = _stats(tmp_path, "a.writer", "writer")
-    data = rp.reduce_scenario(rp.load([a]), {"config": "cfg"},
+    data = rp.reduce_scenario(rp.load([a]), {"config": "cfg", "scenario": "basic", "engine": "python"},
                               traces=[_trace_stats(tmp_path, "c.glog")])
     z = data["sizes"]["8MB"]
     assert "trace" in z
@@ -539,7 +539,7 @@ def test_trace_meta_shows_engine_distribution(tmp_path):
         "propagate_us[4] total_us[20]\n", encoding="utf-8")
     tr = tstats.compute_trace_stats(str(glog), node="n1", size="8MB")
     st = _stats(tmp_path, "a.writer", "writer", node="n1")
-    data = rp.reduce_scenario(rp.load([st]), {"config": "cfg"}, traces=[tr])
+    data = rp.reduce_scenario(rp.load([st]), {"config": "cfg", "scenario": "basic", "engine": "python"}, traces=[tr])
     res = _js_check(tmp_path, data)
     if res is None:
         return
@@ -614,7 +614,7 @@ def test_trace_every_level_sums_to_100(tmp_path):
                     + "\n", encoding="utf-8")
     tr = tstats.compute_trace_stats(str(glog), node="n1", size="8MB")
     st = _stats(tmp_path, "a.reader", "reader", node="n1")
-    data = rp.reduce_scenario(rp.load([st]), {"config": "cfg"}, traces=[tr])
+    data = rp.reduce_scenario(rp.load([st]), {"config": "cfg", "scenario": "basic", "engine": "python"}, traces=[tr])
     res = _js_check(tmp_path, data, "--levels-focus",
                     "query_total_us,read_us")
     if res is None:
@@ -658,7 +658,7 @@ def test_trace_reduce_merges_engine_distribution(tmp_path):
         "propagate_us[4] total_us[20]\n", encoding="utf-8")
     tr = tstats.compute_trace_stats(str(glog), node="n1", size="8MB")
     st = _stats(tmp_path, "a.writer", "writer", node="n1")
-    data = rp.reduce_scenario(rp.load([st]), {"config": "cfg"}, traces=[tr])
+    data = rp.reduce_scenario(rp.load([st]), {"config": "cfg", "scenario": "basic", "engine": "python"}, traces=[tr])
     blk = list(data["sizes"].values())[0]["trace"]
     op = blk["groups"]["write"]["ops"]["upsert"]
     assert op["engine"] == {"classic": 1, "tent": 1}, op.get("engine")
@@ -667,7 +667,7 @@ def test_trace_reduce_merges_engine_distribution(tmp_path):
 def test_render_trace_section(tmp_path):
     a = _stats(tmp_path, "a.writer", "writer")
     tr = _trace_stats(tmp_path, "c.glog")
-    data = rp.reduce_scenario(rp.load([a]), {"config": "cfg"}, traces=[tr])
+    data = rp.reduce_scenario(rp.load([a]), {"config": "cfg", "scenario": "basic", "engine": "python"}, traces=[tr])
     html, dj = rp.render_scenario(data, str(tmp_path / "out"), ECHARTS)
     src = open(html, encoding="utf-8").read()
     assert "SDK 全链路" in src
@@ -694,7 +694,7 @@ def test_render_trace_section(tmp_path):
 
 def test_render_without_trace_keeps_card_hidden(tmp_path):
     a = _stats(tmp_path, "a.writer", "writer")
-    data = rp.reduce_scenario(rp.load([a]), {"config": "cfg"})
+    data = rp.reduce_scenario(rp.load([a]), {"config": "cfg", "scenario": "basic", "engine": "python"})
     html, _dj = rp.render_scenario(data, str(tmp_path / "out2"), ECHARTS)
     src = open(html, encoding="utf-8").read()
     # card exists but hidden by default; JS hides it when data.trace is absent
@@ -734,11 +734,11 @@ def _minimal_stats(seconds_t, minutes_t, bucket_unit=None):
 def test_old_stats_minutes_compat(tmp_path):
     """新引擎只从 1s 桶现算各档；旧 stats 的 minutes（epoch 分钟）不参与。"""
     old = _minimal_stats([3600, 3660], [60, 61])
-    z = rp.reduce_size([old], {"config": "c"})
+    z = rp.reduce_size([old], {"config": "c", "scenario": "basic", "engine": "python"})
     col = z["objects"]["writer"]["tiers"]["60"]
     assert col["t"] == [3600, 3660]
     new = _minimal_stats([3600, 3660], [3600, 3660], bucket_unit="s")
-    z2 = rp.reduce_size([new], {"config": "c"})
+    z2 = rp.reduce_size([new], {"config": "c", "scenario": "basic", "engine": "python"})
     assert z2["objects"]["writer"]["tiers"]["60"]["t"] == [3600, 3660]
 
 
@@ -774,7 +774,7 @@ def test_tier_buttons_and_ladder(tmp_path):
                         bucket_unit="s")
     st["meta"]["ts_from"] = 3600
     st["meta"]["ts_to"] = 3600 + 3599
-    data = rp.reduce_scenario([st], {"config": "c"})
+    data = rp.reduce_scenario([st], {"config": "c", "scenario": "basic", "engine": "python"})
     z = data["sizes"]["8MB"]
     assert [t["key"] for t in z["tiers"]] == ["1", "10", "60", "cnt"]
     assert z["embed_tiers"] == ["10", "60", "cnt"]
@@ -793,7 +793,7 @@ def test_long_run_embed_tier_and_datajs_finer(tmp_path):
     st = _minimal_stats([3600, 3660, 3720], [3600], bucket_unit="s")
     st["meta"]["ts_from"] = 0
     st["meta"]["ts_to"] = 90000
-    data = rp.reduce_scenario([st], {"config": "long"})
+    data = rp.reduce_scenario([st], {"config": "long", "scenario": "basic", "engine": "python"})
     assert data["sizes"]["8MB"]["embed_step"] == 60
     out = str(tmp_path / "report")
     html, dj = rp.render_scenario(data, out, ECHARTS, topk=5)
@@ -816,7 +816,7 @@ def test_trace_only_size_does_not_break_page(tmp_path):
     """只有 trace 的 data_size（summary 为空）不能把整页 JS 打挂。"""
     a = _stats(tmp_path, "a.writer", "writer")
     tr = _trace_stats(tmp_path, "c.glog", size="all")
-    data = rp.reduce_scenario(rp.load([a]), {"config": "cfg"}, traces=[tr])
+    data = rp.reduce_scenario(rp.load([a]), {"config": "cfg", "scenario": "basic", "engine": "python"}, traces=[tr])
     assert data["sizes"]["all"]["summary"] is None
     res = _js_check(tmp_path, data, "--switch-size", "all",
                     "--expect-trace", "1")
@@ -835,7 +835,7 @@ def test_html_meta_is_escaped(tmp_path):
     bad = '<img src=x onerror=alert(1)>'
     a = _stats(tmp_path, "a.writer", "writer")
     data = rp.reduce_scenario(rp.load([a]), {"config": bad, "mode": bad,
-                                             "protocol": bad})
+                                             "protocol": bad, "scenario": "basic", "engine": "python"})
     out = str(tmp_path / "report")
     html, _dj = rp.render_scenario(data, out, ECHARTS, topk=5)
     src = open(html, encoding="utf-8").read()
@@ -859,7 +859,7 @@ def test_zero_wall_has_no_infinity(tmp_path):
     st = _minimal_stats([], [], bucket_unit="s")
     st["meta"].update({"ts_from": None, "ts_to": None, "wall_s": 0,
                        "dated": False})
-    data = rp.reduce_scenario([st], {"config": "c"})
+    data = rp.reduce_scenario([st], {"config": "c", "scenario": "basic", "engine": "python"})
     s = data["sizes"]["8MB"]["summary"]
     assert s["throughput_mb_s"] is None
     assert s["qps"] == 0.0
@@ -936,7 +936,7 @@ def test_summary_percentiles_consistent_with_csv(tmp_path):
         "RESULT\t2026-11-15 10:00:{:02d}.{:06d}\tput\tk{}\t{:.6f}\tOK\n".format(
             i % 60, i, i, 1.0 + i) for i in range(100)), encoding="utf-8")
     st = ls.compute_stats(str(p), size="8MB", role="writer")
-    s = rp.reduce_size([st], {"config": "c"})["summary"]
+    s = rp.reduce_size([st], {"config": "c", "scenario": "basic", "engine": "python"})["summary"]
     agg = bm._merge_stats_aggs([st])
     assert s["max_ms"] == 100.0 and s["min_ms"] == 1.0
     # 报表 summary 与 CSV 聚合同口径（同一 unified_pct / 同一桶梯）
@@ -947,7 +947,7 @@ def test_summary_percentiles_consistent_with_csv(tmp_path):
     # 多客户端：max 仍取精确最大，分位按合并直方图且不超过 max
     st2 = json.loads(json.dumps(st))
     st2["meta"]["source"] = "b.writer.log"
-    s2 = rp.reduce_size([st, st2], {"config": "c"})["summary"]
+    s2 = rp.reduce_size([st, st2], {"config": "c", "scenario": "basic", "engine": "python"})["summary"]
     assert s2["max_ms"] == 100.0 and s2["p999_ms"] <= s2["max_ms"]
 
 
@@ -955,7 +955,7 @@ def test_summary_throughput_uses_bytes(tmp_path):
     """吞吐卡必须用字节数（原用 key 数/1MiB，相当于随便一个数）。"""
     a = _stats(tmp_path, "a.writer", "writer")
     b = _stats(tmp_path, "b.writer", "writer")
-    s = rp.reduce_size(rp.load([a, b]), {"config": "c"})["summary"]
+    s = rp.reduce_size(rp.load([a, b]), {"config": "c", "scenario": "basic", "engine": "python"})["summary"]
     assert s["bytes"] == 8192                 # 2 x SUMMARY bytes=4096
     assert abs(s["throughput_mb_s"]
                - 8192 / s["wall_s"] / 1048576.0) < 1e-6
@@ -966,7 +966,7 @@ def test_overview_sums_all_data_sizes(tmp_path):
     a = _minimal_stats([3600], [3600], bucket_unit="s")
     b = json.loads(json.dumps(a))
     b["meta"]["size"] = "64MB"
-    sc = rp.reduce_scenario([a, b], {"config": "multi", "mode": "basic"})
+    sc = rp.reduce_scenario([a, b], {"config": "multi", "mode": "basic", "scenario": "basic", "engine": "python"})
     assert set(sc["sizes"]) == {"8MB", "64MB"}
     ov = rp.render_overview({"run": "r", "mode": "ssh", "nodes": []},
                             [dict(sc, report_rel="logs/m/report/report.html")],
@@ -992,7 +992,7 @@ def test_qw_average_divides_by_ok_rows(tmp_path):
         "RESULT\t2026-11-15 10:00:01.500000\tpipeline_read\tk2\t0.0\t"
         "MISS/MISMATCH\t0.0\t4\n", encoding="utf-8")
     st = ls.compute_stats(str(p), role="reader", size="8MB")
-    z = rp.reduce_size([st], {"config": "c"})
+    z = rp.reduce_size([st], {"config": "c", "scenario": "basic", "engine": "python"})
     col = z["objects"]["reader"]["tiers"]["1"]
     assert col["c"][0] == 2 and col["ok"][0] == 1
     assert col["qw"][0] == 0.5          # 不是 0.25
@@ -1022,7 +1022,7 @@ def test_extended_ms_ladder_keeps_second_scale_tail(tmp_path):
     assert st["meta"]["hist_version"] == 2
     st2 = json.loads(json.dumps(st))
     st2["meta"]["source"] = "b.writer.log"
-    s = rp.reduce_size([st, st2], {"config": "c"})["summary"]
+    s = rp.reduce_size([st, st2], {"config": "c", "scenario": "basic", "engine": "python"})["summary"]
     assert 4200 <= s["p99_ms"] <= 6500, s
     # 旧产物（无 hist_version、按 v1 阶梯分桶）仍按 v1 解释，不误读
     old = json.loads(json.dumps(st))
@@ -1032,7 +1032,7 @@ def test_extended_ms_ladder_keeps_second_scale_tail(tmp_path):
     old["minutes"] = []
     old2 = json.loads(json.dumps(old))
     old2["meta"]["source"] = "d.writer.log"
-    so = rp.reduce_size([old, old2], {"config": "c"})["summary"]
+    so = rp.reduce_size([old, old2], {"config": "c", "scenario": "basic", "engine": "python"})["summary"]
     assert so["p99_ms"] < 3000
     # CSV 的 stats-first 聚合同样按版本选阶梯
     agg = bm._merge_stats_aggs([st, st2])
@@ -1068,7 +1068,7 @@ def _trace_stats_with_markers(tmp_path, name, warmup_n=2):
 def test_reduce_trace_phase_counts_and_markers(tmp_path):
     a = _stats(tmp_path, "a.writer", "writer")
     tr = _trace_stats_with_markers(tmp_path, "m.glog", warmup_n=2)
-    data = rp.reduce_scenario(rp.load([a]), {"config": "cfg"}, traces=[tr])
+    data = rp.reduce_scenario(rp.load([a]), {"config": "cfg", "scenario": "basic", "engine": "python"}, traces=[tr])
     tm = data["sizes"]["8MB"]["trace"]["meta"]
     assert tm["markers"] is True
     assert tm["phase_counts"]["warmup"] == 2
@@ -1080,7 +1080,7 @@ def test_reduce_trace_phase_counts_and_markers(tmp_path):
 def test_render_report_has_rel_base_and_adapter(tmp_path):
     a = _stats(tmp_path, "a.writer", "writer")
     tr = _trace_stats_with_markers(tmp_path, "m.glog")
-    data = rp.reduce_scenario(rp.load([a]), {"config": "cfg"}, traces=[tr])
+    data = rp.reduce_scenario(rp.load([a]), {"config": "cfg", "scenario": "basic", "engine": "python"}, traces=[tr])
     html, dj = rp.render_scenario(data, str(tmp_path / "out"), ECHARTS,
                                    rel_base="outputs/t1/logs/cfg/report")
     src = open(html, encoding="utf-8").read()
@@ -1101,7 +1101,7 @@ def test_render_report_has_rel_base_and_adapter(tmp_path):
 
 def test_render_overview_has_rel_base_and_adapter(tmp_path):
     a = _stats(tmp_path, "a.writer", "writer")
-    data = rp.reduce_scenario(rp.load([a]), {"config": "cfg"})
+    data = rp.reduce_scenario(rp.load([a]), {"config": "cfg", "scenario": "basic", "engine": "python"})
     ov = rp.render_overview(
         {"run": "t1", "mode": "ssh", "nodes": [{"node": "n1", "pods": 1,
                                                 "bytes": 100}]},
@@ -1125,7 +1125,7 @@ def test_legacy_trace_no_marker_note(tmp_path):
         "start_time[2026-11-15 09:27:33.000000] total_us[100]\n",
         encoding="utf-8")
     tr = tracestats.compute_trace_stats(str(p), node="n1", size="8MB")
-    data = rp.reduce_scenario(rp.load([a]), {"config": "cfg"}, traces=[tr])
+    data = rp.reduce_scenario(rp.load([a]), {"config": "cfg", "scenario": "basic", "engine": "python"}, traces=[tr])
     tm = data["sizes"]["8MB"]["trace"]["meta"]
     assert tm["markers"] is False
     assert tm["phase_counts"]["measured"] == 1   # legacy: all measured
@@ -1175,7 +1175,7 @@ def test_objects_and_budget_trimming(tmp_path):
         st["seconds"] = [[90000 - i, 10, 10, 0, 1.0, 2.0, 0.0, 0.0, {"30": 10}]
                          for i in range(0, 3600, 60)]   # 60 buckets
         stats.append(st)
-    data = rp.reduce_scenario(stats, {"config": "c"})
+    data = rp.reduce_scenario(stats, {"config": "c", "scenario": "basic", "engine": "python"})
     z = data["sizes"]["8MB"]
     assert len([k for k in z["objects"] if k.startswith("node:")]) == 60
     html, dj = rp.render_scenario(data, str(tmp_path / "r"), ECHARTS, topk=5)
@@ -1200,7 +1200,7 @@ def test_embed_skeleton_keeps_all_clients_without_datajs(tmp_path):
         paths.append(_stats(tmp_path, "c%02d.%s" % (i, role), role,
                             node="n%d" % (i % 3)))
     data = rp.reduce_scenario(rp.load(paths),
-                              {"config": "c", "mode": "pipeline"})
+                              {"config": "c", "mode": "pipeline", "scenario": "pipeline", "engine": "python"})
     z = data["sizes"]["8MB"]
     html, _dj = rp.render_scenario(data, str(tmp_path / "r"), ECHARTS, topk=5)
     src = open(html, encoding="utf-8").read()
@@ -1244,7 +1244,7 @@ def test_overlay_two_objects_js(tmp_path):
     """对象多选叠加：同一指标两条曲线，客户端自动落到自适应档。"""
     a = _stats(tmp_path, "a.writer", "writer", node="n1")
     b = _stats(tmp_path, "b.reader", "reader", node="n2")
-    data = rp.reduce_scenario(rp.load([a, b]), {"config": "c"})
+    data = rp.reduce_scenario(rp.load([a, b]), {"config": "c", "scenario": "basic", "engine": "python"})
     res = _js_check(tmp_path, data, "--add-obj", "node:n2")
     if res is None:
         return
@@ -1281,7 +1281,7 @@ def test_trace_three_charts_js(tmp_path):
     """段3：分级时延/阶段树渲染、点击节点弹指标套件，全程无 JS 异常。"""
     a = _stats(tmp_path, "a.reader", "reader")
     tr = _trace_stats(tmp_path, "c.glog")
-    data = rp.reduce_scenario(rp.load([a]), {"config": "cfg"}, traces=[tr])
+    data = rp.reduce_scenario(rp.load([a]), {"config": "cfg", "scenario": "basic", "engine": "python"}, traces=[tr])
     res = _js_check(tmp_path, data)
     if res is None:
         return
@@ -1304,7 +1304,7 @@ def test_summary_hist_bins_and_edges(tmp_path):
     """F14：summary 透传合并直方图（非零 bins）与分箱边界；计数守恒。"""
     a = _stats(tmp_path, "a.writer", "writer")
     b = _stats(tmp_path, "b.writer", "writer")
-    data = rp.reduce_scenario(rp.load([a, b]), {"config": "c"})
+    data = rp.reduce_scenario(rp.load([a, b]), {"config": "c", "scenario": "basic", "engine": "python"})
     s = data["sizes"]["8MB"]["summary"]
     assert s["hist_bins"], "hist_bins missing"
     assert len(s["bin_edges"]) >= 2
@@ -1334,7 +1334,7 @@ def test_monitor_proc_growth_sorted(tmp_path):
 def test_render_new_charts_structure(tmp_path):
     """新图卡存在且默认隐藏（无数据时不显示）；来源行已加。"""
     a = _stats(tmp_path, "a.writer", "writer")
-    data = rp.reduce_scenario(rp.load([a]), {"config": "cfg"})
+    data = rp.reduce_scenario(rp.load([a]), {"config": "cfg", "scenario": "basic", "engine": "python"})
     html, _dj = rp.render_scenario(data, str(tmp_path / "out"), ECHARTS)
     src = open(html, encoding="utf-8").read()
     for i in ('id="histcard"', 'id="slowcard"', 'id="histchart"',
@@ -1367,14 +1367,14 @@ def test_profiling_artifacts_not_clients(tmp_path, monkeypatch):
     assert not (logs / "profiling" / "store1" /
                 "mem.err.log.stats.json").exists()
     assert bm._is_client_log("mem.err.log") is False
-    data = rp.reduce_scenario(rp.load(stats), {"config": "cfg"})
+    data = rp.reduce_scenario(rp.load(stats), {"config": "cfg", "scenario": "basic", "engine": "python"})
     assert "all" not in data["sizes"], list(data["sizes"])
 
 
 def test_hist_chart_units_and_marklines(tmp_path):
     """F14：bin_edges(ms) -> µs 格式化；p50/p99 标注线必须命中分箱。"""
     a = _stats(tmp_path, "a.reader", "reader")
-    data = rp.reduce_scenario(rp.load([a]), {"config": "c"})
+    data = rp.reduce_scenario(rp.load([a]), {"config": "c", "scenario": "basic", "engine": "python"})
     s = data["sizes"]["8MB"]["summary"]
     assert s["p50_ms"] < s["p99_ms"]
     res = _js_check(tmp_path, data)
@@ -1416,7 +1416,7 @@ def test_real_echarts_render_smoke(tmp_path):
                              "growth_pct": 100.0, "leak_suspect": False}],
         },
     }
-    data = rp.reduce_scenario(rp.load([a]), {"config": "c"},
+    data = rp.reduce_scenario(rp.load([a]), {"config": "c", "scenario": "basic", "engine": "python"},
                               monitors=mons, traces=[tr])
     res = _js_check(tmp_path, data, "--real")
     if res is None:
@@ -1450,7 +1450,7 @@ def test_adaptive_tier_folds_time_buckets(tmp_path):
     st = _minimal_stats([10 * i for i in range(600)], [600])
     st["meta"]["ts_from"] = 0
     st["meta"]["ts_to"] = 600
-    z = rp.reduce_size([st], {"config": "c"})
+    z = rp.reduce_size([st], {"config": "c", "scenario": "basic", "engine": "python"})
     cnt = z["objects"]["writer"]["tiers"]["cnt"]
     t1 = z["objects"]["writer"]["tiers"]["1"]
     assert cnt["t"] == t1["t"]                   # 600 桶：自适应=1s 原样
@@ -1459,7 +1459,7 @@ def test_adaptive_tier_folds_time_buckets(tmp_path):
     st2 = _minimal_stats(list(range(6144)), [6144])
     st2["meta"]["ts_from"] = 0
     st2["meta"]["ts_to"] = 6144
-    z2 = rp.reduce_size([st2], {"config": "c"})
+    z2 = rp.reduce_size([st2], {"config": "c", "scenario": "basic", "engine": "python"})
     cnt2 = z2["objects"]["writer"]["tiers"]["cnt"]
     assert len(cnt2["t"]) == 2048, len(cnt2["t"])
     assert z2["tiers"][-1]["step"] == 3
@@ -1469,7 +1469,7 @@ def test_adaptive_tier_folds_time_buckets(tmp_path):
 def test_report_has_no_micro_captions_and_tiny_fonts(tmp_path):
     """排版基线：编辑性 .src 小注整条删除；CSS/图表字号不得低于 12px。"""
     a = _stats(tmp_path, "a.writer", "writer")
-    data = rp.reduce_scenario(rp.load([a]), {"config": "c"})
+    data = rp.reduce_scenario(rp.load([a]), {"config": "c", "scenario": "basic", "engine": "python"})
     html, _dj = rp.render_scenario(data, str(tmp_path / "out"), ECHARTS)
     src = open(html, encoding="utf-8").read()
     # 装饰性来源小注整条删除（用报表正文独有的文案判定，
@@ -1487,7 +1487,7 @@ def test_report_has_no_micro_captions_and_tiny_fonts(tmp_path):
 def test_section_order_and_renames(tmp_path):
     """区块顺序：时延曲线 -> 时延分布 -> 慢点捕捉；长说明删除。"""
     a = _stats(tmp_path, "a.writer", "writer")
-    data = rp.reduce_scenario(rp.load([a]), {"config": "c"})
+    data = rp.reduce_scenario(rp.load([a]), {"config": "c", "scenario": "basic", "engine": "python"})
     html, _dj = rp.render_scenario(data, str(tmp_path / "out"), ECHARTS)
     src = open(html, encoding="utf-8").read()
     i_curve = src.index("<h2>端到端时延曲线</h2>")
@@ -1504,14 +1504,15 @@ def test_object_tree_and_qps_panel_js(tmp_path):
     """对象树：总体/节点分组 + 每级全选清空；吞吐/失败面板已渲染。"""
     a = _stats(tmp_path, "a.writer", "writer", node="n1")
     b = _stats(tmp_path, "b.reader", "reader", node="n2")
-    data = rp.reduce_scenario(rp.load([a, b]), {"config": "c"})
+    data = rp.reduce_scenario(rp.load([a, b]), {"config": "c", "scenario": "basic", "engine": "python"})
     res = _js_check(tmp_path, data)
     if res is None:
         return
     assert res["errors"] == []
     rows = res.get("tree_rows") or []
     joined = " ".join(rows)
-    assert "总体与角色" in joined and "节点与实例" in joined
+    assert ("总体与角色" in joined or "总览" in joined)
+    assert "节点与实例" in joined
     assert "已选" in joined
     assert "全选" in joined and "清空" in joined
     assert res.get("qps_series"), res.get("qps_series")
@@ -1528,7 +1529,7 @@ def test_outlier_scatter_toggle_and_merge(tmp_path):
                        "key": "k9", "lat_ms": 500.0, "status": "OK"}]
     st["abnormal"] = [{"ts": "2026-11-19 00:00:01.500000", "op": "put",
                        "key": "k8", "lat_ms": None, "status": "ERR:-1"}]
-    data = rp.reduce_scenario([st], {"config": "c"})
+    data = rp.reduce_scenario([st], {"config": "c", "scenario": "basic", "engine": "python"})
     z = data["sizes"]["8MB"]
     assert len(z["outliers"]) == 1 and z["outliers"][0]["ts_epoch"] is not None
     assert z["outliers"][0]["node"] == "n1"
@@ -1550,7 +1551,7 @@ def test_outlier_scatter_toggle_and_merge(tmp_path):
 def test_y_zoom_slider_factor_valid(tmp_path):
     """时延轴缩放滑块：倍率标注合法且 >= 1x（窗口倒转由 setZoomP 夹取杜绝）。"""
     a = _stats(tmp_path, "a.writer", "writer")
-    data = rp.reduce_scenario(rp.load([a]), {"config": "c"})
+    data = rp.reduce_scenario(rp.load([a]), {"config": "c", "scenario": "basic", "engine": "python"})
     res = _js_check(tmp_path, data)
     if res is None:
         return
@@ -1564,7 +1565,7 @@ def test_levels_focus_expand_and_residual(tmp_path):
     """分级时延：聚焦展开下一级；残差显式；多点聚焦可叠加。"""
     tr = _trace_stats(tmp_path, "c.glog")
     a = _stats(tmp_path, "a.reader", "reader")
-    data = rp.reduce_scenario(rp.load([a]), {"config": "cfg"}, traces=[tr])
+    data = rp.reduce_scenario(rp.load([a]), {"config": "cfg", "scenario": "basic", "engine": "python"}, traces=[tr])
     res = _js_check(tmp_path, data, "--focus", "select_us")
     if res is None:
         return
@@ -1597,7 +1598,7 @@ def test_levels_read_children(tmp_path):
     同屏，无视图徽标/分组。"""
     tr = _trace_stats_read_children(tmp_path, "v.glog")
     a = _stats(tmp_path, "a.reader", "reader")
-    data = rp.reduce_scenario(rp.load([a]), {"config": "cfg"}, traces=[tr])
+    data = rp.reduce_scenario(rp.load([a]), {"config": "cfg", "scenario": "basic", "engine": "python"}, traces=[tr])
     res = _js_check(tmp_path, data, "--focus", "read_us")
     if res is None:
         return
@@ -1614,7 +1615,7 @@ def test_stage_tree_read_children(tmp_path):
     不带引擎/视图徽标。"""
     tr = _trace_stats_read_children(tmp_path, "v.glog")
     a = _stats(tmp_path, "a.reader", "reader")
-    data = rp.reduce_scenario(rp.load([a]), {"config": "cfg"}, traces=[tr])
+    data = rp.reduce_scenario(rp.load([a]), {"config": "cfg", "scenario": "basic", "engine": "python"}, traces=[tr])
     res = _js_check(tmp_path, data, "--stage-tree-view", "read_us")
     if res is None:
         return
@@ -1642,7 +1643,7 @@ def test_adaptive_bucket_merges_same_second_clients(tmp_path):
     """回归：同一秒内多个客户端的行必须合并（曾被后者覆盖，样本与统计全丢）。"""
     a = _stats(tmp_path, "a.writer", "writer", node="n1")
     b = _stats(tmp_path, "b.reader", "reader", node="n2")
-    data = rp.reduce_scenario(rp.load([a, b]), {"config": "c"})
+    data = rp.reduce_scenario(rp.load([a, b]), {"config": "c", "scenario": "basic", "engine": "python"})
     z = data["sizes"]["8MB"]
     for key in ("all", "writer", "reader"):
         col = z["objects"][key]["tiers"]["cnt"]
@@ -1662,7 +1663,7 @@ def test_slowest_ts_epoch_matches_buckets(tmp_path):
     # 节点把日志写成 UTC 钟面时间：03:21 对应宿主本地 11:21
     st["slowest"] = [{"ts": "2026-11-18 03:21:01.301328", "op": "get_buffer",
                       "key": "k1", "lat_ms": 181.3, "status": "OK"}]
-    z = rp.reduce_size([st], {"config": "c"})
+    z = rp.reduce_size([st], {"config": "c", "scenario": "basic", "engine": "python"})
     row = z["slowest"][0]
     assert "ts_epoch" in row
     import calendar
@@ -1678,7 +1679,7 @@ def test_slowest_ts_epoch_unparseable_is_none(tmp_path):
     st = _minimal_stats([1000000], [1000000])
     st["slowest"] = [{"ts": "not-a-time", "op": "x", "key": "k",
                       "lat_ms": 1.0, "status": "OK"}]
-    z = rp.reduce_size([st], {"config": "c"})
+    z = rp.reduce_size([st], {"config": "c", "scenario": "basic", "engine": "python"})
     assert z["slowest"][0]["ts_epoch"] is None
 
 
@@ -1688,7 +1689,7 @@ def test_summary_reports_multiple_combos(tmp_path):
     a["meta"]["source"] = "s.benchmark_c2_t4_128KB.log"
     b = _minimal_stats([1000010 + i for i in range(3)], [1000000])
     b["meta"]["source"] = "s.benchmark_c4_t8_128KB.log"
-    z = rp.reduce_size([a, b], {"config": "c"})
+    z = rp.reduce_size([a, b], {"config": "c", "scenario": "basic", "engine": "python"})
     cs = z["summary"]["combos"]
     assert [(x["c"], x["t"]) for x in cs] == [(2, 4), (4, 8)]
     assert cs[0]["label"] == "2 客户端 × 4 线程"
@@ -1697,7 +1698,7 @@ def test_summary_reports_multiple_combos(tmp_path):
 def test_summary_single_combo_still_listed(tmp_path):
     a = _minimal_stats([1000000 + i for i in range(3)], [1000000])
     a["meta"]["source"] = "s.benchmark_c1_t1_128KB.log"
-    z = rp.reduce_size([a], {"config": "c"})
+    z = rp.reduce_size([a], {"config": "c", "scenario": "basic", "engine": "python"})
     assert [(x["c"], x["t"]) for x in z["summary"]["combos"]] == [(1, 1)]
 
 
@@ -1718,7 +1719,7 @@ def test_stage_buckets_use_seconds_and_multitier(tmp_path):
                   [1000000 + i * 10, 4, 100.0 + i, 400.0 + i]
                   for i in range(60)]},
           }}}}}
-    data = rp.reduce_scenario([st], {"config": "c", "size": "128KB"},
+    data = rp.reduce_scenario([st], {"config": "c", "size": "128KB", "scenario": "basic", "engine": "python"},
                               traces=[tr])
     assert "128KB" in data["sizes"] and "trace" in data["sizes"]["128KB"]
     op = data["sizes"]["128KB"]["trace"]["groups"]["read"]["ops"]["get_buffer"]
@@ -1734,7 +1735,7 @@ def test_body_div_balance_cards_inside_wrap(tmp_path):
     """曾多一个 </div> 导致 .wrap 提前闭合、后续卡片全部脱离版心。"""
     from html.parser import HTMLParser
     a = _stats(tmp_path, "a.reader", "reader")
-    data = rp.reduce_scenario(rp.load([a]), {"config": "c"})
+    data = rp.reduce_scenario(rp.load([a]), {"config": "c", "scenario": "basic", "engine": "python"})
     html, _dj = rp.render_scenario(data, str(tmp_path / "out"), ECHARTS)
     src = open(html, encoding="utf-8").read()
     import re as _re
@@ -1780,7 +1781,7 @@ def test_combo_switch_click_works(tmp_path):
             "source": "benchmark_c{}_t{}_128KB.log".format(c, t),
             "node": "n1", "ts_from": 3600, "ts_to": 3659})
         stats.append(st)
-    data = rp.reduce_scenario(stats, {"config": "c"})
+    data = rp.reduce_scenario(stats, {"config": "c", "scenario": "basic", "engine": "python"})
     assert len(data["sizes"]["8MB"]["summary"]["combos"]) == 2
     res = _js_check(tmp_path, data, "--real", "--click-combo")
     if res is None:
@@ -1830,7 +1831,7 @@ process.stdout.write(anchor.href);
 
 def test_overview_links_open_new_tab(tmp_path):
     a = _stats(tmp_path, "a.writer", "writer")
-    data = rp.reduce_scenario(rp.load([a]), {"config": "cfg"})
+    data = rp.reduce_scenario(rp.load([a]), {"config": "cfg", "scenario": "basic", "engine": "python"})
     ov = rp.render_overview(
         {"run": "t1", "mode": "ssh", "nodes": []},
         [dict(data, report_rel="../logs/x/report/report.html")],
@@ -1849,7 +1850,7 @@ def test_objtree_strip_scrolls_from_top(tmp_path):
     曾用 align-items:center + overflow:auto：内容溢出向上下均分，
     展开节点后顶部「总体与角色」滚不回来。"""
     a = _stats(tmp_path, "a.reader", "reader")
-    data = rp.reduce_scenario(rp.load([a]), {"config": "c"})
+    data = rp.reduce_scenario(rp.load([a]), {"config": "c", "scenario": "basic", "engine": "python"})
     html, _dj = rp.render_scenario(data, str(tmp_path / "out"), ECHARTS)
     src = open(html, encoding="utf-8").read()
     import re as _re
@@ -1864,7 +1865,7 @@ def test_hist_labels_dynamic_top_margin(tmp_path):
     """同一分箱内压了 5 个分位标注时，顶部留白必须动态加高，否则最上层
     文字被图表上沿裁掉。"""
     a = _stats(tmp_path, "a.reader", "reader")
-    data = rp.reduce_scenario(rp.load([a]), {"config": "c"})
+    data = rp.reduce_scenario(rp.load([a]), {"config": "c", "scenario": "basic", "engine": "python"})
     z = data["sizes"]["8MB"]
     s = z["summary"]
     edges = s["bin_edges"]
@@ -1885,7 +1886,7 @@ def test_hist_labels_dynamic_top_margin(tmp_path):
 def test_hist_labels_no_extra_margin_when_separate(tmp_path):
     """指标各自落在不同分箱时不应白白加高顶部。"""
     a = _stats(tmp_path, "a.reader", "reader")
-    data = rp.reduce_scenario(rp.load([a]), {"config": "c"})
+    data = rp.reduce_scenario(rp.load([a]), {"config": "c", "scenario": "basic", "engine": "python"})
     z = data["sizes"]["8MB"]
     s = z["summary"]
     edges = s["bin_edges"]
@@ -1954,7 +1955,9 @@ def test_overview_groups_units_per_config(tmp_path):
         summ = {"ok": 1, "fail": 0, "total": 1, "bytes": 10, "wall_s": 1.0,
                 "p50_ms": 1, "p99_ms": 2, "p999_ms": 3,
                 "clients": [{"name": "a"}]}
-        return {"meta": {"config": "cfg", "mode": "basic", "protocol": "tcp"},
+        return {"meta": {"config": "cfg", "mode": "basic",
+                         "scenario": "basic", "engine": "python",
+                         "protocol": "tcp"},
                 "sizes": {sz: {"summary": summ, "clients": []}},
                 "unit": lab, "report_rel": rel}
     ov = rp.render_overview({"run": "t"}, [
@@ -1981,17 +1984,18 @@ def test_overview_groups_units_per_config(tmp_path):
 def test_single_instance_tree_hides_duplicate_groups(tmp_path):
     """单元内只有一个实例：对象树只留「总体」（节点/实例 ≡ 总体）。"""
     a = _stats(tmp_path, "a.writer", "writer", node="n1")
-    data = rp.reduce_scenario(rp.load([a]), {"config": "c"})
+    data = rp.reduce_scenario(rp.load([a]), {"config": "c", "scenario": "basic", "engine": "python"})
     res = _js_check(tmp_path, data)
     if res is None:
         return
     assert res["errors"] == []
     assert len(res["tree_rows"]) == 1
-    assert "总体" in res["tree_rows"][0]
+    assert ("总体" in res["tree_rows"][0]
+            or "总览" in res["tree_rows"][0])
     assert "节点" not in res["tree_rows"][0]
     # 多实例场景保持完整的分组
     b = _stats(tmp_path, "b.reader", "reader", node="n2")
-    data2 = rp.reduce_scenario(rp.load([a, b]), {"config": "c"})
+    data2 = rp.reduce_scenario(rp.load([a, b]), {"config": "c", "scenario": "basic", "engine": "python"})
     res2 = _js_check(tmp_path, data2)
     if res2 is None:
         return
@@ -2011,7 +2015,7 @@ def test_summary_layout_rows_and_dedup(tmp_path):
                               {"config": "cfg", "mode": "basic",
                                "unit": "c4×t8 · 8MB", "unit_size": "8MB",
                                "unit_clients": 4, "unit_threads": 8,
-                               "clients": 4, "params": params})
+                               "clients": 4, "params": params, "scenario": "basic", "engine": "python"})
     res = _js_check(tmp_path, data)
     if res is None:
         return
@@ -2059,7 +2063,7 @@ def test_basic_tree_overview_single_row(tmp_path):
     a = _stats(tmp_path, "a.merged", "client")
     data = rp.reduce_scenario(rp.load([a]),
                               {"config": "cfg", "mode": "basic",
-                               "unit_size": "8MB"})
+                               "unit_size": "8MB", "scenario": "basic", "engine": "python"})
     z = data["sizes"]["8MB"]
     assert z["objects"]["all"]["label"] == "总览"
     res = _js_check(tmp_path, data)
@@ -2071,7 +2075,7 @@ def test_basic_tree_overview_single_row(tmp_path):
     assert "总体与角色" not in res["tree_rows"][0]
     b = _stats(tmp_path, "b.writer", "writer")
     d2 = rp.reduce_scenario(rp.load([b]),
-                            {"config": "cfg", "mode": "pipeline"})
+                            {"config": "cfg", "mode": "pipeline", "scenario": "pipeline", "engine": "python"})
     assert d2["sizes"]["8MB"]["objects"]["all"]["label"] == "总体（全部）"
 
 
@@ -2079,7 +2083,7 @@ def test_qps_legend_fixed_and_caption_removed(tmp_path):
     """QPS 图：图例可看不可点；「吞吐与失败」小标题删除；
     时延工具栏单行（无 tb-sep）。"""
     a = _stats(tmp_path, "a.merged", "client")
-    data = rp.reduce_scenario(rp.load([a]), {"config": "cfg", "mode": "basic"})
+    data = rp.reduce_scenario(rp.load([a]), {"config": "cfg", "mode": "basic", "scenario": "basic", "engine": "python"})
     html, _dj = rp.render_scenario(data, str(tmp_path / "r"), ECHARTS)
     src = open(html, encoding="utf-8").read()
     assert "吞吐与失败" not in src
@@ -2098,7 +2102,7 @@ def test_qps_legend_fixed_and_caption_removed(tmp_path):
 def test_end_label_layout_stays_inside_plot(tmp_path):
     """端点标签与引线点端都钳制在绘图区 [top,bot] 内（y 轴缩放后可越界）。"""
     a = _stats(tmp_path, "a.merged", "client")
-    data = rp.reduce_scenario(rp.load([a]), {"config": "cfg", "mode": "basic"})
+    data = rp.reduce_scenario(rp.load([a]), {"config": "cfg", "mode": "basic", "scenario": "basic", "engine": "python"})
     res = _js_check(tmp_path, data, "--endlabels")
     if res is None:
         return
@@ -2125,7 +2129,7 @@ def test_end_label_layout_stays_inside_plot(tmp_path):
 def test_sliders_have_no_border(tmp_path):
     """时延轴的 x/y 平移滑块窗口不再有黑色描边（仅保留填充色）。"""
     a = _stats(tmp_path, "a.merged", "client")
-    data = rp.reduce_scenario(rp.load([a]), {"config": "cfg", "mode": "basic"})
+    data = rp.reduce_scenario(rp.load([a]), {"config": "cfg", "mode": "basic", "scenario": "basic", "engine": "python"})
     html, _dj = rp.render_scenario(data, str(tmp_path / "r"), ECHARTS)
     src = open(html, encoding="utf-8").read()
     for sel in (".xpan-win{", ".yscale-win{"):
@@ -2139,7 +2143,7 @@ def test_trace_cards_stack_and_breakdown_js(tmp_path):
     展开行含完整 L1 + 残差 + L2 子区间。"""
     a = _stats(tmp_path, "a.reader", "reader")
     tr = _trace_stats(tmp_path, "c.glog")
-    data = rp.reduce_scenario(rp.load([a]), {"config": "cfg"}, traces=[tr])
+    data = rp.reduce_scenario(rp.load([a]), {"config": "cfg", "scenario": "basic", "engine": "python"}, traces=[tr])
     res = _js_check(tmp_path, data)
     if res is None:
         return
@@ -2196,7 +2200,7 @@ def test_stage_tier_policy_by_span(tmp_path):
     a = _stats(tmp_path, "a.reader", "reader")
 
     def _btns(tr, name):
-        d = rp.reduce_scenario(rp.load([a]), {"config": "c"}, traces=[tr])
+        d = rp.reduce_scenario(rp.load([a]), {"config": "c", "scenario": "basic", "engine": "python"}, traces=[tr])
         r = _js_check(tmp_path, d)
         return None if r is None else r["stage_tier_btns"]
 
@@ -2230,7 +2234,7 @@ def test_trace_toolbar_stage_rows(tmp_path):
     （plain toolbar 行 + 两个标准 objtree-strip 并排，无自定义底色容器）。"""
     a = _stats(tmp_path, "a.reader", "reader")
     tr = _trace_stats(tmp_path, "c.glog")
-    data = rp.reduce_scenario(rp.load([a]), {"config": "cfg"}, traces=[tr])
+    data = rp.reduce_scenario(rp.load([a]), {"config": "cfg", "scenario": "basic", "engine": "python"}, traces=[tr])
     html, _dj = rp.render_scenario(data, str(tmp_path / "r"), ECHARTS)
     src = open(html, encoding="utf-8").read()
     assert 'id="tsizeSel"' not in src
@@ -2293,7 +2297,7 @@ def test_logsite_single_table_and_removed_sections(tmp_path):
                     root + "/" + ts)
     data = rp.reduce_scenario(rp.load([a, b]),
                               {"config": "cfg", "mode": "pipeline",
-                               "host_log_root": root, "run_id": ts})
+                               "host_log_root": root, "run_id": ts, "scenario": "pipeline", "engine": "python"})
     html, _dj = rp.render_scenario(data, str(tmp_path / "r"), ECHARTS)
     src = open(html, encoding="utf-8").read()
     assert "<h2>日志现场</h2>" in src and 'id="logsite"' in src
@@ -2378,7 +2382,7 @@ def test_logsite_out_of_tree_source_gets_own_row(tmp_path):
         json.dump(st, f, ensure_ascii=False, separators=(",", ":"))
     data = rp.reduce_scenario(rp.load([a, b]),
                               {"config": "cfg", "mode": "pipeline",
-                               "host_log_root": root, "run_id": ts})
+                               "host_log_root": root, "run_id": ts, "scenario": "pipeline", "engine": "python"})
     pods = [r for r in data["logsite"] if r["tier"] == "pod"]
     assert any(r["dir"] == "/elsewhere/odd" for r in pods), pods
     # 已知产物全部入表（不丢）
@@ -2397,7 +2401,7 @@ def test_logsite_embedded_copy_has_rows(tmp_path):
                     root + "/" + ts)
     data = rp.reduce_scenario(rp.load([a]),
                               {"config": "cfg", "mode": "pipeline",
-                               "host_log_root": root, "run_id": ts})
+                               "host_log_root": root, "run_id": ts, "scenario": "pipeline", "engine": "python"})
     html, _dj = rp.render_scenario(data, str(tmp_path / "r"), ECHARTS)
     src = open(html, encoding="utf-8").read()
     emb = json.loads(_re.search(
@@ -2421,7 +2425,7 @@ def test_logsite_rows_flattened_and_monitor_states(tmp_path):
     data = rp.reduce_scenario(
         rp.load([a, b, c]),
         {"config": "cfg", "mode": "pipeline",
-         "host_log_root": root, "run_id": ts}, monitor_sites=sites)
+         "host_log_root": root, "run_id": ts, "scenario": "pipeline", "engine": "python"}, monitor_sites=sites)
     res = _js_check(tmp_path, data)
     if res is None:
         return
@@ -2456,14 +2460,14 @@ def test_pipeline_and_basic_templates_split(tmp_path):
     两个模板都包含全部共享区块。"""
     a = _stats(tmp_path, "a.writer", "writer")
     b = _stats(tmp_path, "b.reader", "reader")
-    basic = rp.reduce_scenario(rp.load([a]), {"config": "c", "mode": "basic"})
+    basic = rp.reduce_scenario(rp.load([a]), {"config": "c", "mode": "basic", "scenario": "basic", "engine": "python"})
     hb, _dj = rp.render_scenario(basic, str(tmp_path / "b"), ECHARTS)
     sb = open(hb, encoding="utf-8").read()
     assert "<!-- tpl:basic -->" in sb
     assert "Pipeline 场景报表" not in sb
     assert "场景报表 ·" in sb.split("<title>")[1]
     pipe = rp.reduce_scenario(rp.load([a, b]),
-                              {"config": "c", "mode": "pipeline"})
+                              {"config": "c", "mode": "pipeline", "scenario": "pipeline", "engine": "python"})
     hp, _dj2 = rp.render_scenario(pipe, str(tmp_path / "p"), ECHARTS)
     sp = open(hp, encoding="utf-8").read()
     assert "<!-- tpl:pipeline -->" in sp
@@ -2487,7 +2491,7 @@ def test_pipeline_summary_splits_roles(tmp_path):
               ["目标读 QPS", "100 × 4 读 = 400"]]
     data = rp.reduce_scenario(rp.load([a, b]),
                               {"config": "cfg", "mode": "pipeline",
-                               "params": params})
+                               "params": params, "scenario": "pipeline", "engine": "python"})
     z = data["sizes"]["8MB"]
     rs = z["role_summaries"]
     assert set(rs) == {"writer", "reader"}
@@ -2622,6 +2626,7 @@ def test_subtitle_shows_engine(tmp_path):
     a = _stats(tmp_path, "a.writer", "writer", node="n1")
     for eng, mode in (("kvtest", "kvtest"), ("python", "pipeline")):
         meta = {"config": "c", "mode": mode, "engine": eng,
+                "scenario": "pipeline", "deploy": "ssh",
                 "protocol": "tcp", "started": "2026-11-19 00:00:00"}
         data = rp.reduce_scenario(rp.load([a]), meta)
         html, _dj = rp.render_scenario(
@@ -2634,7 +2639,7 @@ def test_tree_group_select_buttons(tmp_path):
     """树「节点与实例」组：全选节点 / 全选实例 / 全部清空（总计保留）。"""
     a = _stats(tmp_path, "a.writer", "writer", node="n1")
     b = _stats(tmp_path, "b.writer", "writer", node="n2")
-    data = rp.reduce_scenario(rp.load([a, b]), {"config": "c", "mode": "basic"})
+    data = rp.reduce_scenario(rp.load([a, b]), {"config": "c", "mode": "basic", "scenario": "basic", "engine": "python"})
     res = _js_check(tmp_path, data, "--tree-select")
     if res is None:
         return
@@ -2648,7 +2653,7 @@ def test_tree_group_select_buttons(tmp_path):
     a2 = _stats(tmp_path, "a2.writer", "writer", node="n1")
     b2 = _stats(tmp_path, "b2.reader", "reader", node="n2")
     d2 = rp.reduce_scenario(rp.load([a2, b2]),
-                            {"config": "c", "mode": "pipeline"})
+                            {"config": "c", "mode": "pipeline", "scenario": "pipeline", "engine": "python"})
     r2 = _js_check(tmp_path, d2, "--tree-select")
     if r2 is None:
         return
@@ -2658,7 +2663,7 @@ def test_tree_group_select_buttons(tmp_path):
 def test_basic_summary_unchanged_by_role_split(tmp_path):
     """basic 无角色分块：合并卡正常显示，单元行仍是 数据大小/客户端数/线程数/时长。"""
     a = _stats(tmp_path, "a.merged", "client")
-    data = rp.reduce_scenario(rp.load([a]), {"config": "c", "mode": "basic"})
+    data = rp.reduce_scenario(rp.load([a]), {"config": "c", "mode": "basic", "scenario": "basic", "engine": "python"})
     assert data["sizes"]["8MB"]["role_summaries"] == {}
     res = _js_check(tmp_path, data)
     if res is None:
@@ -2693,7 +2698,7 @@ def test_pipeline_tree_role_radio_total_and_scoped_nodes(tmp_path):
     b = _stats(tmp_path, "b.reader", "reader", node="n2")
     b2 = _stats(tmp_path, "b2.reader", "reader", node="n1")
     data = rp.reduce_scenario(rp.load([a, a2, b, b2]),
-                              {"config": "cfg", "mode": "pipeline"})
+                              {"config": "cfg", "mode": "pipeline", "scenario": "pipeline", "engine": "python"})
     z = data["sizes"]["8MB"]
     # 服务端：节点对象按角色拆分；basic 形态的 node:<n> 不再存在
     assert "node:n1:writer" in z["objects"]
@@ -2745,7 +2750,7 @@ def test_pipeline_tree_role_radio_total_and_scoped_nodes(tmp_path):
 def test_basic_tree_keeps_single_overview_selection(tmp_path):
     """basic：选中集仍是「总览」，没有角色 radio/总计。"""
     a = _stats(tmp_path, "a.merged", "client")
-    data = rp.reduce_scenario(rp.load([a]), {"config": "c", "mode": "basic"})
+    data = rp.reduce_scenario(rp.load([a]), {"config": "c", "mode": "basic", "scenario": "basic", "engine": "python"})
     res = _js_check(tmp_path, data)
     if res is None:
         return
@@ -2758,7 +2763,7 @@ def test_multi_object_node_hues_and_metric_buttons_removed(tmp_path):
     """S4：节点色系/实例同系色阶、总计灰阶；指标弹出行删除；队列等待入选择且默认关。"""
     a = _stats(tmp_path, "a.writer", "writer", node="n1")
     b = _stats(tmp_path, "b.writer", "writer", node="n2")
-    data = rp.reduce_scenario(rp.load([a, b]), {"config": "c", "mode": "basic"})
+    data = rp.reduce_scenario(rp.load([a, b]), {"config": "c", "mode": "basic", "scenario": "basic", "engine": "python"})
     html, _dj = rp.render_scenario(data, str(tmp_path / "r"), ECHARTS)
     src = open(html, encoding="utf-8").read()
     assert 'id="metricBtns"' not in src          # 指标弹出行已删除
@@ -2797,7 +2802,7 @@ def test_line_widths_avg_thicker_only(tmp_path):
     a = _stats(tmp_path, "a.writer", "writer", node="n1")
     b = _stats(tmp_path, "b.writer", "writer", node="n2")
     tr = _trace_stats_span(tmp_path, "s300.glog", 300)
-    data = rp.reduce_scenario(rp.load([a, b]), {"config": "c"},
+    data = rp.reduce_scenario(rp.load([a, b]), {"config": "c", "scenario": "basic", "engine": "python"},
                               traces=[tr])
     res = _js_check(tmp_path, data)
     if res is None:
@@ -2824,7 +2829,7 @@ def test_endlabel_fixed_slots_and_cluster_focus(tmp_path):
     悬浮标签压暗其他对象、保留该对象整簇，离开复原。"""
     a = _stats(tmp_path, "a.writer", "writer", node="n1")
     b = _stats(tmp_path, "b.writer", "writer", node="n2")
-    data = rp.reduce_scenario(rp.load([a, b]), {"config": "c"})
+    data = rp.reduce_scenario(rp.load([a, b]), {"config": "c", "scenario": "basic", "engine": "python"})
     res = _js_check(tmp_path, data, "--add-obj", "node:n1",
                     "--cluster-hover")
     if res is None:
@@ -2854,7 +2859,7 @@ def test_multilabel_tree_order_and_truncation(tmp_path):
     a = _stats(tmp_path, "a.writer", "writer", node="n1")
     b = _stats(tmp_path, "b.writer", "writer", node="n2")
     c = _stats(tmp_path, "c.writer", "writer", node="n3")
-    data = rp.reduce_scenario(rp.load([a, b, c]), {"config": "c"})
+    data = rp.reduce_scenario(rp.load([a, b, c]), {"config": "c", "scenario": "basic", "engine": "python"})
     res = _js_check(tmp_path, data, "--mlabels")
     if res is None:
         return
@@ -2885,7 +2890,7 @@ def test_all_charts_native_hover_tooltip(tmp_path):
     无点击钉住状态机）；分级时延 tooltip 时间已格式化。"""
     a = _stats(tmp_path, "a.reader", "reader")
     tr = _trace_stats_span(tmp_path, "s300.glog", 300)
-    data = rp.reduce_scenario(rp.load([a]), {"config": "c"}, traces=[tr])
+    data = rp.reduce_scenario(rp.load([a]), {"config": "c", "scenario": "basic", "engine": "python"}, traces=[tr])
     res = _js_check(tmp_path, data)
     if res is None:
         return
@@ -2906,7 +2911,7 @@ def test_all_charts_native_hover_tooltip(tmp_path):
 def test_latency_metric_select_all_clear(tmp_path):
     """时延曲线选择：全选=8 项全开（含队列等待）；清空=仅保留 avg。"""
     a = _stats(tmp_path, "a.reader", "reader")
-    data = rp.reduce_scenario(rp.load([a]), {"config": "c"})
+    data = rp.reduce_scenario(rp.load([a]), {"config": "c", "scenario": "basic", "engine": "python"})
     res = _js_check(tmp_path, data, "--lat-buttons")
     if res is None:
         return
@@ -2952,7 +2957,7 @@ def test_stage_tree_objects_enabled(tmp_path):
     b = _stats(tmp_path, "b.reader", "reader", node="n2")
     tr = _trace_stats_span(tmp_path, "s300.glog", 300)
     data = rp.reduce_scenario(rp.load([a, b]),
-                              {"config": "cfg", "mode": "pipeline"},
+                              {"config": "cfg", "mode": "pipeline", "scenario": "pipeline", "engine": "python"},
                               traces=[tr])
     res = _js_check(tmp_path, data)
     if res is None:
@@ -2972,7 +2977,7 @@ def test_trace_object_tree_toggle(tmp_path):
     """SDK 对象树：全选节点选中节点；全部清空自动回到总计。"""
     a = _stats(tmp_path, "a.reader", "reader", node="n1")
     tr = _trace_stats_span(tmp_path, "s300.glog", 300)
-    data = rp.reduce_scenario(rp.load([a]), {"config": "c"}, traces=[tr])
+    data = rp.reduce_scenario(rp.load([a]), {"config": "c", "scenario": "basic", "engine": "python"}, traces=[tr])
     res = _js_check(tmp_path, data, "--trace-tree")
     if res is None:
         return
@@ -2993,7 +2998,7 @@ def test_trace_curve_dimension_coupling(tmp_path):
     trs = [_trace_stats2(tmp_path, "n1.glog", node="n1", pod="p1"),
            _trace_stats2(tmp_path, "n2.glog", node="n2", pod="p2")]
     a = _stats(tmp_path, "a.reader", "reader", node="n1")
-    data = rp.reduce_scenario(rp.load([a]), {"config": "c"}, traces=trs)
+    data = rp.reduce_scenario(rp.load([a]), {"config": "c", "scenario": "basic", "engine": "python"}, traces=trs)
     res = _js_check(tmp_path, data, "--trace-dims")
     if res is None:
         return
@@ -3035,7 +3040,7 @@ def test_slow_tracking_ranked_colors_and_legend_solo(tmp_path):
     """
     a = _stats(tmp_path, "a.reader", "reader", node="n1")
     tr = _trace_stats_span(tmp_path, "s300.glog", 300)
-    data = rp.reduce_scenario(rp.load([a]), {"config": "c"}, traces=[tr])
+    data = rp.reduce_scenario(rp.load([a]), {"config": "c", "scenario": "basic", "engine": "python"}, traces=[tr])
     res = _js_check(tmp_path, data, "--slow-tracking")
     if res is None:
         return
@@ -3091,7 +3096,7 @@ def test_trace_top_is_per_group_topk(tmp_path):
         _trace_group_stats(tmp_path, "r2.glog", "read", 100, 1100, 3000000),
         _trace_group_stats(tmp_path, "w2.glog", "write", 100, 10100, 4000000),
     ]
-    data = rp.reduce_scenario(rp.load([a]), {"config": "cfg"}, traces=trs)
+    data = rp.reduce_scenario(rp.load([a]), {"config": "cfg", "scenario": "basic", "engine": "python"}, traces=trs)
     tr = data["sizes"]["8MB"]["trace"]
     assert "top" not in tr                     # 根级全局榜已移除
     rt = tr["groups"]["read"]["top"]
@@ -3112,7 +3117,7 @@ def test_slow_tracking_table_and_chart_follow_group(tmp_path):
         _trace_group_stats(tmp_path, "r.glog", "read", 5, 1000, 1000000),
         _trace_group_stats(tmp_path, "w.glog", "write", 3, 10000, 2000000),
     ]
-    data = rp.reduce_scenario(rp.load([a]), {"config": "cfg"}, traces=trs)
+    data = rp.reduce_scenario(rp.load([a]), {"config": "cfg", "scenario": "basic", "engine": "python"}, traces=trs)
     res = _js_check(tmp_path, data, "--slow-tracking", "--ttop-group",
                     "write")
     if res is None:
@@ -3137,7 +3142,7 @@ def test_errors_split_by_role_and_client(tmp_path):
                    _stats(tmp_path, "b.reader", "reader", node="n2")])
     sts[0]["errors"] = {"503": 3}
     sts[1]["errors"] = {"500": 1}
-    data = rp.reduce_scenario(sts, {"config": "cfg"})
+    data = rp.reduce_scenario(sts, {"config": "cfg", "scenario": "basic", "engine": "python"})
     res = _js_check(tmp_path, data)
     if res is None:
         return
@@ -3183,7 +3188,7 @@ def test_errors_status_distribution_per_path(tmp_path):
     p = tmp_path / "st.glog"
     p.write_text("\n".join(lines) + "\n", encoding="utf-8")
     tr = tracestats.compute_trace_stats(str(p), node="n1", size="8MB")
-    data = rp.reduce_scenario(rp.load([a, b]), {"config": "cfg"}, traces=[tr])
+    data = rp.reduce_scenario(rp.load([a, b]), {"config": "cfg", "scenario": "basic", "engine": "python"}, traces=[tr])
     trb = data["sizes"]["8MB"]["trace"]
     # per-path merged status: read_ok is normalized to ok by tracestats
     assert trb["groups"]["write"]["status"] == {"ok": 3}
@@ -3213,7 +3218,7 @@ def test_section_order_and_footer_note(tmp_path):
     """章节顺序：SDK → 错误与异常 → 日志现场 →（监控）→ 页脚；
     页脚解释 map-reduce 与数据正确性并在最底部。"""
     a = _stats(tmp_path, "a.writer", "writer")
-    data = rp.reduce_scenario(rp.load([a]), {"config": "cfg"})
+    data = rp.reduce_scenario(rp.load([a]), {"config": "cfg", "scenario": "basic", "engine": "python"})
     html, _dj = rp.render_scenario(data, str(tmp_path / "r"), ECHARTS)
     src = open(html, encoding="utf-8").read()
     i_tr = src.index('id="tracecard"')
@@ -3234,7 +3239,7 @@ def test_tree_toggle_buttons(tmp_path):
     """#2：全选节点/实例按钮是 toggle——全选后变「清空节点/清空实例」。"""
     a = _stats(tmp_path, "a.writer", "writer", node="n1")
     b = _stats(tmp_path, "b.writer", "writer", node="n2")
-    data = rp.reduce_scenario(rp.load([a, b]), {"config": "c", "mode": "basic"})
+    data = rp.reduce_scenario(rp.load([a, b]), {"config": "c", "mode": "basic", "scenario": "basic", "engine": "python"})
     res = _js_check(tmp_path, data, "--tree-toggle")
     if res is None:
         return
@@ -3261,7 +3266,7 @@ def test_clear_all_auto_enables_total(tmp_path):
     b = _stats(tmp_path, "b.reader", "reader", node="n2")
     b2 = _stats(tmp_path, "b2.reader", "reader", node="n1")
     data = rp.reduce_scenario(rp.load([a, b, b2]),
-                              {"config": "cfg", "mode": "pipeline"})
+                              {"config": "cfg", "mode": "pipeline", "scenario": "pipeline", "engine": "python"})
     res = _js_check(tmp_path, data, "--clear-total-off")
     if res is None:
         return
@@ -3275,7 +3280,7 @@ def test_qps_bars_follow_object_colors(tmp_path):
     """#5：QPS 柱与端到端同配色（总计灰阶、节点色系）；失败柱保持强调色。"""
     a = _stats(tmp_path, "a.writer", "writer", node="n1")
     b = _stats(tmp_path, "b.writer", "writer", node="n2")
-    data = rp.reduce_scenario(rp.load([a, b]), {"config": "c"})
+    data = rp.reduce_scenario(rp.load([a, b]), {"config": "c", "scenario": "basic", "engine": "python"})
     res = _js_check(tmp_path, data, "--add-obj", "node:n1", "--qps-colors")
     if res is None:
         return
@@ -3336,7 +3341,7 @@ def test_skill_rulebook_integrity():
 def test_reset_view_restores_zoom(tmp_path):
     """C6.I3：重置视图把时间轴回到 0..100、y 倍率回 1x（不改档位/选择）。"""
     a = _stats(tmp_path, "a.reader", "reader")
-    data = rp.reduce_scenario(rp.load([a]), {"config": "c"})
+    data = rp.reduce_scenario(rp.load([a]), {"config": "c", "scenario": "basic", "engine": "python"})
     res = _js_check(tmp_path, data, "--reset-view")
     if res is None:
         return
@@ -3351,7 +3356,7 @@ def test_trace_stage_row_all_clear(tmp_path):
     """C14.I2：阶段行 全选=多阶段曲线；清空=只留 total。"""
     a = _stats(tmp_path, "a.reader", "reader", node="n1")
     tr = _trace_stats_span(tmp_path, "s300.glog", 300)
-    data = rp.reduce_scenario(rp.load([a]), {"config": "c"}, traces=[tr])
+    data = rp.reduce_scenario(rp.load([a]), {"config": "c", "scenario": "basic", "engine": "python"}, traces=[tr])
     res = _js_check(tmp_path, data, "--trace-stage-all")
     if res is None:
         return
@@ -3364,7 +3369,7 @@ def test_trace_curve_fixed_labels_and_focus(tmp_path):
     """C14.I3：分级时延曲线固定槽位标签（无引线）+ 悬浮压暗其他曲线。"""
     a = _stats(tmp_path, "a.reader", "reader", node="n1")
     tr = _trace_stats_span(tmp_path, "s300.glog", 300)
-    data = rp.reduce_scenario(rp.load([a]), {"config": "c"}, traces=[tr])
+    data = rp.reduce_scenario(rp.load([a]), {"config": "c", "scenario": "basic", "engine": "python"}, traces=[tr])
     res = _js_check(tmp_path, data, "--tchart-labels")
     if res is None:
         return
@@ -3390,7 +3395,7 @@ def test_combo_hidden_client_falls_back(tmp_path):
             "source": "benchmark_c{}_t{}_128KB.log".format(c, t),
             "node": "n1", "ts_from": 3600, "ts_to": 3659})
         stats.append(st)
-    data = rp.reduce_scenario(stats, {"config": "c"})
+    data = rp.reduce_scenario(stats, {"config": "c", "scenario": "basic", "engine": "python"})
     res = _js_check(tmp_path, data, "--combo-fallback")
     if res is None:
         return
@@ -3406,7 +3411,7 @@ def test_block_obj_tree_dropdown(tmp_path):
     """分级时延块图对象 = 树状弹层：行含总计/节点/实例（缩进），单选即定并收起。"""
     a = _stats(tmp_path, "a.reader", "reader", node="n1")
     tr = _trace_stats_span(tmp_path, "s300.glog", 300)
-    data = rp.reduce_scenario(rp.load([a]), {"config": "c"}, traces=[tr])
+    data = rp.reduce_scenario(rp.load([a]), {"config": "c", "scenario": "basic", "engine": "python"}, traces=[tr])
     res = _js_check(tmp_path, data, "--blockobj-tree")
     if res is None:
         return
@@ -3429,7 +3434,7 @@ def test_stage_tree_l2_disabled(tmp_path):
     """阶段树：total→L1→L2；L1 可选、L2 显示但禁用（无时间桶）。"""
     a = _stats(tmp_path, "a.reader", "reader", node="n1")
     tr = _trace_stats_span(tmp_path, "s300.glog", 300)
-    data = rp.reduce_scenario(rp.load([a]), {"config": "c"}, traces=[tr])
+    data = rp.reduce_scenario(rp.load([a]), {"config": "c", "scenario": "basic", "engine": "python"}, traces=[tr])
     res = _js_check(tmp_path, data, "--stage-tree")
     if res is None:
         return
@@ -3448,7 +3453,7 @@ def test_label_anchor_follows_curve(tmp_path):
     a = _stats(tmp_path, "a.writer", "writer", node="n1", lat=10.0)
     b = _stats(tmp_path, "b.writer", "writer", node="n2", lat=1.0)
     tr = _trace_stats_span(tmp_path, "s300.glog", 300)
-    data = rp.reduce_scenario(rp.load([a, b]), {"config": "c"},
+    data = rp.reduce_scenario(rp.load([a, b]), {"config": "c", "scenario": "basic", "engine": "python"},
                               traces=[tr])
     res = _js_check(tmp_path, data, "--label-anchor")
     if res is None:
@@ -3473,7 +3478,7 @@ def test_label_focus_hover_restores(tmp_path):
     """聚焦=悬浮预览：悬浮压暗其他曲线；指针移入画布或离开标签即恢复全部。"""
     a = _stats(tmp_path, "a.reader", "reader", node="n1")
     tr = _trace_stats_span(tmp_path, "s300.glog", 300)
-    data = rp.reduce_scenario(rp.load([a]), {"config": "c"}, traces=[tr])
+    data = rp.reduce_scenario(rp.load([a]), {"config": "c", "scenario": "basic", "engine": "python"}, traces=[tr])
     res = _js_check(tmp_path, data, "--label-focus")
     if res is None:
         return
@@ -3503,7 +3508,7 @@ def test_qps_single_pointer_and_all_object_tooltip(tmp_path):
     详情框（formatter 兜底）同时列出该桶全部对象的 QPS+失败；柱不逐根强调。"""
     a = _stats(tmp_path, "a.writer", "writer", node="n1")
     b = _stats(tmp_path, "b.writer", "writer", node="n2")
-    data = rp.reduce_scenario(rp.load([a, b]), {"config": "c"})
+    data = rp.reduce_scenario(rp.load([a, b]), {"config": "c", "scenario": "basic", "engine": "python"})
     res = _js_check(tmp_path, data, "--add-obj", "node:n1", "--qps-colors")
     if res is None:
         return
@@ -3527,7 +3532,7 @@ def test_qps_grouped_thin_bars(tmp_path):
     保持强调色；图例只列对象 QPS（失败不逐个列）。"""
     a = _stats(tmp_path, "a.writer", "writer", node="n1")
     b = _stats(tmp_path, "b.writer", "writer", node="n2")
-    data = rp.reduce_scenario(rp.load([a, b]), {"config": "c"})
+    data = rp.reduce_scenario(rp.load([a, b]), {"config": "c", "scenario": "basic", "engine": "python"})
     res = _js_check(tmp_path, data, "--add-obj", "node:n1", "--qps-colors")
     if res is None:
         return
@@ -3554,7 +3559,7 @@ def test_qps_grouped_thin_bars(tmp_path):
 
 def test_qps_single_object_bars_unchanged(tmp_path):
     a = _stats(tmp_path, "a.writer", "writer")
-    data = rp.reduce_scenario(rp.load([a]), {"config": "c"})
+    data = rp.reduce_scenario(rp.load([a]), {"config": "c", "scenario": "basic", "engine": "python"})
     res = _js_check(tmp_path, data)
     if res is None:
         return
@@ -3581,7 +3586,7 @@ def test_volume_card_estimates(tmp_path):
         tp = tmp_path / ("t%d.trace.json" % i)
         tp.write_text(json.dumps(tr, ensure_ascii=False), encoding="utf-8")
         tpaths.append(str(tp))
-    data = rp.reduce_scenario(rp.load([a, b]), {"config": "cfg"},
+    data = rp.reduce_scenario(rp.load([a, b]), {"config": "cfg", "scenario": "basic", "engine": "python"},
                               traces=rp.load(tpaths))
     z = list(data["sizes"].values())[0]
     v = z.get("volume")
@@ -3643,7 +3648,7 @@ def test_volume_dir_mode_backfill_for_old_products(tmp_path):
     算出），render_scenario 按块内 clients 的 size_mode 回填——重建旧 run 时
     「原始合计」的口径文字不落错分支（kvtest=目录口径 / python=文件口径）。"""
     a = _stats(tmp_path, "a.writer", "writer", node="n1")
-    data = rp.reduce_scenario(rp.load([a]), {"config": "cfg"})
+    data = rp.reduce_scenario(rp.load([a]), {"config": "cfg", "scenario": "basic", "engine": "python"})
     z = list(data["sizes"].values())[0]
     del z["volume"]["raw"]["dir_mode"]          # 模拟旧台账
     z["clients"][0]["size_mode"] = "dir"        # 模拟 kvtest 目录口径
@@ -3657,7 +3662,7 @@ def test_volume_dir_mode_backfill_for_old_products(tmp_path):
     assert zz["volume"]["raw"]["dir_mode"] is True
 
     b = _stats(tmp_path, "b.reader", "reader", node="n2")
-    data2 = rp.reduce_scenario(rp.load([b]), {"config": "cfg"})
+    data2 = rp.reduce_scenario(rp.load([b]), {"config": "cfg", "scenario": "basic", "engine": "python"})
     z2 = list(data2["sizes"].values())[0]
     del z2["volume"]["raw"]["dir_mode"]          # python 引擎：无 size_mode
     rp._volume_dir_mode_compat(data2)
@@ -3668,7 +3673,7 @@ def test_endlabel_focus_single_object(tmp_path):
     """单对象多指标模式：悬浮指标标签聚焦该指标（压暗其他指标，与多对象同机制，
     不依赖 emphasis）；移开恢复。"""
     a = _stats(tmp_path, "a.reader", "reader")
-    data = rp.reduce_scenario(rp.load([a]), {"config": "c"})
+    data = rp.reduce_scenario(rp.load([a]), {"config": "c", "scenario": "basic", "engine": "python"})
     res = _js_check(tmp_path, data, "--endlabels-focus")
     if res is None:
         return
@@ -3688,7 +3693,7 @@ def test_anomaly_lines_low_weight_and_outlier_flagpole(tmp_path):
     """异常窗口竖线降到 25% 透明度（不抢离群点视觉）+ 图注说明；
     离群点散点带 0→点 的旗杆虚线（上端止于离群点）；globalout 必隐藏 tooltip。"""
     a = _stats(tmp_path, "a.reader", "reader")
-    data = rp.reduce_scenario(rp.load([a]), {"config": "c"})
+    data = rp.reduce_scenario(rp.load([a]), {"config": "c", "scenario": "basic", "engine": "python"})
     z = list(data["sizes"].values())[0]
     t0 = int((z.get("summary") or {}).get("ts_from") or 0) + 60
     # 注入一条异常窗口 + 一个离群点
@@ -3719,7 +3724,7 @@ def test_anomaly_lines_low_weight_and_outlier_flagpole(tmp_path):
 def test_qps_zoom_keeps_y_and_gap_labels_once(tmp_path):
     """S6：QPS 副图 x 缩放不重算 y（filterMode none）；无数据窗口仅首处标注。"""
     a = _stats(tmp_path, "a.writer", "writer")
-    data = rp.reduce_scenario(rp.load([a]), {"config": "c"})
+    data = rp.reduce_scenario(rp.load([a]), {"config": "c", "scenario": "basic", "engine": "python"})
     import types
     res = _js_check(tmp_path, data)
     if res is None:
@@ -3734,7 +3739,7 @@ def test_slow_capture_independent_controls(tmp_path):
     a = _stats(tmp_path, "a.writer", "writer", node="n1")
     b = _stats(tmp_path, "b.reader", "reader", node="n2")
     data = rp.reduce_scenario(rp.load([a, b]),
-                              {"config": "cfg", "mode": "pipeline"})
+                              {"config": "cfg", "mode": "pipeline", "scenario": "pipeline", "engine": "python"})
     z = data["sizes"]["8MB"]
     assert z["slowest"] and z["slowest"][0].get("role") in ("writer", "reader")
     assert z["slowest"][0].get("node")
@@ -3776,7 +3781,7 @@ def test_slow_controls_use_standard_tree_style(tmp_path):
     a = _stats(tmp_path, "a.writer", "writer", node="n1")
     b = _stats(tmp_path, "b.reader", "reader", node="n2")
     data = rp.reduce_scenario(rp.load([a, b]),
-                              {"config": "cfg", "mode": "pipeline"})
+                              {"config": "cfg", "mode": "pipeline", "scenario": "pipeline", "engine": "python"})
     res = _js_check(tmp_path, data)
     if res is None:
         return
@@ -3792,7 +3797,7 @@ def test_slow_controls_use_standard_tree_style(tmp_path):
 
 def test_slow_capture_basic_has_no_role_radio(tmp_path):
     a = _stats(tmp_path, "a.merged", "client")
-    data = rp.reduce_scenario(rp.load([a]), {"config": "c", "mode": "basic"})
+    data = rp.reduce_scenario(rp.load([a]), {"config": "c", "mode": "basic", "scenario": "basic", "engine": "python"})
     res = _js_check(tmp_path, data)
     if res is None:
         return
@@ -3813,7 +3818,7 @@ def test_a01_gap_markarea_between_runs(tmp_path):
                        [0, 30])
     st["meta"].update({"ts_from": 0, "ts_to": 30, "node": "n1",
                        "role": "writer", "source": "a.writer.log"})
-    data = rp.reduce_scenario([st], {"config": "c"})
+    data = rp.reduce_scenario([st], {"config": "c", "scenario": "basic", "engine": "python"})
     res = _js_check(tmp_path, data)
     if res is None:
         return
@@ -3832,7 +3837,7 @@ def test_a02_no_gap_no_markarea(tmp_path):
     st = _minimal_stats(list(range(40)), [0, 30])
     st["meta"].update({"ts_from": 0, "ts_to": 39, "node": "n1",
                        "role": "writer", "source": "a.writer.log"})
-    data = rp.reduce_scenario([st], {"config": "c"})
+    data = rp.reduce_scenario([st], {"config": "c", "scenario": "basic", "engine": "python"})
     res = _js_check(tmp_path, data)
     if res is None:
         return
@@ -3844,7 +3849,7 @@ def test_a03_latency_color_semantics_gray_only(tmp_path):
     """R-LAT-12 / skill §1：端到端曲线全灰阶（深灰 avg/p99/p9999、其余浅灰），
     多对象调色板同为灰阶；任何 LAT_COLORS 值的 r=g=b（不允许彩色曲线）。"""
     a = _stats(tmp_path, "a.writer", "writer", node="n1")
-    data = rp.reduce_scenario(rp.load([a]), {"config": "c"})
+    data = rp.reduce_scenario(rp.load([a]), {"config": "c", "scenario": "basic", "engine": "python"})
     res = _js_check(tmp_path, data)
     if res is None:
         return
@@ -3877,7 +3882,7 @@ def test_a04_slow_strip_hero_only_on_max(tmp_path):
     st["slowest"] = [{"ts": "2026-11-19 00:00:0{}.000000".format(i),
                       "op": "put", "key": "k{}".format(i),
                       "lat_ms": 10.0 + i, "status": "OK"} for i in range(4)]
-    data = rp.reduce_scenario([st], {"config": "c"})
+    data = rp.reduce_scenario([st], {"config": "c", "scenario": "basic", "engine": "python"})
     res = _js_check(tmp_path, data)
     if res is None:
         return
@@ -3898,7 +3903,7 @@ def test_a05_qps_fail_series_hero_only(tmp_path):
     st = _minimal_stats([0, 1, 2, 3], [0])
     st["meta"].update({"ts_from": 0, "ts_to": 3, "node": "n1",
                        "role": "writer", "source": "a.writer.log"})
-    data = rp.reduce_scenario([st], {"config": "c"})
+    data = rp.reduce_scenario([st], {"config": "c", "scenario": "basic", "engine": "python"})
     res = _js_check(tmp_path, data)
     if res is None:
         return
@@ -3925,7 +3930,7 @@ def test_a06_metric_list_locked_to_spec(tmp_path):
     """R-LAT-3：曲线指标清单锁定为 LAT_LINES 定义（avg/p50/p99/p999/p9999/
     min/max/qw），按钮数 = 清单长度；杜绝 latSel 超纲类漂移。"""
     a = _stats(tmp_path, "a.writer", "writer")
-    data = rp.reduce_scenario(rp.load([a]), {"config": "c"})
+    data = rp.reduce_scenario(rp.load([a]), {"config": "c", "scenario": "basic", "engine": "python"})
     res = _js_check(tmp_path, data)
     if res is None:
         return
@@ -3950,7 +3955,7 @@ def test_a07_anomalies_capped_at_50(tmp_path):
                        "role": "writer", "source": "a.writer.log"})
     st["anomalies"] = [{"t": i * 0.05, "kind": "latency_spike",
                         "avg_ms": 9.9, "count": 5} for i in range(60)]
-    data = rp.reduce_scenario([st], {"config": "c"})
+    data = rp.reduce_scenario([st], {"config": "c", "scenario": "basic", "engine": "python"})
     res = _js_check(tmp_path, data)
     if res is None:
         return
@@ -3961,7 +3966,7 @@ def test_a07_anomalies_capped_at_50(tmp_path):
 def test_a08_data_js_absent_page_still_works(tmp_path):
     """R-SHELL-2：data.js 缺失只降级为内嵌子集，页面/日志现场表不崩。"""
     a = _stats(tmp_path, "a.writer", "writer")
-    data = rp.reduce_scenario(rp.load([a]), {"config": "c"})
+    data = rp.reduce_scenario(rp.load([a]), {"config": "c", "scenario": "basic", "engine": "python"})
     res = _js_check(tmp_path, data, env={"VC_DATAMISSING": "1"})
     if res is None:
         return
@@ -3974,7 +3979,7 @@ def test_a10_subtitle_sequence(tmp_path):
     a = _stats(tmp_path, "a.writer", "writer")
     data = rp.reduce_scenario(rp.load([a]),
                               {"config": "c", "started": "2026-11-19 10:00:00",
-                               "protocol": "tcp", "early_stop": True})
+                               "protocol": "tcp", "early_stop": True, "scenario": "basic", "engine": "python"})
     html, _dj = rp.render_scenario(data, str(tmp_path / "r"), ECHARTS)
     src = open(html, encoding="utf-8").read()
     i0 = src.index("测试开始于")
@@ -3991,7 +3996,7 @@ def test_a11_empty_hist_and_slow_cards_hidden(tmp_path):
                        "role": "writer", "source": "a.writer.log"})
     st["histogram"] = {}              # 无直方图
     # slowest 已是空（_minimal_stats 默认）
-    data = rp.reduce_scenario([st], {"config": "c"})
+    data = rp.reduce_scenario([st], {"config": "c", "scenario": "basic", "engine": "python"})
     res = _js_check(tmp_path, data)
     if res is None:
         return
@@ -4007,7 +4012,7 @@ def test_a12_hist_and_slow_cards_visible_with_data(tmp_path):
                        "role": "writer", "source": "a.writer.log"})
     st["slowest"] = [{"ts": "2026-11-19 00:00:01.000000", "op": "put",
                       "key": "k1", "lat_ms": 9.0, "status": "OK"}]
-    data = rp.reduce_scenario([st], {"config": "c"})
+    data = rp.reduce_scenario([st], {"config": "c", "scenario": "basic", "engine": "python"})
     res = _js_check(tmp_path, data)
     if res is None:
         return
@@ -4019,7 +4024,7 @@ def test_a12_hist_and_slow_cards_visible_with_data(tmp_path):
 def test_a13_zoom_links_main_and_qps(tmp_path):
     """R-LAT-6：主图 dataZoom 后 QPS 副图窗口同步（VC_ZOOM 注入后读回两图）。"""
     a = _stats(tmp_path, "a.writer", "writer")
-    data = rp.reduce_scenario(rp.load([a]), {"config": "c"})
+    data = rp.reduce_scenario(rp.load([a]), {"config": "c", "scenario": "basic", "engine": "python"})
     res = _js_check(tmp_path, data, "--real",
                     env={"VC_ZOOM": "30,60"})
     if res is None:
@@ -4037,7 +4042,7 @@ def test_a14_safe_isolation_single_block(tmp_path):
     其余卡片文本已填充）。注入 renderHist 抛错。"""
     a = _stats(tmp_path, "a.writer", "writer")
     b = _stats(tmp_path, "b.reader", "reader")
-    data = rp.reduce_scenario(rp.load([a, b]), {"config": "c"})
+    data = rp.reduce_scenario(rp.load([a, b]), {"config": "c", "scenario": "basic", "engine": "python"})
     res = _js_check(tmp_path, data, env={"VC_BREAK": "renderHist"})
     if res is None:
         return
@@ -4067,7 +4072,7 @@ def test_a16_theme_and_numeric_css(tmp_path):
     """R-SHELL-3 / R-SHELL-6 / R-SHELL-10：双主题 @media、tabular-nums 存在；
     sizeSel 多 size 才显示（结构存在 + JS 单 size 隐藏）。"""
     a = _stats(tmp_path, "a.writer", "writer")
-    data = rp.reduce_scenario(rp.load([a]), {"config": "c"})
+    data = rp.reduce_scenario(rp.load([a]), {"config": "c", "scenario": "basic", "engine": "python"})
     html, _dj = rp.render_scenario(data, str(tmp_path / "r"), ECHARTS)
     src = open(html, encoding="utf-8").read()
     assert "@media (prefers-color-scheme:dark)" in src
@@ -4083,7 +4088,7 @@ def test_a16_theme_and_numeric_css(tmp_path):
 def test_a17_fmt_us_adaptive_units(tmp_path):
     """R-SHELL-10：fmtUs 自适应单位（µs -> ms -> s）。"""
     a = _stats(tmp_path, "a.writer", "writer")
-    data = rp.reduce_scenario(rp.load([a]), {"config": "c"})
+    data = rp.reduce_scenario(rp.load([a]), {"config": "c", "scenario": "basic", "engine": "python"})
     res = _js_check(tmp_path, data)
     if res is None:
         return
@@ -4101,7 +4106,7 @@ def test_a18_outlier_button_disabled_without_outliers(tmp_path):
     st["meta"].update({"ts_from": 0, "ts_to": 3, "node": "n1",
                        "role": "writer", "source": "a.writer.log"})
     st["outliers"] = []
-    data = rp.reduce_scenario([st], {"config": "c"})
+    data = rp.reduce_scenario([st], {"config": "c", "scenario": "basic", "engine": "python"})
     res = _js_check(tmp_path, data)
     if res is None:
         return
@@ -4119,7 +4124,7 @@ def test_a19_outlier_button_enabled_with_outliers(tmp_path):
                        "role": "writer", "source": "a.writer.log"})
     st["outliers"] = [{"ts": "2026-11-19 00:00:01.000000", "op": "put",
                        "key": "k9", "lat_ms": 500.0, "status": "OK"}]
-    data = rp.reduce_scenario([st], {"config": "c"})
+    data = rp.reduce_scenario([st], {"config": "c", "scenario": "basic", "engine": "python"})
     res = _js_check(tmp_path, data)
     if res is None:
         return
@@ -4134,7 +4139,7 @@ def test_a19_outlier_button_enabled_with_outliers(tmp_path):
 def test_latency_controls_three_rows(tmp_path):
     """控件区三行制：重置视图+离群点 / 时延曲线选择 / 全局横线。"""
     a = _stats(tmp_path, "a.writer", "writer")
-    data = rp.reduce_scenario(rp.load([a]), {"config": "c"})
+    data = rp.reduce_scenario(rp.load([a]), {"config": "c", "scenario": "basic", "engine": "python"})
     html, _dj = rp.render_scenario(data, str(tmp_path / "out"), ECHARTS)
     src = open(html, encoding="utf-8").read()
     i0 = src.index('id="latSelWrap"')
@@ -4170,7 +4175,7 @@ def test_b01_unit_identity_in_title_and_h1(tmp_path):
     a = _stats(tmp_path, "a.writer", "writer")
     data = rp.reduce_scenario(rp.load([a]),
                               {"config": "get_buffer_multi",
-                               "mode": "basic", "unit": "c4×t8 · 128KB"})
+                               "mode": "basic", "unit": "c4×t8 · 128KB", "scenario": "basic", "engine": "python"})
     html, _dj = rp.render_scenario(data, str(tmp_path / "r"), ECHARTS)
     src = open(html, encoding="utf-8").read()
     assert "get_buffer_multi" in src.split("</title>")[0], \
@@ -4183,7 +4188,7 @@ def test_b01_unit_identity_in_title_and_h1(tmp_path):
 def test_b02_chart_role_and_aria_labels(tmp_path):
     """R-SHELL-12 [新增]：每个图表容器有 role="img" 与 aria-label。"""
     a = _stats(tmp_path, "a.writer", "writer")
-    data = rp.reduce_scenario(rp.load([a]), {"config": "c"})
+    data = rp.reduce_scenario(rp.load([a]), {"config": "c", "scenario": "basic", "engine": "python"})
     html, _dj = rp.render_scenario(data, str(tmp_path / "r"), ECHARTS)
     src = open(html, encoding="utf-8").read()
     import re as _re
@@ -4201,7 +4206,7 @@ def test_b03_heading_hierarchy_no_skips(tmp_path):
     """R-SHELL-13 [新增]：标题层级不跳级——首卡的「性能统计」分节必须有
     所属 h2 卡片标题；h1 后不得直接跟 h3。"""
     a = _stats(tmp_path, "a.writer", "writer")
-    data = rp.reduce_scenario(rp.load([a]), {"config": "c"})
+    data = rp.reduce_scenario(rp.load([a]), {"config": "c", "scenario": "basic", "engine": "python"})
     html, _dj = rp.render_scenario(data, str(tmp_path / "r"), ECHARTS)
     src = open(html, encoding="utf-8").read()
     # h1 在外壳（_page_html），body 模板内首个分节标题（h3.sec）之前
@@ -4216,7 +4221,7 @@ def test_b04_text_contrast_c5(tmp_path):
     """C-5 [新增]：--faint 文本（.sec 节标题 / th 表头）对比度 >= 4.5:1。
     亮色主题下用 --lab（0.72 透明度）替代。"""
     a = _stats(tmp_path, "a.writer", "writer")
-    data = rp.reduce_scenario(rp.load([a]), {"config": "c"})
+    data = rp.reduce_scenario(rp.load([a]), {"config": "c", "scenario": "basic", "engine": "python"})
     html, _dj = rp.render_scenario(data, str(tmp_path / "r"), ECHARTS)
     src = open(html, encoding="utf-8").read()
     import re as _re
@@ -4253,7 +4258,7 @@ def test_b05_theme_manual_toggle(tmp_path):
     """R-SHELL-4 [新增]：手动主题切换控件存在（亮/暗/自动），
     且切换后图表 token 跟随（LF_DARK 翻转）。"""
     a = _stats(tmp_path, "a.writer", "writer")
-    data = rp.reduce_scenario(rp.load([a]), {"config": "c"})
+    data = rp.reduce_scenario(rp.load([a]), {"config": "c", "scenario": "basic", "engine": "python"})
     html, _dj = rp.render_scenario(data, str(tmp_path / "r"), ECHARTS)
     src = open(html, encoding="utf-8").read()
     assert 'id="themeToggle"' in src, "缺少主题切换控件"
@@ -4338,7 +4343,7 @@ def test_b07_monitor_tree_controls_and_legends(tmp_path):
     mem 树=节点（求和线）/NUMA 分列；proc 树=节点仅分组不可选、进程勾选；
     urma 树=仅节点；图例 selectedMode:false 只说明颜色。"""
     a = _stats(tmp_path, "a.writer", "writer")
-    data = rp.reduce_scenario(rp.load([a]), {"config": "c"},
+    data = rp.reduce_scenario(rp.load([a]), {"config": "c", "scenario": "basic", "engine": "python"},
                               monitors=_mon_full())
     res = _js_check(tmp_path, data)
     if res is None:
@@ -4410,7 +4415,7 @@ def test_b08_monitor_tree_click_filters(tmp_path):
     """C18.V8 [新增]：勾选即时过滤。取消 n1 节点 → mem/proc/urma 序列
     只剩 n2；节点色 = 色系固定（跨选择稳定）。"""
     a = _stats(tmp_path, "a.writer", "writer")
-    data = rp.reduce_scenario(rp.load([a]), {"config": "c"},
+    data = rp.reduce_scenario(rp.load([a]), {"config": "c", "scenario": "basic", "engine": "python"},
                               monitors=_mon_full())
     # 记录默认色（用于跨选择稳定断言）
     r0 = _js_check(tmp_path, data)
@@ -4451,7 +4456,7 @@ def test_b10_monitor_tree_caret_expand_collapse(tmp_path):
     mem 节点默认收起 → 点开出现 NUMA 子行；proc 节点默认展开 → 点收起后
     进程行消失；两次重渲染后每行仍只有一份。"""
     a = _stats(tmp_path, "a.writer", "writer")
-    data = rp.reduce_scenario(rp.load([a]), {"config": "c"},
+    data = rp.reduce_scenario(rp.load([a]), {"config": "c", "scenario": "basic", "engine": "python"},
                               monitors=_mon_full())
     res = _js_check(tmp_path, data, "--mon-caret", "memTree::n1")
     if res is None:
@@ -4490,7 +4495,7 @@ def test_c18v15_urma_tree_default_collapsed(tmp_path):
     """C18.V15：URMA 端口树首次进入默认全部折叠——只显示节点行，
     DIE/端口行需手动展开（选择状态仍会话内保留）。"""
     a = _stats(tmp_path, "a.writer", "writer")
-    data = rp.reduce_scenario(rp.load([a]), {"config": "c"},
+    data = rp.reduce_scenario(rp.load([a]), {"config": "c", "scenario": "basic", "engine": "python"},
                               monitors=_mon_full())
     res = _js_check(tmp_path, data)
     if res is None:
@@ -4521,7 +4526,7 @@ def test_b11_mem_metric_optional_and_row_minis(tmp_path):
     """C18.V12：用量与可用量同为可选指标；全部关掉 → 空态提示；
     节点行跟随的 mini 全选/清空只作用于该节点的子行。"""
     a = _stats(tmp_path, "a.writer", "writer")
-    data = rp.reduce_scenario(rp.load([a]), {"config": "c"},
+    data = rp.reduce_scenario(rp.load([a]), {"config": "c", "scenario": "basic", "engine": "python"},
                               monitors=_mon_full())
     # 只关用量：没有可用量 → 空图 + 指标空态提示
     res = _js_check(tmp_path, data, "--mon-metric", "用量")
@@ -4561,7 +4566,7 @@ def test_c18v13_urma_three_level_controls(tmp_path):
     节点/DIE 的 mini 只操作直接子项；顶栏「全选实例」= 端口叶子，
     「全部清空」允许空图（不回填）；固定平均表不随勾选过滤。"""
     a = _stats(tmp_path, "a.writer", "writer")
-    data = rp.reduce_scenario(rp.load([a]), {"config": "c"},
+    data = rp.reduce_scenario(rp.load([a]), {"config": "c", "scenario": "basic", "engine": "python"},
                               monitors=_mon_full())
     # 节点 mini「全选」→ 只勾该节点的 DIE（n1 两个 DIE），不加端口曲线
     r1 = _js_check(tmp_path, data, "--mon-mini", "urmaTree::n1::全选")
@@ -4617,7 +4622,7 @@ def test_c18v14_monitor_chart_frame_and_sliders(tmp_path):
                   "rx_avg_formal": 1.5, "tx_avg_formal": 0.75}],
         "summary": {},
     }
-    data = rp.reduce_scenario(rp.load([a]), {"config": "c"}, monitors=mons)
+    data = rp.reduce_scenario(rp.load([a]), {"config": "c", "scenario": "basic", "engine": "python"}, monitors=mons)
     res = _js_check(tmp_path, data)
     if res is None:
         return
@@ -4650,7 +4655,7 @@ def test_c18v14_proc_default_prefix_and_no_empty_hint(tmp_path):
                      dict(base, pid=3, comm="pgrep")],
         "summary": {},
     }
-    data = rp.reduce_scenario(rp.load([a]), {"config": "c"}, monitors=mons)
+    data = rp.reduce_scenario(rp.load([a]), {"config": "c", "scenario": "basic", "engine": "python"}, monitors=mons)
     res = _js_check(tmp_path, data)
     if res is None:
         return
@@ -4669,7 +4674,7 @@ def test_c18v14_growth_below_chart_with_title(tmp_path):
     """C18.V14：RSS 增长 TOP-10 位于进程图下方并带标题；进程节点行不再
     单独染节点色/加粗（与标准树控件一致）。"""
     a = _stats(tmp_path, "a.writer", "writer")
-    data = rp.reduce_scenario(rp.load([a]), {"config": "c"},
+    data = rp.reduce_scenario(rp.load([a]), {"config": "c", "scenario": "basic", "engine": "python"},
                               monitors=_mon_full())
     html, _dj = rp.render_scenario(data, str(tmp_path / "report"), ECHARTS)
     src = open(html, encoding="utf-8").read()
@@ -4701,7 +4706,7 @@ def test_c18v13_monitor_charts_shared_time_origin(tmp_path):
                   "rx_avg_formal": 1.5, "tx_avg_formal": 0.75}],
         "summary": {},
     }
-    data = rp.reduce_scenario(rp.load([a]), {"config": "c"}, monitors=mons)
+    data = rp.reduce_scenario(rp.load([a]), {"config": "c", "scenario": "basic", "engine": "python"}, monitors=mons)
     res = _js_check(tmp_path, data)
     if res is None:
         return
@@ -4717,7 +4722,7 @@ def test_b09_monitor_partial_missing_groups(tmp_path):
     a = _stats(tmp_path, "a.writer", "writer")
     mons = _mon_full()
     mons["urma"] = []
-    data = rp.reduce_scenario(rp.load([a]), {"config": "c"}, monitors=mons)
+    data = rp.reduce_scenario(rp.load([a]), {"config": "c", "scenario": "basic", "engine": "python"}, monitors=mons)
     res = _js_check(tmp_path, data)
     if res is None:
         return
@@ -4743,7 +4748,7 @@ def test_b06_monitor_card_partial_missing(tmp_path):
         "summary": {"peak_mem_mb": {"n1": 20}, "peak_urma": None,
                     "worst_proc": None, "proc_growth": []},
     }
-    data = rp.reduce_scenario(rp.load([a]), {"config": "c"}, monitors=mons)
+    data = rp.reduce_scenario(rp.load([a]), {"config": "c", "scenario": "basic", "engine": "python"}, monitors=mons)
     # JS 冒烟：模板默认带 urma 分句，renderMonitors 按数据改写（模板无法
     # 静态判别，因为 _MONITOR_CARD 由有无 monitors 决定是否附加）
     res = _js_check(tmp_path, data)
@@ -4765,7 +4770,7 @@ def test_c01_dr24_alignment_lock(tmp_path):
     """DR-24 全清单锁死：无「阀值」错字 / 无死 CSS / 表头命名 avg-max /
     h3 无交互括号注记 / 卡片有描边。"""
     a = _stats(tmp_path, "a.writer", "writer")
-    data = rp.reduce_scenario(rp.load([a]), {"config": "c"})
+    data = rp.reduce_scenario(rp.load([a]), {"config": "c", "scenario": "basic", "engine": "python"})
     html, _dj = rp.render_scenario(data, str(tmp_path / "r"), ECHARTS)
     src = open(html, encoding="utf-8").read()
     # 1) 错字
@@ -4797,7 +4802,7 @@ def test_c02_slow_tooltip_epoch_not_undefined(tmp_path):
                        "role": "writer", "source": "a.writer.log"})
     st["slowest"] = [{"ts": "2026-11-19 00:00:01.000000", "op": "put",
                       "key": "k1", "lat_ms": 9.0, "status": "OK"}]
-    data = rp.reduce_scenario([st], {"config": "c"})
+    data = rp.reduce_scenario([st], {"config": "c", "scenario": "basic", "engine": "python"})
     res = _js_check(tmp_path, data)
     if res is None:
         return
