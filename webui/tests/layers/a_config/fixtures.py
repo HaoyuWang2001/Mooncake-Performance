@@ -25,6 +25,16 @@ TREE_EXPECTED = {
     "scenario": "basic",
 }
 
+# flags 的完整键集 = CLI 全量 dest（deploy/deploy_dir 为派生键）
+FLAGS_KEYS = {
+    "ssh", "k8s", "engine", "cluster", "global_cfg", "monitor_mem",
+    "monitor_urma", "profile", "config", "config_dir", "result_dir",
+    "parallel_ready_dir", "parallel_ready_role", "dry_run", "verbose",
+    "stop_file", "no_warmup", "no_report", "png", "pull_raw_logs",
+    "keep_intermediates", "rebuild_report", "protocol", "clean_up",
+    "deploy", "deploy_dir",
+}
+
 CHANNELS = {
     "cluster": {"nodes": {"n1": {"ip": "10.0.0.1"}}, "_deploy": "ssh"},
     "global": {"store_total_size": "1GB"},
@@ -68,6 +78,16 @@ def make_tree(tmp_path, *, root_fragment=True):
     return {"root": root, "basic_leaf": basic_leaf,
             "pipeline_leaf": pipeline_leaf, "kvtest_leaf": kvtest_leaf,
             "ssh_dir": os.path.join(root, "_ssh")}
+
+
+def make_channels(tmp_path):
+    """独立通道三件套参数（不依赖合成树）。"""
+    base = os.path.join(str(tmp_path), "channels")
+    paths = {}
+    for name, payload in CHANNELS.items():
+        paths[name] = write_json(os.path.join(base, name + ".json"), payload)
+    return ["--cluster", paths["cluster"], "--global", paths["global"],
+            "--profile", paths["profile"]]
 
 
 def channel_args(root):

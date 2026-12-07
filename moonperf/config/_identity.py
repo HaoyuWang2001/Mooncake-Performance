@@ -1,22 +1,24 @@
-"""身份模型（engine × scenario）的唯一权威（A 层叶子，零依赖）。
+"""身份模型（engine × scenario）的包内权威（零依赖叶子）。
 
-engine / scenario 都是显式轴：由 ``--engine``、配置钉死或路径解析得出，
-永不推断；缺失/冲突/未知一律显式报错（绝不静默回退）。
-
-``engines/base.py`` 与 ``scenarios/base.py`` 保留 re-export，既有导入者
-不受影响。
+``ConfigError`` 是 A 层唯一的公共错误类型；``EngineError`` / ``ScenarioError``
+是包内细分（仍按 ``ConfigError`` 捕获）。``engines/base.py`` 与
+``scenarios/base.py`` 直接使用本模块的名字。
 """
 
 ENGINE_NAMES = ("python", "kvtest")
 SCENARIO_NAMES = ("basic", "pipeline")
 
 
-class EngineError(RuntimeError):
-    """Explicit engine/config error (never downgraded to a warning)."""
+class ConfigError(RuntimeError):
+    """A 层配置错误：CLI 组合、通道缺失、workload 身份/路径、片段直载。"""
 
 
-class ScenarioError(RuntimeError):
-    """Explicit scenario identity error."""
+class EngineError(ConfigError):
+    """引擎轴错误（包内细分）。"""
+
+
+class ScenarioError(ConfigError):
+    """场景轴错误（包内细分）。"""
 
 
 def normalize_engine(value, source="engine"):
