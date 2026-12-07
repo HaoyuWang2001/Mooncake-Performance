@@ -5,12 +5,15 @@ Reads cluster/global/scenario configs, generates env.sh, drives the remote
 test stages over ssh/scp, pulls logs back and aggregates CSV metrics.
 
 Structure:
-  - parse_arguments(): CLI parsing + validation + config path collection
+  - moonperf/config (A layer): argv + config files -> frozen RunSpec;
+    parse_arguments()/load_scenario_config() are re-exported below for
+    existing callers
+  - _legacy_entry(): temporary seam back to (args, cfg_paths) until the
+    orchestration layer consumes the RunSpec directly
   - main(args, cfg_paths): orchestration loop, dispatches per config to
     run_basic_scenario() or run_pipeline_scenario() based on cfg["scenario"]
   - utils.py: generic helpers (ssh/scp execution, json/size parsing)
 """
-import argparse
 import base64
 import csv
 import glob
@@ -36,6 +39,8 @@ import threading
 import time
 import urllib.parse
 import uuid
+
+from types import SimpleNamespace
 
 from utils import (StopRequested, _drain_chan, _ssh_client, _ssh_drop,
                    clear_stop, controller_desc, controller_diagnose,
@@ -71,12 +76,14 @@ from moonperf.engines import base as engine_base  # noqa: E402
 from moonperf.engines.kvtest import config as kvtest_config  # noqa: E402
 from moonperf.engines.kvtest import plan as kvtest_engine_plan  # noqa: E402
 from moonperf.scenarios import base as scenario_base  # noqa: E402
+from moonperf.config.cli import parse_arguments  # noqa: E402,F401
+from moonperf.config.spec import load_run_specs  # noqa: E402,F401
+from moonperf.config.workload import (  # noqa: E402,F401
+    _deep_merge, collect_config_files, load_scenario_config)
 import moonperf.registry as cell_registry  # noqa: E402
 
 ROOT = os.path.dirname(os.path.abspath(__file__))
 CONFIGS_DIR = os.path.join(ROOT, "configs")
-# 实例快照运行：_configs.json 继承链的根改指向快照内的 configs/（默认实时目录）
-CONFIG_INHERIT_ROOT = os.environ.get("MC_CONFIGS_INHERIT_ROOT") or CONFIGS_DIR
 K8S_PRERUN = os.path.join(ROOT, "k8s-deployment", "scripts", "k8s-prerun.sh")
 
 # --- cooperative stop context (WebUI stop file / Ctrl+C) -------------------
@@ -9490,111 +9497,19 @@ def write_scenario_csv(local_log_dir, cfg, ts, cfg_path, cluster=None,
 # CLI entry
 # --------------------------------------------------------------------------
 
-def _deep_merge(base, overlay):
-    """Recursively merge overlay into base: dict values merge key-by-key (so
-    a child _configs.json can extend a parent's writer/reader skeleton
-    without repeating every field), any other type replaces outright."""
-    for k, v in overlay.items():
-        if isinstance(v, dict) and isinstance(base.get(k), dict):
-            _deep_merge(base[k], v)
-        else:
-            base[k] = v
-    return base
+# --------------------------------------------------------------------------
+# CLI entry：argv → 冻结 RunSpec（A 层，moonperf/config）
+# --------------------------------------------------------------------------
 
+def _legacy_entry(run_specs):
+    """B 侧临时缝：RunSpec → 旧 (args, cfg_paths)。
 
-def load_scenario_config(cfg_path, configs_root=None, engine=None):
-    """Load a scenario config with layered _configs.json inheritance.
-
-    Identity: ``scenario`` ∈ {basic, pipeline}; ``engine`` ∈ {python, kvtest}
-    is resolved from ``--engine`` (the *engine* argument) or the config pin
-    and must agree.  Layout is ``configs/<engine>/<scenario>/``; every
-    ``_configs.json`` on the ancestor chain (from ``configs/`` down to the
-    file's own directory) is deep-merged, outermost first.  The path's engine
-    and scenario directories must match the effective identity.
-    Each level supplements/overrides the level above (dicts deep-merge,
-    other values replace); the config file is merged last and always wins.
-    External config paths (outside configs/) get no inheritance. The
-    fragments themselves are not runnable scenarios and are rejected if
-    passed directly."""
-    cfg = load_json(cfg_path)
-    if os.path.basename(cfg_path).startswith("_"):
-        raise RuntimeError(
-            "{} is a shared-defaults fragment, not a runnable scenario".format(cfg_path))
-    cfg_dir = os.path.normpath(os.path.dirname(os.path.abspath(cfg_path)))
-    root = os.path.normpath(configs_root or CONFIG_INHERIT_ROOT)
-    merged = {}
-    under_root = (cfg_dir == root or cfg_dir.startswith(root + os.sep))
-    if under_root:
-        # generic ancestor chain: configs/ -> <engine>/ -> <scenario>/ -> ...
-        chain = [root]
-        rel_dir = os.path.relpath(cfg_dir, root)
-        if rel_dir != ".":
-            acc = root
-            for part in rel_dir.split(os.sep):
-                acc = os.path.join(acc, part)
-                chain.append(acc)
-        for level in chain:
-            frag = os.path.join(level, "_configs.json")
-            if os.path.isfile(frag):
-                _deep_merge(merged, load_json(frag))
-    _deep_merge(merged, cfg)
-    if "engines" in merged:
-        raise RuntimeError(
-            "engines.<engine> is retired: put keys at the top level and use "
-            "configs/<engine>/<scenario>/ (config {})".format(cfg_path))
-    _engine = engine_base.resolve_engine(engine, merged.get("engine"))
-    _scenario = merged.get("scenario")
-    if _scenario not in scenario_base.SCENARIO_NAMES:
-        raise RuntimeError(
-            "scenario must be basic|pipeline (config {}): got {!r}".format(
-                cfg_path, _scenario))
-    if under_root:
-        parts = os.path.relpath(cfg_dir, root).split(os.sep)
-        if parts and parts[0] in engine_base.ENGINE_NAMES:
-            if parts[0] != _engine:
-                raise RuntimeError(
-                    "config path pins engine={} but the effective engine is "
-                    "{}: {}".format(parts[0], _engine, cfg_path))
-            if (len(parts) > 1 and parts[1] in scenario_base.SCENARIO_NAMES
-                    and parts[1] != _scenario):
-                raise RuntimeError(
-                    "config path pins scenario={} but the effective scenario "
-                    "is {}: {}".format(parts[1], _scenario, cfg_path))
-    merged["engine"] = _engine
-    merged["scenario"] = _scenario
-    # pipeline roles are cluster-oriented now (count_per_node x N on every
-    # cluster node); the legacy per-role node lists are ignored with a WARN
-    for role in ("writer", "reader"):
-        blk = merged.get(role)
-        if isinstance(blk, dict) and "client_nodes" in blk:
-            log("[WARN] pipeline {}.client_nodes is deprecated and ignored "
-                "(cluster-oriented: count_per_node x N on every cluster node); "
-                "remove the field from the config".format(role))
-            blk.pop("client_nodes", None)
-    # pipeline has no key_count: the writable key space is derived from the
-    # store capacity; a leftover field is ignored (basic keeps key_count)
-    if merged.get("scenario") == "pipeline" and "key_count" in merged:
-        log("[WARN] pipeline key_count is removed and ignored — the write "
-            "key space is derived from the store capacity "
-            "(store_total_size / master metrics); remove the field")
-        merged.pop("key_count", None)
-    return merged
-
-
-def collect_config_files(directory):
-    """Collect scenario config files under directory, RECURSIVELY (demo/ is a
-    plain directory and is included like any other; "_"-prefixed files are
-    skipped at every level — they are shared-defaults inheritance fragments,
-    not runnable scenarios)."""
-    found = []
-    for root, dirs, files in os.walk(directory):
-        # "_"-prefixed directories are deployment/tuning config dirs
-        # (_ssh/_k8s/_spdiag_trees), never scenario collections
-        dirs[:] = sorted(d for d in dirs if not d.startswith("_"))
-        for f in sorted(files):
-            if f.endswith(".json") and not f.startswith("_"):
-                found.append(os.path.join(root, f))
-    return found
+    main() 目前仍按路径自取通道与 workload；B 层重构批次改为直接消费
+    run_specs，本函数与 args 命名空间一并删除。
+    """
+    flags = run_specs["flags"]
+    return (SimpleNamespace(**flags),
+            [spec["workload"]["path"] for spec in run_specs["specs"]])
 
 
 def _copy_audit_snapshot(result_dir):
@@ -9611,165 +9526,6 @@ def _copy_audit_snapshot(result_dir):
             os.path.relpath(dest, ROOT)))
     except Exception as exc:
         log("[WARN] 配置快照归档失败: {}".format(exc))
-
-
-def parse_arguments(argv=None):
-    """Parse CLI args, validate combinations, and collect config paths.
-
-    Returns (args, cfg_paths).
-    """
-    parser = argparse.ArgumentParser(description="Mooncake benchmark orchestrator (runs locally)")
-    parser.add_argument("--ssh", action="store_true",
-                        help="run against bare-metal nodes via ssh (default when "
-                             "neither --ssh nor --k8s is given; deployment configs "
-                             "default to configs/_ssh/)")
-    parser.add_argument("--k8s", action="store_true",
-                        help="run against k8s pods (kubectl transport; deployment "
-                             "configs default to configs/_k8s/). basic: one pod "
-                             "per config; pipeline/kvtest: role Deployments "
-                             "spread across all Ready nodes (kvtest split mode "
-                             "runs one writer + one reader per client pod)")
-    parser.add_argument("--engine", choices=engine_base.ENGINE_NAMES,
-                        default=None,
-                        help="engine implementation (python|kvtest); required "
-                             "unless the config pins \"engine\", and it must "
-                             "agree with that pin")
-    parser.add_argument("--cluster", default=None,
-                        help="path to cluster json (default: configs/_ssh/cluster.json "
-                             "or configs/_k8s/cluster.json per mode)")
-    parser.add_argument("--global", dest="global_cfg", default=None,
-                        help="path to global hyper json (default: configs/_ssh/global.json "
-                             "or configs/_k8s/global.json per mode)")
-    parser.add_argument("--monitor-mem", choices=("on", "off"), default=None,
-                        help="override profile.json mem monitor (on|off); "
-                             "the WebUI always sends it (default off)")
-    parser.add_argument("--monitor-urma", choices=("on", "off"), default=None,
-                        help="override profile.json URMA-port monitor "
-                             "(on|off); the WebUI always sends it (default off)")
-    parser.add_argument("--profile", default=None,
-                        help="profile json (default: <mode-dir>/profile.json; "
-                             "must exist together with cluster/global)")
-    parser.add_argument("--config", "-f", default=None,
-                        help="scenario config json(s), comma-separated multi values; "
-                             "resolved as given (relative to CWD or absolute; NOT "
-                             "relative to configs/), e.g. "
-                             "configs/pipeline/demo/simple_recall.json or /path/to/cfg.json")
-    parser.add_argument("--config-dir", default=None,
-                        help="run every scenario config under this directory, "
-                             "RECURSIVELY (e.g. configs/basic runs everything under it "
-                             "including demo/; _-prefixed fragments always skipped); "
-                             "comma-separated multi values; config-dir entries run "
-                             "BEFORE --config files")
-    # Internal orchestration hook used by the WebUI rank+recall launcher.
-    # Keeping it out of --help avoids presenting an implementation detail as
-    # a normal benchmark knob.
-    parser.add_argument("--result-dir", default=None, help=argparse.SUPPRESS)
-    parser.add_argument("--parallel-ready-dir", default=None,
-                        help=argparse.SUPPRESS)
-    parser.add_argument("--parallel-ready-role", choices=("rank", "recall"),
-                        default=None, help=argparse.SUPPRESS)
-    parser.add_argument("--dry-run", action="store_true")
-    parser.add_argument("--verbose", "-v", action="store_true",
-                        help="verbose logging (upload paths, per-file pulls, "
-                             "kubectl commands, pod details)")
-    parser.add_argument("--stop-file", default=None,
-                        help="cooperative stop flag file (WebUI stop); a "
-                             "SIGINT/SIGTERM/SIGBREAK also requests stop")
-    parser.add_argument("--no-warmup", action="store_true")
-    parser.add_argument("--no-report", action="store_true",
-                        help="skip the HTML reports of this run (per-unit "
-                             "report.html + the run-level overview.html); "
-                             "independent of plotting")
-    parser.add_argument("--png", action="store_true",
-                        help="generate the legacy PNG plots (plot_latency.py); "
-                             "plotting is off by default and --png requires "
-                             "--pull-raw-logs (the plots read raw client logs)")
-    parser.add_argument("--pull-raw-logs", action="store_true",
-                        help="pull the raw client logs back (default: only the "
-                             "compact *.stats.json produced by remote logstats)")
-    parser.add_argument("--keep-intermediates", action="store_true",
-                        help="keep the pulled/mapped intermediates (*.stats.json,"
-                             " raw *.log/*.glog, kvtest samples/summary) after "
-                             "a successful report; default: remove them "
-                             "(report/ and profiling/ are always kept). "
-                             "env: MC_KEEP_INTERMEDIATES=1")
-    parser.add_argument("--rebuild-report", default=None, metavar="TS",
-                        help="rebuild the reports for an existing LOCAL run "
-                             "from its timestamp directory name (e.g. "
-                             "20261110-1308, NOT outputs/<ts>): merges the "
-                             "local stats and/or raw logs and re-renders "
-                             "report.html + overview.html, and regenerates "
-                             "the per-config CSVs + benchmark_detail.csv "
-                             "from the same local products (remote map is "
-                             "NOT re-run; pull raw logs first if stats are "
-                             "absent). Combined rank+recall parents rebuild "
-                             "every child run and the parent overview")
-    parser.add_argument("--protocol", default=None, choices=["tcp", "rdma", "ub"],
-                        help="override protocol (tcp/rdma/ub); highest priority, "
-                             "overrides the JSON config value")
-    parser.add_argument("--clean-up", action="store_true",
-                        help="remove the remote test directory on every node in "
-                             "cluster.json. Standalone: only cleanup and exit. "
-                             "Combined with --config/--config-dir: cleanup after the run.")
-    args = parser.parse_args(argv)
-    if args.ssh and args.k8s:
-        sys.exit("[ERROR] --ssh and --k8s are mutually exclusive")
-    if args.png and not args.pull_raw_logs:
-        parser.error("开启 png 必须开启 pull-raw-logs（PNG 绘图需要原始客户端"
-                     "日志）")
-    # deployment config dir per mode (default --ssh for backward compat);
-    # explicit --cluster/--global/--profile always win over the mode defaults
-    args.deploy = "k8s" if args.k8s else "ssh"
-    args.deploy_dir = os.path.join(CONFIGS_DIR, "_k8s" if args.k8s else "_ssh")
-    if args.cluster is None:
-        args.cluster = os.path.join(args.deploy_dir, "cluster.json")
-    if args.global_cfg is None:
-        args.global_cfg = os.path.join(args.deploy_dir, "global.json")
-    standalone_cleanup = bool(
-        args.clean_up and not (args.config or args.config_dir))
-    if args.profile is None and not standalone_cleanup \
-            and not args.rebuild_report:
-        args.profile = os.path.join(args.deploy_dir, "profile.json")
-    if args.rebuild_report:
-        # --rebuild-report is purely local: cluster/global/profile existence
-        # is irrelevant (the CSV cluster context is discovered from the
-        # run's own products/snapshot; CLI paths are only a last resort)
-        required = []
-    else:
-        required = [("cluster", args.cluster), ("global", args.global_cfg)]
-        if args.profile is not None or not standalone_cleanup:
-            required.append(("profile", args.profile))
-    for name, path in required:
-        if not os.path.exists(path):
-            example = os.path.join(args.deploy_dir, name + ".example.json")
-            target = os.path.join(args.deploy_dir, name + ".json")
-            sys.exit("[ERROR] {} config not found: {}\n"
-                     "       copy {} to {} and edit it first.".format(
-                         name, path, example, target))
-    # selectors accept comma-separated multi values and MAY coexist:
-    # --config-dir entries are expanded (recursively) first, --config files
-    # follow in the given order
-    cfg_paths = []
-    for d in [x.strip() for x in (args.config_dir or "").split(",") if x.strip()]:
-        # --config-dir always scans recursively; "_"-prefixed shared-defaults
-        # fragments are the only exclusion (demo/ is a plain directory and
-        # is included like any other)
-        if not os.path.isdir(d):
-            sys.exit("[ERROR] config dir not found: {}".format(d))
-        found = collect_config_files(d)
-        if not found:
-            sys.exit("[ERROR] no config json found under {}".format(d))
-        cfg_paths.extend(found)
-    for p in [x.strip() for x in (args.config or "").split(",") if x.strip()]:
-        # --config values are resolved verbatim (relative to CWD or absolute);
-        # they are NOT joined with CONFIGS_DIR, so external paths work
-        if not os.path.exists(p):
-            sys.exit("[ERROR] config not found: {}".format(p))
-        cfg_paths.append(p)
-    if not cfg_paths and not args.clean_up and not args.rebuild_report:
-        sys.exit("[ERROR] provide --config and/or --config-dir (comma-separated "
-                 "multi values allowed), or --clean-up for a standalone cluster cleanup")
-    return args, cfg_paths
 
 
 def _profile_outliers(matrix, ts_dir, cfg_name):
@@ -10908,7 +10664,8 @@ def _run_legacy_plots(log_dir):
 if __name__ == "__main__":
     ensure_utf8_stdio()
     _install_stop_handlers()
-    args, cfg_paths = parse_arguments()
+    run_specs = load_run_specs()
+    args, cfg_paths = _legacy_entry(run_specs)
     try:
         main(args, cfg_paths)
     except (StopRequested, KeyboardInterrupt) as exc:

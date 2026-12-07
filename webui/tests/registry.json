@@ -156,6 +156,10 @@
   [
    "webui/tests/layers/",
    "utils"
+  ],
+  [
+   "moonperf/config/",
+   "benchmark"
   ]
  ],
  "rules": [
@@ -7900,6 +7904,90 @@
     "test_d_collect_surface_importable",
     "test_e_report_surface_importable",
     "test_f_webui_surface_importable"
+   ],
+   "e2e": []
+  },
+  {
+   "id": "E-478",
+   "module": "benchmark",
+   "desc": "A 层 RunSpec 契约：argv+配置 → 唯一冻结字典（无损 flags、自足 spec、sweep、确定性）",
+   "req": "",
+   "unit": [
+    "test_run_specs_shape_and_self_containment",
+    "test_flags_are_lossless",
+    "test_sweep_order_and_axes",
+    "test_two_loads_are_deterministic",
+    "test_spec_is_isolated_from_downstream_mutation",
+    "test_rebuild_mode_has_no_specs_or_channels",
+    "test_cleanup_standalone_has_channels_but_no_specs",
+    "test_workload_error_is_fail_fast"
+   ],
+   "e2e": []
+  },
+  {
+   "id": "E-479",
+   "module": "benchmark",
+   "desc": "A 层 workload：祖先链深合并、身份钉死、路径一致性、外部配置零继承",
+   "req": "",
+   "unit": [
+    "test_ancestor_chain_deep_merges_outer_to_inner",
+    "test_nested_fragment_levels_apply_in_order",
+    "test_external_config_has_no_inheritance",
+    "test_missing_fragment_levels_are_skipped",
+    "test_fragment_itself_is_not_runnable",
+    "test_engine_and_scenario_pinned_from_ancestors",
+    "test_cli_engine_must_agree_with_pin",
+    "test_cli_engine_agrees_with_pin",
+    "test_external_config_requires_explicit_engine",
+    "test_unknown_engine_name_rejected",
+    "test_unknown_or_missing_scenario_rejected",
+    "test_path_engine_mismatch_rejected",
+    "test_path_scenario_mismatch_rejected"
+   ],
+   "e2e": []
+  },
+  {
+   "id": "E-480",
+   "module": "benchmark",
+   "desc": "A 层 CLI：deploy/engine 显式键、通道缺省与存在性、config-dir 先于 config、模式豁免",
+   "req": "",
+   "unit": [
+    "test_deploy_is_explicit",
+    "test_deploy_channel_defaults",
+    "test_ssh_and_k8s_are_mutually_exclusive",
+    "test_png_requires_pull_raw_logs",
+    "test_config_dir_expands_before_config_files",
+    "test_missing_channel_file_exits",
+    "test_missing_config_file_exits",
+    "test_config_dir_missing_exits",
+    "test_clean_up_standalone_needs_no_configs",
+    "test_rebuild_needs_no_channels",
+    "test_engine_flag_rejects_unknown"
+   ],
+   "e2e": []
+  },
+  {
+   "id": "E-481",
+   "module": "benchmark",
+   "desc": "A 层配置收集：递归、下划线片段/目录排除、排序（语义保持）",
+   "req": "",
+   "unit": [
+    "test_collect_skips_underscore_files",
+    "test_collect_skips_underscore_directories",
+    "test_collect_recurses_and_sorts",
+    "test_collect_ignores_non_json"
+   ],
+   "e2e": []
+  },
+  {
+   "id": "E-482",
+   "module": "benchmark",
+   "desc": "A 层真仓库回归：全部入库场景配置可加载且身份=路径；片段直载拒绝",
+   "req": "",
+   "unit": [
+    "test_all_repo_scenario_configs_load",
+    "test_repo_config_path_matches_identity",
+    "test_repo_fragments_are_rejected_directly"
    ],
    "e2e": []
   }
