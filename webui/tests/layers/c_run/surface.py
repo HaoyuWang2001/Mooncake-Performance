@@ -1,0 +1,20 @@
+"""C 层（运行）接口适配：部署端口 + 引擎计划/实例配置。
+
+今日指向 ``moonperf/deployments/base.py`` 与 ``moonperf/engines/kvtest/``；
+物理重构时只改本文件的 import。
+"""
+from moonperf.deployments.base import (
+    Deployment, DeploymentError, deployment_for)
+from moonperf.engines.kvtest import config as kvtest_config
+from moonperf.engines.kvtest import plan as kvtest_plan
+
+# kvtest 引擎计划
+adapt_plan = kvtest_plan.adapt_plan
+single_role_plan = kvtest_plan.single_role_plan
+
+# kvtest 实例配置 / 产物命名 / 角色操作
+build_instance_config = kvtest_config.build_instance_config
+artifact_base = kvtest_config.artifact_base
+artifact_prefix = kvtest_config.artifact_prefix
+writer_operation = kvtest_config.writer_operation
+reader_operation = kvtest_config.reader_operation

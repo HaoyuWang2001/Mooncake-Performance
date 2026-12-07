@@ -152,6 +152,10 @@
   [
    "webui/tests/cells/",
    "benchmark"
+  ],
+  [
+   "webui/tests/layers/",
+   "utils"
   ]
  ],
  "rules": [
@@ -7856,6 +7860,46 @@
     "test_single_role_k8s_roles_skip_empty_side",
     "test_kvtest_basic_meta_carries_basic_scenario",
     "test_kvtest_basic_csv_is_per_instance_with_basic_header"
+   ],
+   "e2e": []
+  },
+  {
+   "id": "E-475",
+   "module": "utils",
+   "desc": "L0 层测试脚手架：surface 映射锁定——层接口今日物理位置（物理重构 PR 的 diff = 迁移清单）",
+   "req": "",
+   "unit": [
+    "test_a_config_surface_map",
+    "test_b_orchestration_surface_map",
+    "test_c_run_surface_map",
+    "test_d_collect_surface_map",
+    "test_e_report_surface_map",
+    "test_f_webui_surface_map"
+   ],
+   "e2e": []
+  },
+  {
+   "id": "E-476",
+   "module": "utils",
+   "desc": "L0 层间隔离：层测试只依赖本层 surface 与 layers._shared（不得 import 其它层）",
+   "req": "",
+   "unit": [
+    "test_layer_tests_do_not_import_other_layers"
+   ],
+   "e2e": []
+  },
+  {
+   "id": "E-477",
+   "module": "utils",
+   "desc": "L0 脚手架冒烟：六层 surface 可导入、关键符号可调用",
+   "req": "",
+   "unit": [
+    "test_a_config_surface_importable",
+    "test_b_orchestration_surface_importable",
+    "test_c_run_surface_importable",
+    "test_d_collect_surface_importable",
+    "test_e_report_surface_importable",
+    "test_f_webui_surface_importable"
    ],
    "e2e": []
   }
