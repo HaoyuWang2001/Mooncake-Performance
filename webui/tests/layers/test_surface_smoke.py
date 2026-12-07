@@ -18,6 +18,8 @@ pytestmark = pytest.mark.layer
 def test_a_config_surface_importable():
     assert callable(a_config.load_scenario_config)
     assert callable(a_config.collect_config_files)
+    assert callable(a_config.parse_arguments)
+    assert callable(a_config.load_run_specs)
 
 
 def test_b_orchestration_surface_importable():

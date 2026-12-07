@@ -13,15 +13,12 @@ architecture census can enforce the separation.
 import importlib
 import re
 
-SCENARIO_NAMES = ("basic", "pipeline")
+from moonperf.config.identity import (  # noqa: F401
+    SCENARIO_NAMES, ScenarioError)
 
 # 文件名约定：所有引擎/场景共用的 size 与 basic combo 解析。
 LOG_SIZE_RE = re.compile(r"_(\d+(?:\.\d+)?)(KB|MB|GB)(?=[._]|$)", re.I)
 UNIT_COMBO_RE = re.compile(r"benchmark_c(\d+)_t(\d+)")
-
-
-class ScenarioError(RuntimeError):
-    """Explicit scenario error (unknown name / invalid plan)."""
 
 
 def get(name):

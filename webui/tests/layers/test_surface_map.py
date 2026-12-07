@@ -35,8 +35,10 @@ def _assert_from(obj, rel):
 
 
 def test_a_config_surface_map():
-    _assert_from(a_config.load_scenario_config, "benchmark.py")
-    _assert_from(a_config.collect_config_files, "benchmark.py")
+    _assert_from(a_config.load_scenario_config, "moonperf/config/workload.py")
+    _assert_from(a_config.collect_config_files, "moonperf/config/workload.py")
+    _assert_from(a_config.parse_arguments, "moonperf/config/cli.py")
+    _assert_from(a_config.load_run_specs, "moonperf/config/spec.py")
 
 
 def test_b_orchestration_surface_map():
