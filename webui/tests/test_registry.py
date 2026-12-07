@@ -33,6 +33,13 @@ def _all_test_names():
     if os.path.isdir(cells):
         files += [os.path.join(cells, p) for p in os.listdir(cells)
                   if p.startswith("test_") and p.endswith(".py")]
+    layers = os.path.join(_HERE, "layers")
+    if os.path.isdir(layers):
+        for root, dirs, fnames in os.walk(layers):
+            dirs.sort()
+            for name in sorted(fnames):
+                if name.startswith("test_") and name.endswith(".py"):
+                    files.append(os.path.join(root, name))
     for path in files:
         src = open(path, encoding="utf-8").read()
         names |= set(re.findall(r"^def (test_[a-z0-9_]+)\(", src, re.M))
