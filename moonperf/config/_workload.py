@@ -1,19 +1,24 @@
-"""A 层 · workload 配置：祖先链合并、身份钉死、路径一致性、配置收集。
+"""包内实现 · workload 配置：祖先链合并、身份钉死、路径一致性、配置收集。
 
 布局 ``configs/<engine>/<scenario>/``：引擎/场景由目录钉死；任意层级允许
 ``_configs.json`` 片段（configs/ 根 → 引擎 → 场景 → 更深），从外到内深合并；
 配置文件最后合并、永远赢。外部路径（configs/ 之外）不做继承、不做路径校验。
+
+继承根在**调用时**解析：``MC_CONFIGS_INHERIT_ROOT``（实例快照运行）优先，
+否则仓库 ``configs/``。
 """
 import os
 
-from moonperf.config import identity
+from moonperf.config import _identity
 from utils import load_json, log
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(
     os.path.abspath(__file__))))
 CONFIGS_DIR = os.path.join(ROOT, "configs")
-# 实例快照运行：_configs.json 继承链的根改指向快照内的 configs/（默认实时目录）
-CONFIG_INHERIT_ROOT = os.environ.get("MC_CONFIGS_INHERIT_ROOT") or CONFIGS_DIR
+
+
+def _inherit_root():
+    return os.environ.get("MC_CONFIGS_INHERIT_ROOT") or CONFIGS_DIR
 
 
 def _deep_merge(base, overlay):
@@ -28,7 +33,7 @@ def _deep_merge(base, overlay):
     return base
 
 
-def load_scenario_config(cfg_path, configs_root=None, engine=None):
+def _load(cfg_path, engine=None):
     """Load a scenario config with layered _configs.json inheritance.
 
     Identity: ``scenario`` ∈ {basic, pipeline}; ``engine`` ∈ {python, kvtest}
@@ -44,10 +49,11 @@ def load_scenario_config(cfg_path, configs_root=None, engine=None):
     passed directly."""
     cfg = load_json(cfg_path)
     if os.path.basename(cfg_path).startswith("_"):
-        raise RuntimeError(
-            "{} is a shared-defaults fragment, not a runnable scenario".format(cfg_path))
+        raise _identity.ConfigError(
+            "{} is a shared-defaults fragment, not a runnable scenario".format(
+                cfg_path))
     cfg_dir = os.path.normpath(os.path.dirname(os.path.abspath(cfg_path)))
-    root = os.path.normpath(configs_root or CONFIG_INHERIT_ROOT)
+    root = os.path.normpath(_inherit_root())
     merged = {}
     under_root = (cfg_dir == root or cfg_dir.startswith(root + os.sep))
     if under_root:
@@ -65,25 +71,25 @@ def load_scenario_config(cfg_path, configs_root=None, engine=None):
                 _deep_merge(merged, load_json(frag))
     _deep_merge(merged, cfg)
     if "engines" in merged:
-        raise RuntimeError(
+        raise _identity.ConfigError(
             "engines.<engine> is retired: put keys at the top level and use "
             "configs/<engine>/<scenario>/ (config {})".format(cfg_path))
-    _engine = identity.resolve_engine(engine, merged.get("engine"))
+    _engine = _identity.resolve_engine(engine, merged.get("engine"))
     _scenario = merged.get("scenario")
-    if _scenario not in identity.SCENARIO_NAMES:
-        raise RuntimeError(
+    if _scenario not in _identity.SCENARIO_NAMES:
+        raise _identity.ConfigError(
             "scenario must be basic|pipeline (config {}): got {!r}".format(
                 cfg_path, _scenario))
     if under_root:
         parts = os.path.relpath(cfg_dir, root).split(os.sep)
-        if parts and parts[0] in identity.ENGINE_NAMES:
+        if parts and parts[0] in _identity.ENGINE_NAMES:
             if parts[0] != _engine:
-                raise RuntimeError(
+                raise _identity.ConfigError(
                     "config path pins engine={} but the effective engine is "
                     "{}: {}".format(parts[0], _engine, cfg_path))
-            if (len(parts) > 1 and parts[1] in identity.SCENARIO_NAMES
+            if (len(parts) > 1 and parts[1] in _identity.SCENARIO_NAMES
                     and parts[1] != _scenario):
-                raise RuntimeError(
+                raise _identity.ConfigError(
                     "config path pins scenario={} but the effective scenario "
                     "is {}: {}".format(parts[1], _scenario, cfg_path))
     merged["engine"] = _engine
@@ -107,7 +113,7 @@ def load_scenario_config(cfg_path, configs_root=None, engine=None):
     return merged
 
 
-def collect_config_files(directory):
+def _collect(directory):
     """Collect scenario config files under directory, RECURSIVELY (demo/ is a
     plain directory and is included like any other; "_"-prefixed files are
     skipped at every level — they are shared-defaults inheritance fragments,

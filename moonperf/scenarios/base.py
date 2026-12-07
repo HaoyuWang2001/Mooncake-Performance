@@ -13,7 +13,7 @@ architecture census can enforce the separation.
 import importlib
 import re
 
-from moonperf.config.identity import (  # noqa: F401
+from moonperf.config._identity import (  # noqa: F401
     SCENARIO_NAMES, ScenarioError)
 
 # 文件名约定：所有引擎/场景共用的 size 与 basic combo 解析。

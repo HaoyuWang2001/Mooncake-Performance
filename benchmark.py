@@ -5,13 +5,9 @@ Reads cluster/global/scenario configs, generates env.sh, drives the remote
 test stages over ssh/scp, pulls logs back and aggregates CSV metrics.
 
 Structure:
-  - moonperf/config (A layer): argv + config files -> frozen RunSpec;
-    parse_arguments()/load_scenario_config() are re-exported below for
-    existing callers
-  - _legacy_entry(): temporary seam back to (args, cfg_paths) until the
-    orchestration layer consumes the RunSpec directly
-  - main(args, cfg_paths): orchestration loop, dispatches per config to
-    run_basic_scenario() or run_pipeline_scenario() based on cfg["scenario"]
+  - moonperf/config (A layer): the single entry load_run_specs(argv) turns
+    argv + config files into a frozen RunSpec (config errors -> ConfigError)
+  - main(run_specs): orchestration loop (B layer; rewired in its own batch)
   - utils.py: generic helpers (ssh/scp execution, json/size parsing)
 """
 import base64
@@ -39,8 +35,6 @@ import threading
 import time
 import urllib.parse
 import uuid
-
-from types import SimpleNamespace
 
 from utils import (StopRequested, _drain_chan, _ssh_client, _ssh_drop,
                    clear_stop, controller_desc, controller_diagnose,
@@ -76,10 +70,7 @@ from moonperf.engines import base as engine_base  # noqa: E402
 from moonperf.engines.kvtest import config as kvtest_config  # noqa: E402
 from moonperf.engines.kvtest import plan as kvtest_engine_plan  # noqa: E402
 from moonperf.scenarios import base as scenario_base  # noqa: E402
-from moonperf.config.cli import parse_arguments  # noqa: E402,F401
-from moonperf.config.spec import load_run_specs  # noqa: E402,F401
-from moonperf.config.workload import (  # noqa: E402,F401
-    _deep_merge, collect_config_files, load_scenario_config)
+from moonperf.config import load_run_specs  # noqa: E402
 import moonperf.registry as cell_registry  # noqa: E402
 
 ROOT = os.path.dirname(os.path.abspath(__file__))
@@ -9501,17 +9492,6 @@ def write_scenario_csv(local_log_dir, cfg, ts, cfg_path, cluster=None,
 # CLI entry：argv → 冻结 RunSpec（A 层，moonperf/config）
 # --------------------------------------------------------------------------
 
-def _legacy_entry(run_specs):
-    """B 侧临时缝：RunSpec → 旧 (args, cfg_paths)。
-
-    main() 目前仍按路径自取通道与 workload；B 层重构批次改为直接消费
-    run_specs，本函数与 args 命名空间一并删除。
-    """
-    flags = run_specs["flags"]
-    return (SimpleNamespace(**flags),
-            [spec["workload"]["path"] for spec in run_specs["specs"]])
-
-
 def _copy_audit_snapshot(result_dir):
     """把实例配置快照复制到本次 run 的产物目录 snapshot/（审计/复现用）。"""
     src = os.environ.get("MC_INSTANCE_SNAPSHOT")
@@ -10664,10 +10644,10 @@ def _run_legacy_plots(log_dir):
 if __name__ == "__main__":
     ensure_utf8_stdio()
     _install_stop_handlers()
-    run_specs = load_run_specs()
-    args, cfg_paths = _legacy_entry(run_specs)
     try:
-        main(args, cfg_paths)
+        run_specs = load_run_specs()
+        # B 层批次：main 改为消费 run_specs（当前签名未换，入口暂不可运行）
+        main(run_specs)
     except (StopRequested, KeyboardInterrupt) as exc:
         log("[STOP] requested ({}); collecting a partial report ...".format(
             exc.__class__.__name__))

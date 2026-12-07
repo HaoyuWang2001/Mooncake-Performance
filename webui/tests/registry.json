@@ -7957,9 +7957,9 @@
     "test_ssh_and_k8s_are_mutually_exclusive",
     "test_png_requires_pull_raw_logs",
     "test_config_dir_expands_before_config_files",
-    "test_missing_channel_file_exits",
-    "test_missing_config_file_exits",
-    "test_config_dir_missing_exits",
+    "test_missing_channel_file_raises",
+    "test_missing_config_file_raises",
+    "test_config_dir_missing_raises",
     "test_clean_up_standalone_needs_no_configs",
     "test_rebuild_needs_no_channels",
     "test_engine_flag_rejects_unknown"

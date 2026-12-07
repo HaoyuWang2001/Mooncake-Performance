@@ -12,7 +12,7 @@ selects it or the config pins ``"engine"`` (both given must agree).
 This module is dependency free (no benchmark import) so tests, the WebUI and
 the orchestrator share one implementation.
 """
-from moonperf.config.identity import (  # noqa: F401
+from moonperf.config._identity import (  # noqa: F401
     ENGINE_NAMES, EngineError, normalize_engine, resolve_engine)
 
 

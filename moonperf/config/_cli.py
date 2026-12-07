@@ -1,27 +1,32 @@
-"""A 层 · CLI 解析与入口校验。
+"""包内实现 · CLI 解析与入口校验。
 
- ``parse_arguments(argv)`` 负责：argparse 全量选项、组合校验（--ssh/--k8s
-互斥、png 依赖）、deploy 显式轴派生、部署通道缺省与存在性检查、以及
-``--config``/``--config-dir`` 的路径收集（目录先于文件）。
+``_parse(argv)``：argparse 全量选项、组合校验（--ssh/--k8s 互斥、png 依赖）、
+deploy 显式轴派生、部署通道缺省与存在性检查、``--config``/``--config-dir``
+的路径收集（目录先于文件）。
 
-校验失败与旧入口一致：``sys.exit("[ERROR] ...")``（退出码 1、消息到 stderr）。
+所有错误统一抛 ``ConfigError``（不退出进程、不打印 usage）；进程退出由入口
+脚本负责。
 """
 import argparse
 import os
-import sys
 
-from moonperf.config import identity
-from moonperf.config.workload import CONFIGS_DIR, collect_config_files
+from moonperf.config import _identity
+from moonperf.config import _workload
 
 
-def parse_arguments(argv=None, configs_dir=None):
+class _Parser(argparse.ArgumentParser):
+    """usage 错误 -> ConfigError（不做进程退出）。"""
+
+    def error(self, message):
+        raise _identity.ConfigError(message)
+
+
+def _parse(argv=None):
     """Parse CLI args, validate combinations, and collect config paths.
 
-    Returns (args, cfg_paths).  ``configs_dir`` only overrides the default
-    channel directory base (``configs/_ssh|_k8s``) for tests/embedding.
+    Returns (args, cfg_paths); 错误一律 ``ConfigError``。
     """
-    configs_dir = configs_dir or CONFIGS_DIR
-    parser = argparse.ArgumentParser(description="Mooncake benchmark orchestrator (runs locally)")
+    parser = _Parser(description="Mooncake benchmark orchestrator (runs locally)")
     parser.add_argument("--ssh", action="store_true",
                         help="run against bare-metal nodes via ssh (default when "
                              "neither --ssh nor --k8s is given; deployment configs "
@@ -32,7 +37,7 @@ def parse_arguments(argv=None, configs_dir=None):
                              "per config; pipeline/kvtest: role Deployments "
                              "spread across all Ready nodes (kvtest split mode "
                              "runs one writer + one reader per client pod)")
-    parser.add_argument("--engine", choices=identity.ENGINE_NAMES,
+    parser.add_argument("--engine", choices=_identity.ENGINE_NAMES,
                         default=None,
                         help="engine implementation (python|kvtest); required "
                              "unless the config pins \"engine\", and it must "
@@ -116,14 +121,15 @@ def parse_arguments(argv=None, configs_dir=None):
                              "Combined with --config/--config-dir: cleanup after the run.")
     args = parser.parse_args(argv)
     if args.ssh and args.k8s:
-        sys.exit("[ERROR] --ssh and --k8s are mutually exclusive")
+        raise _identity.ConfigError("--ssh and --k8s are mutually exclusive")
     if args.png and not args.pull_raw_logs:
         parser.error("开启 png 必须开启 pull-raw-logs（PNG 绘图需要原始客户端"
                      "日志）")
     # deployment config dir per mode (default --ssh for backward compat);
     # explicit --cluster/--global/--profile always win over the mode defaults
     args.deploy = "k8s" if args.k8s else "ssh"
-    args.deploy_dir = os.path.join(configs_dir, "_k8s" if args.k8s else "_ssh")
+    args.deploy_dir = os.path.join(_workload.CONFIGS_DIR,
+                                   "_k8s" if args.k8s else "_ssh")
     if args.cluster is None:
         args.cluster = os.path.join(args.deploy_dir, "cluster.json")
     if args.global_cfg is None:
@@ -146,9 +152,10 @@ def parse_arguments(argv=None, configs_dir=None):
         if not os.path.exists(path):
             example = os.path.join(args.deploy_dir, name + ".example.json")
             target = os.path.join(args.deploy_dir, name + ".json")
-            sys.exit("[ERROR] {} config not found: {}\n"
-                     "       copy {} to {} and edit it first.".format(
-                         name, path, example, target))
+            raise _identity.ConfigError(
+                "{} config not found: {}\n"
+                "       copy {} to {} and edit it first.".format(
+                    name, path, example, target))
     # selectors accept comma-separated multi values and MAY coexist:
     # --config-dir entries are expanded (recursively) first, --config files
     # follow in the given order
@@ -158,18 +165,20 @@ def parse_arguments(argv=None, configs_dir=None):
         # fragments are the only exclusion (demo/ is a plain directory and
         # is included like any other)
         if not os.path.isdir(d):
-            sys.exit("[ERROR] config dir not found: {}".format(d))
-        found = collect_config_files(d)
+            raise _identity.ConfigError("config dir not found: {}".format(d))
+        found = _workload._collect(d)
         if not found:
-            sys.exit("[ERROR] no config json found under {}".format(d))
+            raise _identity.ConfigError(
+                "no config json found under {}".format(d))
         cfg_paths.extend(found)
     for p in [x.strip() for x in (args.config or "").split(",") if x.strip()]:
         # --config values are resolved verbatim (relative to CWD or absolute);
         # they are NOT joined with CONFIGS_DIR, so external paths work
         if not os.path.exists(p):
-            sys.exit("[ERROR] config not found: {}".format(p))
+            raise _identity.ConfigError("config not found: {}".format(p))
         cfg_paths.append(p)
     if not cfg_paths and not args.clean_up and not args.rebuild_report:
-        sys.exit("[ERROR] provide --config and/or --config-dir (comma-separated "
-                 "multi values allowed), or --clean-up for a standalone cluster cleanup")
+        raise _identity.ConfigError(
+            "provide --config and/or --config-dir (comma-separated multi "
+            "values allowed), or --clean-up for a standalone cluster cleanup")
     return args, cfg_paths

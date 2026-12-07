@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
-"""L1 / E-478：RunSpec——A 层的唯一产物（冻结契约、无损 flags、sweep）。
+"""L1 / E-478：A 层唯一入口 load_run_specs 的契约。
 
-契约：argv + 全部配置文件的原始内容 → 一个只读字典；编排层只消费它。
+输入 = argv + env(MC_CONFIGS_INHERIT_ROOT)；输出 = 冻结 RunSpec；
+错误 = ConfigError。测试只经 surface 的两个公共名。
 """
 import copy
 import os
@@ -14,12 +15,11 @@ from layers.a_config import fixtures, surface
 pytestmark = pytest.mark.layer
 
 
-def test_run_specs_shape_and_self_containment(tree):
+def test_run_specs_shape_and_self_containment(inherit):
     specs = surface.load_run_specs(fixtures.argv(
-        tree["root"], config=tree["basic_leaf"]),
-        configs_root=tree["root"])
+        inherit["root"], config=inherit["basic_leaf"]))
     assert specs["deploy"] == "ssh"
-    assert set(specs) >= {"flags", "channels", "deploy", "specs"}
+    assert set(specs) == {"flags", "channels", "deploy", "specs"}
     ch = specs["channels"]
     assert ch["cluster"] == fixtures.CHANNELS["cluster"]
     assert ch["global"] == fixtures.CHANNELS["global"]
@@ -28,7 +28,7 @@ def test_run_specs_shape_and_self_containment(tree):
     spec = specs["specs"][0]
     assert (spec["engine"], spec["scenario"], spec["deploy"]) == (
         "python", "basic", "ssh")
-    assert spec["workload"]["path"] == tree["basic_leaf"]
+    assert spec["workload"]["path"] == inherit["basic_leaf"]
     assert spec["workload"]["name"] == "leaf"
     assert spec["workload"]["cfg"] == fixtures.TREE_EXPECTED
     # 自足：每个 spec 直接引用共享区（只读契约）
@@ -38,36 +38,37 @@ def test_run_specs_shape_and_self_containment(tree):
     assert spec["flags"] is specs["flags"]
 
 
-def test_flags_are_lossless(tree):
-    argv = fixtures.argv(tree["root"], config=tree["basic_leaf"])
-    args, _ = surface.parse_arguments(argv)
-    specs = surface.load_run_specs(argv, configs_root=tree["root"])
-    assert specs["flags"] == vars(args)
-    # 无损往返：旧命名空间可由 flags 机械重建（B 侧缝的数学保证）
-    assert vars(SimpleNamespace(**specs["flags"])) == vars(args)
-
-
-def test_sweep_order_and_axes(tree):
-    pipeline_dir = os.path.join(tree["root"], "python", "pipeline")
+def test_flags_are_lossless(inherit):
     specs = surface.load_run_specs(fixtures.argv(
-        tree["root"], config_dir=pipeline_dir, config=tree["basic_leaf"]),
-        configs_root=tree["root"])
+        inherit["root"], config=inherit["basic_leaf"]))
+    flags = specs["flags"]
+    # 键集 = CLI 全量 dest（丢一个键就无法还原入口参数）
+    assert set(flags) == fixtures.FLAGS_KEYS
+    assert flags["deploy"] == "ssh"
+    assert flags["deploy_dir"].endswith(os.path.join("configs", "_ssh"))
+    assert flags["engine"] is None
+    # 无损往返：命名空间可由 flags 机械重建
+    assert vars(SimpleNamespace(**flags)) == flags
+
+
+def test_sweep_order_and_axes(inherit):
+    pipeline_dir = os.path.join(inherit["root"], "python", "pipeline")
+    specs = surface.load_run_specs(fixtures.argv(
+        inherit["root"], config_dir=pipeline_dir,
+        config=inherit["basic_leaf"]))
     got = [(s["workload"]["path"], s["scenario"]) for s in specs["specs"]]
-    assert got == [(tree["pipeline_leaf"], "pipeline"),
-                   (tree["basic_leaf"], "basic")]
+    assert got == [(inherit["pipeline_leaf"], "pipeline"),
+                   (inherit["basic_leaf"], "basic")]
 
 
-def test_two_loads_are_deterministic(tree):
-    argv = fixtures.argv(tree["root"], config=tree["basic_leaf"])
-    first = surface.load_run_specs(argv, configs_root=tree["root"])
-    second = surface.load_run_specs(argv, configs_root=tree["root"])
-    assert first == second
+def test_two_loads_are_deterministic(inherit):
+    argv = fixtures.argv(inherit["root"], config=inherit["basic_leaf"])
+    assert surface.load_run_specs(argv) == surface.load_run_specs(argv)
 
 
-def test_spec_is_isolated_from_downstream_mutation(tree):
+def test_spec_is_isolated_from_downstream_mutation(inherit):
     specs = surface.load_run_specs(fixtures.argv(
-        tree["root"], config=tree["basic_leaf"]),
-        configs_root=tree["root"])
+        inherit["root"], config=inherit["basic_leaf"]))
     before = copy.deepcopy(specs["specs"][0]["workload"]["cfg"])
     downstream = copy.deepcopy(specs["specs"][0]["workload"]["cfg"])
     downstream["_deploy"] = "k8s"        # B 续写的运行期键
@@ -82,17 +83,16 @@ def test_rebuild_mode_has_no_specs_or_channels():
                                  "profile": None}
 
 
-def test_cleanup_standalone_has_channels_but_no_specs(tree):
+def test_cleanup_standalone_has_channels_but_no_specs(inherit):
     specs = surface.load_run_specs(
-        ["--ssh", "--clean-up", *fixtures.channel_args(tree["root"])])
+        ["--ssh", "--clean-up", *fixtures.channel_args(inherit["root"])])
     assert specs["specs"] == []
     assert specs["channels"]["cluster"] == fixtures.CHANNELS["cluster"]
 
 
-def test_workload_error_is_fail_fast(tree):
+def test_workload_error_is_fail_fast(inherit):
     bad = fixtures.write_json(
-        os.path.join(tree["root"], "python", "basic", "bad.json"),
+        os.path.join(inherit["root"], "python", "basic", "bad.json"),
         {"scenario": "rank"})
-    with pytest.raises(RuntimeError, match="scenario must be basic\\|pipeline"):
-        surface.load_run_specs(fixtures.argv(tree["root"], config=bad),
-                               configs_root=tree["root"])
+    with pytest.raises(surface.ConfigError, match="scenario must be basic"):
+        surface.load_run_specs(fixtures.argv(inherit["root"], config=bad))
