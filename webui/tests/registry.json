@@ -7497,7 +7497,9 @@
    "unit": [
     "test_service_discovery_by_namespace_and_role_without_mutating_workers",
     "test_service_only_spdiag_is_collected_without_worker_registration",
-    "test_ssh_services_resolve_master_fabric_ip_and_store"
+    "test_ssh_services_resolve_master_fabric_ip_and_store",
+    "test_profiling_starts_pods_concurrently_and_serializes_ledger",
+    "test_spdiag_retries_without_restarting_successful_uncertain_start"
    ],
    "e2e": []
   },

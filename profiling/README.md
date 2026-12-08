@@ -145,3 +145,11 @@ spdiag_tree.<接口>.txt：按 `configs/_spdiag_trees/*.json` 的 (point, module
 Avg/P999/P9999/Max/Ticks，自动计算残差（`|r|>1µs 且 >2%·parent.avg → ALERT`），
 带树形符号可直接阅读；WebUI「运行结果」页渲染为可折叠/缩放树状图。
 手动重生成：`python profiling/spdiag_tree.py --spdiag <表文件> --tree <树定义.json>`。
+
+
+启动并发与重试：profile 顶层 `start_parallelism` 默认 128，可按 Pod 数调整；
+每个目标内部的初始化顺序保持不变。`tools.spdiag.start_retries` 默认 2
+（首次失败后最多重试两次），`retry_delay_s` 默认 1 秒。重试仅覆盖 spdiag
+状态查询及 start/restart，不重启整个 profiling 流程；其他工具、目录创建或
+可执行文件探测失败仍跳过。若启动命令超时，但重查发现 spdiag 已运行，则
+视为成功，不再次 restart 清空统计。各 Pod 重试独立，状态账本仍串行写入。

@@ -92,6 +92,7 @@ def load_matrix(path):
         "tools": tools,
         "nodes": raw.get("nodes", "auto"),
         "trigger": raw.get("trigger", "whole_run"),
+        "start_parallelism": max(1, int(raw.get("start_parallelism", 128))),
         "outliers": {"threshold_ms": 1.0, "window_ms": 200, "auto": True,
                      **(raw.get("outliers") or {})},
     }
@@ -132,6 +133,40 @@ def _ledger_row(ip, node_name, pid, label, marker, cfg_name):
             "ts": time.strftime("%Y-%m-%d %H:%M:%S")}
 
 
+def _start_spdiag(ip, node, config, node_name):
+    """Retry spdiag only; never duplicate PID-based sampler launches.
+
+    A failed remote command may already have created SHM. On retry, an
+    existing SHM counts as success rather than restarting and clearing it.
+    """
+    retries = max(0, int(config.get("start_retries", 2)))
+    delay = max(0.0, float(config.get("retry_delay_s", 1)))
+    action_attempted = False
+    for attempt in range(retries + 1):
+        try:
+            status = _run(ip, node, "{} status 2>/dev/null || true".format(_bin(config)))
+            if "not running" in status:
+                sub = "start"
+            elif "is running" in status:
+                if action_attempted:
+                    log("[profile] spdiag running after retry on {}".format(node_name))
+                    return
+                sub = "restart"
+            else:
+                raise RuntimeError("unrecognized spdiag status: {!r}".format(status.strip()[:120]))
+            action_attempted = True
+            out = _run(ip, node, "{} {}".format(_bin(config), sub))
+            log("[profile] spdiag {} on {} (status: {}; {})".format(
+                sub, node_name, status.strip() or "?", out or "ok"))
+            return
+        except Exception as exc:
+            if attempt >= retries:
+                raise
+            log("[WARN] [profile] spdiag on {}: {}; retry {}/{}".format(
+                node_name, exc, attempt + 1, retries))
+            time.sleep(delay)
+
+
 def start_profiling(cluster, matrix, involved_nodes, cfg_name, remote_out_dir,
                     epoch_base=None, spdiag_nodes=None):
     """Start every enabled tool on every profiling node. Returns the session
@@ -163,7 +198,8 @@ def start_profiling(cluster, matrix, involved_nodes, cfg_name, remote_out_dir,
     node_map = cluster.get("nodes") or {}
     has_monitor = any((node_map.get(name) or {}).get("_monitor")
                       for name in nodes)
-    for node_name in nodes:
+    def _start_one(node_name):
+        ledger = []
         n = get_node(cluster, node_name)
         ip = n["ip"]
         is_monitor = bool(n.get("_monitor"))
@@ -172,7 +208,7 @@ def start_profiling(cluster, matrix, involved_nodes, cfg_name, remote_out_dir,
             _run(ip, n, "mkdir -p {}".format(remote_out_dir))
         except Exception as exc:
             log("[WARN] [profile] mkdir on {}: {}".format(node_name, exc))
-            continue
+            return {}, ledger
         # effective monitor params (thresholds/intervals/slot) travel with the
         # artifacts so report.py can compute leak flags / GiB/s without
         # re-reading profile.json
@@ -246,29 +282,7 @@ def start_profiling(cluster, matrix, involved_nodes, cfg_name, remote_out_dir,
                                 tool, node_name))
                         continue
                 if tool == "spdiag":
-                    # status-driven start: `restart` expects a running
-                    # collector, `start` a stopped one — probe first and pick
-                    # the matching subcommand so the log always shows what
-                    # actually ran (the old `restart || start` blind fallback
-                    # could not be told apart afterwards). status may exit
-                    # non-zero when the collector is down, hence `|| true`;
-                    # an unrecognized status output skips this target with a
-                    # WARN and never fails the scenario.
-                    status = _run(ip, n, "{} status 2>/dev/null || true".format(
-                        _bin(tcfg)))
-                    if "not running" in status:
-                        sub = "start"
-                    elif "is running" in status:
-                        sub = "restart"
-                    else:
-                        log("[WARN] [profile] spdiag status on {}: "
-                            "unrecognized {!r} -> skipped".format(
-                                node_name, status.strip()[:120]))
-                        continue
-                    out = _run(ip, n, "{} {}".format(_bin(tcfg), sub))
-                    log("[profile] spdiag {} on {} (status: {}; {})".format(
-                        sub, node_name, status.strip() or "?",
-                        out or "ok"))
+                    _start_spdiag(ip, n, tcfg, node_name)
                     started[tool] = None
                 elif tool == "perf":
                     out_file = "{}/{}".format(remote_out_dir, tcfg.get("output", "perf.data"))
@@ -284,7 +298,7 @@ def start_profiling(cluster, matrix, involved_nodes, cfg_name, remote_out_dir,
                     pid = _run(ip, n, cmd)
                     if pid.strip().isdigit():
                         started[tool] = pid.strip()
-                        bm.state_append([_ledger_row(ip, node_name, pid.strip(),
+                        ledger.extend([_ledger_row(ip, node_name, pid.strip(),
                                                      "perf record", "perf record", cfg_name)])
                 elif tool in MONITOR_ARTIFACTS:
                     # mem / urma sampler scripts: pushed next to the outputs
@@ -321,7 +335,7 @@ def start_profiling(cluster, matrix, involved_nodes, cfg_name, remote_out_dir,
                     pid = _run(ip, n, cmd)
                     if pid.strip().isdigit():
                         started[tool] = pid.strip()
-                        bm.state_append([_ledger_row(
+                        ledger.extend([_ledger_row(
                             ip, node_name, pid.strip(), tool,
                             "bash {}".format(remote_script), cfg_name)])
                 else:  # runqlat / offcputime via the shipped bpftrace scripts
@@ -346,12 +360,27 @@ def start_profiling(cluster, matrix, involved_nodes, cfg_name, remote_out_dir,
                     if pid.strip().isdigit():
                         started[tool] = pid.strip()
                         marker = "bpftrace {}".format(remote_bt)
-                        bm.state_append([_ledger_row(ip, node_name, pid.strip(),
+                        ledger.extend([_ledger_row(ip, node_name, pid.strip(),
                                                      tool, marker, cfg_name)])
             except Exception as exc:
                 log("[WARN] [profile] start {} on {}: {}".format(tool, node_name, exc))
-        if started:
-            session["tools"][node_name] = started
+        return started, ledger
+    # Remote operations run concurrently; session and state-file writes stay
+    # on the caller thread so targets cannot lose each other's ledger rows.
+    from concurrent.futures import ThreadPoolExecutor
+    workers = max(1, min(int(matrix.get("start_parallelism", 128)), len(nodes)))
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        pending = [(name, pool.submit(_start_one, name)) for name in nodes]
+        for node_name, future in pending:
+            try:
+                started, ledger = future.result()
+            except Exception as exc:
+                log("[WARN] [profile] start on {}: {}".format(node_name, exc))
+                continue
+            if ledger:
+                bm.state_append(ledger)
+            if started:
+                session["tools"][node_name] = started
     # fold the per-node "unavailable -> skipped" lines (console only;
     # benchmark.log keeps each one)
     flush_agg("profile.avail")

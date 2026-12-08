@@ -13,6 +13,48 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspa
 import benchmark as bm
 
 
+def test_profiling_starts_pods_concurrently_and_serializes_ledger(monkeypatch):
+    import threading
+    core = bm.prof_core
+    barrier = threading.Barrier(40)
+    caller = threading.get_ident()
+    ledger = []
+    commands = []
+    names = ["a", "b"] + ["n{}".format(i) for i in range(38)]
+    cluster = {"nodes": {name: {"ip": name} for name in names + ["bad"]}}
+
+    def run(ip, node, cmd, quiet=True):
+        commands.append((ip, cmd))
+        if ip == "bad":
+            raise RuntimeError("target unavailable")
+        if "command -v" in cmd:
+            return "OK"
+        if " status " in cmd:
+            # Neither target may proceed until the other has also reached
+            # status: this fails if startup regresses to a serial loop.
+            barrier.wait(timeout=3)
+            return "spdiag is not running" if ip == "a" else "spdiag is running"
+        return "123" if "echo $!" in cmd else ""
+
+    def append(rows):
+        assert threading.get_ident() == caller
+        ledger.extend(rows)
+
+    monkeypatch.setattr(core, "_run", run)
+    monkeypatch.setattr(bm, "state_append", append)
+    session = core.start_profiling(
+        cluster, {"nodes": "auto", "tools": {
+            "spdiag": {"enabled": True, "bin": "spdiag"},
+            "perf": {"enabled": True, "bin": "perf"}}},
+        names + ["bad"], "case", "/logs/profiling")
+    assert list(session["tools"]) == names
+    assert ("a", "spdiag start") in commands
+    assert ("b", "spdiag restart") in commands
+    assert {row["node"] for row in ledger} == set(names)
+    assert all(tools == {"spdiag": None, "perf": "123"}
+               for tools in session["tools"].values())
+
+
 def test_monitor_proc_pattern_retargeted_to_kvtest_binary():
     matrix = {"tools": {"mem": {"enabled": True,
                                 "proc_pattern": "mooncake_benchmark_client"},
@@ -168,3 +210,40 @@ def test_ssh_services_resolve_master_fabric_ip_and_store():
         cluster, {"master_addr": "192.168.1.1:50051", "mooncake_store_nodes": ["store"]},
         {"tools": {"spdiag": {"enabled": True}}})
     assert set(nodes) == {"master", "store"}
+
+
+def test_spdiag_retries_without_restarting_successful_uncertain_start(monkeypatch):
+    import pytest
+    core = bm.prof_core
+    monkeypatch.setattr(core.time, "sleep", lambda delay: None)
+    config = {"bin": "spdiag", "start_retries": 2, "retry_delay_s": 0}
+    # Status timeout is retried before starting.
+    commands = []
+    def status_timeout(ip, node, cmd):
+        commands.append(cmd)
+        if len(commands) == 1:
+            raise TimeoutError("status timed out")
+        return "spdiag is not running" if "status" in cmd else "started"
+    monkeypatch.setattr(core, "_run", status_timeout)
+    core._start_spdiag("a", {}, config, "a")
+    assert commands.count("spdiag start") == 1
+    # Start timed out after SHM was created: do not restart/reset that SHM.
+    commands.clear()
+    def uncertain_start(ip, node, cmd):
+        commands.append(cmd)
+        if cmd == "spdiag start":
+            raise TimeoutError("response lost")
+        return "spdiag is not running" if len(commands) == 1 else "spdiag is running"
+    monkeypatch.setattr(core, "_run", uncertain_start)
+    core._start_spdiag("a", {}, config, "a")
+    assert commands.count("spdiag start") == 1
+    assert "spdiag restart" not in commands
+    # Permanent failure is bounded to one initial attempt plus two retries.
+    commands.clear()
+    def unavailable(ip, node, cmd):
+        commands.append(cmd)
+        raise TimeoutError("unreachable")
+    monkeypatch.setattr(core, "_run", unavailable)
+    with pytest.raises(TimeoutError):
+        core._start_spdiag("a", {}, config, "a")
+    assert len(commands) == 3
