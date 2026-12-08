@@ -4059,7 +4059,8 @@
    "desc": "验证 stop/collect 复用 map 与 partial reduce",
    "req": "",
    "unit": [
-    "test_stop_collect_partial_reuses_map_and_partial_reduce"
+    "test_stop_collect_partial_reuses_map_and_partial_reduce",
+    "test_scenario_partial_reduce_passes_instances_and_groups"
    ],
    "e2e": []
   },

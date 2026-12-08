@@ -9123,7 +9123,8 @@ def run_kvtest_scenario(cluster, globals_cfg, cfg, ts, args):
                             pass
                 _kvtest_local_partial_reduce(
                     cluster, cfg, args, ts, cfg_name, ds, local_log_dir,
-                    plan, is_k8s, remote_log_dir)
+                    instance_pids=instance_pids, groups=_groups,
+                    plan=plan, is_k8s=is_k8s, remote_log_dir=remote_log_dir)
                 if _pull_raw:
                     # explicit raw pull: the legacy point-line plot consumes
                     # plain *.samples.csv / *.summary.json locally

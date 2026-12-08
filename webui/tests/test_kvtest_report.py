@@ -564,6 +564,7 @@ def test_rebuild_loads_cfg_from_instance_snapshot(tmp_path, fake_sketch,
 
 def test_stop_collect_partial_reuses_map_and_partial_reduce(monkeypatch,
                                                             tmp_path):
+    from unittest.mock import create_autospec
     seen = {}
     def _fake_map(*a, **k):
         seen["map"] = seen.get("map", 0) + 1
@@ -580,7 +581,8 @@ def test_stop_collect_partial_reuses_map_and_partial_reduce(monkeypatch,
     monkeypatch.setattr(bm, "_pipeline_pull_parallel",
                         lambda *a, **k: seen.setdefault("pull", True))
     monkeypatch.setattr(bm, "_kvtest_local_partial_reduce",
-                        lambda *a, **k: seen.setdefault("partial", True))
+                        create_autospec(bm._kvtest_local_partial_reduce,
+                            side_effect=lambda *a, **k: seen.setdefault("partial", True)))
     monkeypatch.setattr(bm, "get_node",
                         lambda cluster, name: {"ip": "10.0.0.1"})
     entry = {"iid": 0, "node": "n0", "_base": "case.i0",

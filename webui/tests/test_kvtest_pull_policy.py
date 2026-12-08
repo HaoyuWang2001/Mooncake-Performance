@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """kvtest transfer contract: per-process dirs, strict trace/gzip, no samples."""
 import json
+import ast
+import inspect
 import os
 import sys
 
@@ -9,6 +11,26 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspa
 import benchmark as bm
 
 BASE = "case.i0_9301.kvtest_8MB"
+
+
+def test_scenario_partial_reduce_passes_instances_and_groups():
+    """Validate the actual collection call without launching a live cluster."""
+    tree = ast.parse(inspect.getsource(bm.run_kvtest_scenario))
+    calls = [n for n in ast.walk(tree) if isinstance(n, ast.Call)
+             and isinstance(n.func, ast.Name)
+             and n.func.id == "_kvtest_local_partial_reduce"]
+    assert len(calls) == 1
+    call = calls[0]
+    values = {n.id: object() for n in ast.walk(call)
+              if isinstance(n, ast.Name)}
+    args = [values[n.id] for n in call.args]
+    kwargs = {n.arg: values[n.value.id] for n in call.keywords}
+    bound = inspect.signature(bm._kvtest_local_partial_reduce).bind(*args, **kwargs)
+    assert bound.arguments["instance_pids"] is values["instance_pids"]
+    assert bound.arguments["groups"] is values["_groups"]
+    assert bound.arguments["plan"] is values["plan"]
+    assert bound.arguments["is_k8s"] is values["is_k8s"]
+    assert bound.arguments["remote_log_dir"] is values["remote_log_dir"]
 
 
 def test_instance_dir_is_per_process_under_the_pod():
