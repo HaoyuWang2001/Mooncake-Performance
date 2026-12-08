@@ -5,6 +5,7 @@
   "start_parallelism": 128,
   "tools": {
     "spdiag": {
+      "start_delay_s": 60,
       "start_retries": 2,
       "retry_delay_s": 1,
       "enabled": true

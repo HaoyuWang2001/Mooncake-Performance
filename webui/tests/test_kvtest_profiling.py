@@ -247,3 +247,83 @@ def test_spdiag_retries_without_restarting_successful_uncertain_start(monkeypatc
     with pytest.raises(TimeoutError):
         core._start_spdiag("a", {}, config, "a")
     assert len(commands) == 3
+
+
+def test_deferred_spdiag_starts_only_when_launched_and_collects(monkeypatch, tmp_path):
+    core = bm.prof_core
+    commands = []
+    def run(ip, node, cmd, quiet=True):
+        commands.append(cmd)
+        if "command -v" in cmd:
+            return "OK"
+        if " status " in cmd:
+            return "spdiag is not running"
+        return ""
+    monkeypatch.setattr(core, "_run", run)
+    monkeypatch.setattr(core, "scp_pull", lambda *a: None)
+    monkeypatch.setattr(core, "spdiag_tree_mod", None)
+    monkeypatch.setattr(bm, "state_remove", lambda *a: None)
+    cluster = {"nodes": {"pod": {"ip": "1"}}}
+    matrix = {"tools": {"spdiag": {"enabled": True, "bin": "spdiag", "start_delay_s": 60}}}
+    session = core.start_profiling(cluster, matrix, ["pod"], "case", "/logs",
+                                   defer_spdiag=True)
+    assert session is not None and session["tools"] == {}
+    assert not any("spdiag" in cmd for cmd in commands)
+    assert matrix["tools"]["spdiag"]["enabled"] is True
+    core.launch_deferred_spdiag(session)
+    session["_spdiag_thread"].join(timeout=3)
+    assert not session["_spdiag_thread"].is_alive()
+    assert session["tools"]["pod"] == {"spdiag": None}
+    core.stop_and_collect(cluster, session, str(tmp_path))
+    assert any("spdiag show" in cmd for cmd in commands)
+    commands.clear()
+    cancelled = core.start_profiling(cluster, matrix, ["pod"], "case", "/logs",
+                                     defer_spdiag=True)
+    core.stop_and_collect(cluster, cancelled, str(tmp_path))
+    core.launch_deferred_spdiag(cancelled)
+    assert "_spdiag_thread" not in cancelled
+    assert not any("spdiag" in cmd for cmd in commands)
+
+
+def test_spdiag_delay_counts_from_formal_measurement(monkeypatch):
+    import ast
+    from types import SimpleNamespace
+    tree = ast.parse(inspect.getsource(bm.run_kvtest_scenario))
+    wait_node = next(n for n in ast.walk(tree)
+                     if isinstance(n, ast.FunctionDef) and n.name == "_wait_window")
+    for delay, warmup, duration, expected in [(60, 10, 80, 170), (0, 0, 5, 100),
+                                               (60, 0, 30, None)]:
+        now = [100.0]
+        launches = []
+        clock = SimpleNamespace(time=lambda: now[0],
+            sleep=lambda seconds: now.__setitem__(0, now[0] + seconds),
+            strftime=lambda *a: "ETA", localtime=lambda *a: None)
+        namespace = dict(dry=False, time=clock, log=lambda *a: None,
+            _Heartbeat=lambda *a: SimpleNamespace(tick=lambda: None),
+            hb_interval=60, warmup_duration=warmup, ds="8MB",
+            cfg={"_kvtest_start_epochs": {"8MB": 100}},
+            profile_sess={"_deferred_spdiag": {"delay": delay}},
+            _check_stop=lambda: None,
+            prof_core=SimpleNamespace(launch_deferred_spdiag=lambda s: launches.append(now[0])))
+        exec(compile(ast.Module(body=[wait_node], type_ignores=[]), "<wait-window>", "exec"), namespace)
+        namespace["_wait_window"](warmup + duration, "measurement")
+        assert launches == ([] if expected is None else [expected])
+
+
+def test_deferred_spdiag_keeps_memory_monitor_immediate(monkeypatch):
+    core = bm.prof_core
+    commands, rows = [], []
+    def run(ip, node, cmd, quiet=True):
+        commands.append(cmd)
+        return "OK" if "command -v" in cmd else "777" if "echo $!" in cmd else ""
+    monkeypatch.setattr(core, "_run", run)
+    monkeypatch.setattr(core, "scp_push", lambda *a: None)
+    monkeypatch.setattr(bm, "state_append", lambda entries: rows.extend(entries))
+    matrix = {"tools": {"spdiag": {"enabled": True, "bin": "spdiag"},
+                         "mem": {"enabled": True, "bin": "bash"}}}
+    session = core.start_profiling({"nodes": {"pod": {"ip": "1"}}},
+        matrix, ["pod"], "case", "/logs", defer_spdiag=True)
+    assert session["tools"]["pod"] == {"mem": "777"}
+    assert session["_deferred_spdiag"]["delay"] == 60
+    assert len(rows) == 1
+    assert not any("spdiag" in cmd for cmd in commands)

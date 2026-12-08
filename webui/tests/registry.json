@@ -7499,7 +7499,10 @@
     "test_service_only_spdiag_is_collected_without_worker_registration",
     "test_ssh_services_resolve_master_fabric_ip_and_store",
     "test_profiling_starts_pods_concurrently_and_serializes_ledger",
-    "test_spdiag_retries_without_restarting_successful_uncertain_start"
+    "test_spdiag_retries_without_restarting_successful_uncertain_start",
+    "test_deferred_spdiag_starts_only_when_launched_and_collects",
+    "test_spdiag_delay_counts_from_formal_measurement",
+    "test_deferred_spdiag_keeps_memory_monitor_immediate"
    ],
    "e2e": []
   },

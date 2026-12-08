@@ -44,7 +44,8 @@ SPDIAG_TREES_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(
                                 "configs", "_spdiag_trees")
 
 TOOL_DEFAULTS = {
-    "spdiag": {"enabled": False, "bin": "spdiag", "sudo": False},
+    "spdiag": {"enabled": False, "bin": "spdiag", "sudo": False,
+               "start_delay_s": 60},
     "perf": {"enabled": False, "bin": "perf", "sudo": True,
              "freq": 99, "callgraph": "fp", "output": "perf.data"},
     "runqlat": {"enabled": False, "bin": "bpftrace", "sudo": True,
@@ -168,7 +169,7 @@ def _start_spdiag(ip, node, config, node_name):
 
 
 def start_profiling(cluster, matrix, involved_nodes, cfg_name, remote_out_dir,
-                    epoch_base=None, spdiag_nodes=None):
+                    epoch_base=None, spdiag_nodes=None, defer_spdiag=False):
     """Start every enabled tool on every profiling node. Returns the session
     dict (or None when nothing could start). Per-tool failures are isolated:
     one broken tool only skips itself ([WARN]) and never aborts the rest.
@@ -181,6 +182,15 @@ def start_profiling(cluster, matrix, involved_nodes, cfg_name, remote_out_dir,
     longer shifts every sample outside the report time window. Python
     scenarios keep node-absolute timestamps (their stats are node-clock
     based), so they pass None."""
+    deferred = None
+    if defer_spdiag and (matrix.get("tools", {}).get("spdiag") or {}).get("enabled"):
+        import math
+        delay = float(matrix["tools"]["spdiag"].get("start_delay_s", 60))
+        if not math.isfinite(delay) or delay < 0:
+            raise ValueError("spdiag.start_delay_s must be a finite non-negative number")
+        deferred = {"delay": delay, "matrix": matrix}
+        matrix = dict(matrix, tools={name: dict(cfg) for name, cfg in matrix["tools"].items()})
+        matrix["tools"]["spdiag"]["enabled"] = False
     import benchmark as bm  # .state ledger helpers
     nodes = _profiling_nodes(cluster, matrix, involved_nodes)
     extra_nodes = spdiag_nodes or {}
@@ -190,6 +200,10 @@ def start_profiling(cluster, matrix, involved_nodes, cfg_name, remote_out_dir,
     session = {"nodes": nodes, "tools": {}, "remote_out_dir": remote_out_dir,
                "cfg": cfg_name, "matrix_tools": matrix["tools"],
                "node_configs": {name: get_node(cluster, name) for name in nodes}}
+    if deferred is not None:
+        session["_deferred_spdiag"] = dict(deferred, cluster=cluster,
+            nodes=list(involved_nodes), cfg_name=cfg_name,
+            remote_out_dir=remote_out_dir, spdiag_nodes=dict(extra_nodes))
     # k8s mixed target lists: the monitor DaemonSet pseudo-nodes (``_monitor``)
     # host ONLY the node-level samplers (mem/urma); the involved benchmark pods
     # run ONLY the in-container tools (spdiag/perf/runqlat/offcputime). Without
@@ -385,7 +399,7 @@ def start_profiling(cluster, matrix, involved_nodes, cfg_name, remote_out_dir,
     # benchmark.log keeps each one)
     flush_agg("profile.avail")
     if not session["tools"]:
-        return None
+        return session if deferred is not None else None
     # console: one compact line ("N nodes × [tools]"); benchmark.log keeps
     # the full node -> tools mapping (log_detail is console-silent unless
     # --verbose). Every profiling target runs the same enabled tool set, so
@@ -397,6 +411,38 @@ def start_profiling(cluster, matrix, involved_nodes, cfg_name, remote_out_dir,
         len(tools_by_node), "" if len(tools_by_node) == 1 else "s",
         started_tools))
     return session
+
+
+def launch_deferred_spdiag(session):
+    """Called at the measurement deadline; remote startup must not extend it."""
+    if not session or session.get("_profiling_stopped"):
+        return
+    pending = session.get("_deferred_spdiag")
+    if not pending:
+        return
+    previous = session.get("_spdiag_thread")
+    if previous is not None and previous.is_alive():
+        log("[WARN] [profile] previous spdiag startup still in progress; skipping duplicate launch")
+        return
+    import threading
+    def launch():
+        try:
+            original = pending["matrix"]
+            matrix = dict(original, tools={"spdiag": original["tools"]["spdiag"]})
+            log("[profile] delayed spdiag starting: formal measurement +{:g}s".format(pending["delay"]))
+            child = start_profiling(pending["cluster"], matrix, pending["nodes"],
+                pending["cfg_name"], pending["remote_out_dir"],
+                spdiag_nodes=pending["spdiag_nodes"])
+            if child:
+                for name, tools in child["tools"].items():
+                    session["tools"].setdefault(name, {}).update(tools)
+                session["node_configs"].update(child["node_configs"])
+                session["matrix_tools"]["spdiag"] = matrix["tools"]["spdiag"]
+        except Exception as exc:
+            log("[WARN] [profile] delayed spdiag start failed: {}".format(exc))
+    thread = threading.Thread(target=launch, name="spdiag-delayed-start", daemon=True)
+    session["_spdiag_thread"] = thread
+    thread.start()
 
 
 def _wait_artifact_stable(ip, node, out_file, sudo="", polls=15, interval_s=2):
@@ -513,6 +559,10 @@ def stop_and_collect(cluster, session, local_prof_dir):
     """Stop sampling, dump spdiag, collect artifacts. Never raises."""
     if not session:
         return
+    session["_profiling_stopped"] = True
+    thread = session.get("_spdiag_thread")
+    if thread is not None:
+        thread.join()  # finish an in-flight start before taking the collect snapshot
     import benchmark as bm
     if session.get("node_configs"):
         cluster = dict(cluster or {}, nodes=dict((cluster or {}).get("nodes", {}),

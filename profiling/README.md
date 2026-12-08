@@ -153,3 +153,14 @@ Avg/P999/P9999/Max/Ticks，自动计算残差（`|r|>1µs 且 >2%·parent.avg �
 状态查询及 start/restart，不重启整个 profiling 流程；其他工具、目录创建或
 可执行文件探测失败仍跳过。若启动命令超时，但重查发现 spdiag 已运行，则
 视为成功，不再次 restart 清空统计。各 Pod 重试独立，状态账本仍串行写入。
+
+
+kvtest（rank/recall）的 `tools.spdiag.start_delay_s` 默认 60，可设为任意有限的
+非负秒数。正式测量起点 = `/start` 成功后的编排器时间 + warmup_duration；
+达到该起点后再等待配置的秒数，后台按 `start_parallelism` 并发启动客户端及
+发现的 master/store spdiag，不阻塞测量。设 0 表示正式测量开始即启动；
+若 N 不小于正式 duration，则该窗口跳过 spdiag。每个 data_size 窗口独立触发，
+已有 spdiag 在触发时 restart，以重置统计；其他监控保持原触发时机。
+提前 STOP/失败时，尚未触发的启动不会执行；已触发的启动结束后再统一收集。
+启动时日志包含 `delayed spdiag starting: formal measurement +Ns`。
+该参数暂用于 kvtest 引擎的 pipeline 测量，其他场景维持既有行为。

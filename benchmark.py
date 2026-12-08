@@ -8811,7 +8811,7 @@ def run_kvtest_scenario(cluster, globals_cfg, cfg, ts, args):
                                            ts, cfg_name, dry),
                         cfg_name,
                         remote_profiling_dir(remote_log_dir, cfg_name),
-                        epoch_base=time.time(),
+                        epoch_base=time.time(), defer_spdiag=True,
                         spdiag_nodes=_spdiag_service_nodes(cluster, globals_cfg, matrix))
                 except Exception as exc:
                     log("[WARN] [profile] start failed: {}".format(exc))
@@ -8883,8 +8883,16 @@ def run_kvtest_scenario(cluster, globals_cfg, cfg, ts, args):
                 hb = (_Heartbeat("kvtest", seconds, hb_interval)
                       if label == "measurement" else None)
                 started = time.time()
+                spdiag_fired = False
+                deferred = (profile_sess or {}).get("_deferred_spdiag")
+                deadline = (float(warmup_duration) + deferred["delay"]) if deferred else None
+                origin = (cfg.get("_kvtest_start_epochs") or {}).get(str(ds), started)
                 while time.time() - started < seconds:
                     _check_stop()
+                    if (deadline is not None and not spdiag_fired and deadline < seconds
+                            and time.time() - origin >= deadline):
+                        prof_core.launch_deferred_spdiag(profile_sess)
+                        spdiag_fired = True
                     if hb is not None:
                         hb.tick()
                     time.sleep(min(
@@ -8900,7 +8908,7 @@ def run_kvtest_scenario(cluster, globals_cfg, cfg, ts, args):
                                            ts, cfg_name, dry),
                         cfg_name,
                         remote_profiling_dir(remote_log_dir, cfg_name),
-                        epoch_base=time.time(),
+                        epoch_base=time.time(), defer_spdiag=True,
                         spdiag_nodes=_spdiag_service_nodes(cluster, globals_cfg, matrix))
                 except Exception as exc:
                     log("[WARN] [profile] start failed: {}".format(exc))
