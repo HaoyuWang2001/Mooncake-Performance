@@ -4060,7 +4060,8 @@
    "req": "",
    "unit": [
     "test_stop_collect_partial_reuses_map_and_partial_reduce",
-    "test_scenario_partial_reduce_passes_instances_and_groups"
+    "test_scenario_partial_reduce_passes_instances_and_groups",
+    "test_raw_collection_keeps_each_process_unique_through_gzip_and_pull"
    ],
    "e2e": []
   },

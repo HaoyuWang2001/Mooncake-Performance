@@ -9086,8 +9086,12 @@ def run_kvtest_scenario(cluster, globals_cfg, cfg, ts, args):
                             entry["_log_base"] + ".csvstats.json"] + \
                     list(trace_files)
                 if _pull_raw:
-                    products += [entry["_out_dir"] + "/latency_samples.csv",
-                                 entry["_out_dir"] + "/summary.json"]
+                    # Export copies already carry the unique instance/size
+                    # basename. Compress those instead of C++'s fixed names:
+                    # both controller staging and local pulls flatten paths,
+                    # so summary.json.gz would collide across processes.
+                    # gzip -f also leaves the original kvtest_out untouched.
+                    products += raw_files
                 gz = _kvtest_gzip_remote_files(cluster, entry["node"],
                                                 products)
                 return n, gz, "kvtest i{}".format(entry["iid"])
