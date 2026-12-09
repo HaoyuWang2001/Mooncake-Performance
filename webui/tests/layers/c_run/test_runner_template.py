@@ -1,0 +1,116 @@
+#!/usr/bin/env python3
+"""E-484：C 层接口重塑——Runner 模板四段序列、失败契约、停机穿透、8 格装配。"""
+import pytest
+
+from layers.c_run import fixtures, surface
+
+pytestmark = pytest.mark.layer
+
+
+def test_template_call_sequence():
+    events = []
+    runner = fixtures.FakeRunner(events)
+    outcome = runner.run(fixtures.make_ctx(), fixtures.make_workload("w1"))
+    assert events == [
+        "scenario.plan", "engine.realize",
+        "deploy.create_workers", "engine.files", "deploy.upload_files",
+        "scenario.execute", "deploy.remove_keys:config-end",
+    ]
+    assert outcome.name == "w1"
+
+
+def test_template_failure_contract():
+    events = []
+    boom = ValueError("boom")
+    runner = fixtures.FakeRunner(
+        events, scenario=fixtures.RecordingScenario(events, raises=boom))
+    with pytest.raises(surface.ScenarioFailed) as ei:
+        runner.run(fixtures.make_ctx(), fixtures.make_workload("w1"))
+    exc = ei.value
+    assert exc.stage == "execute"
+    assert exc.cause is boom
+    assert exc.name == "w1"
+    assert "deploy.cleanup_workers" in events
+
+
+def test_template_failure_stage():
+    events = []
+    runner = fixtures.FakeRunner(
+        events, engine=fixtures.RecordingEngine(
+            events, raises=RuntimeError("plan boom")))
+    with pytest.raises(surface.ScenarioFailed) as ei:
+        runner.run(fixtures.make_ctx(), fixtures.make_workload("w1"))
+    assert ei.value.stage == "plan"
+
+
+def test_template_stop_passes_through():
+    events = []
+    runner = fixtures.FakeRunner(
+        events,
+        scenario=fixtures.RecordingScenario(
+            events, raises=fixtures.FakeStop("stop")))
+    with pytest.raises(fixtures.FakeStop):
+        runner.run(fixtures.make_ctx(), fixtures.make_workload("w1"))
+    # 停机不是失败：进程级收尾归 destroy，不在此处清理
+    assert "deploy.cleanup_workers" not in events
+
+
+def test_template_destroy_idempotent():
+    events = []
+    runner = fixtures.FakeRunner(events)
+    ctx = fixtures.make_ctx()
+    runner.run(ctx, fixtures.make_workload("w1"))
+    runner.destroy(ctx)
+    runner.destroy(ctx)                      # 幂等：不抛
+    assert events.count("deploy.cleanup_workers") == 2
+
+
+def test_template_raw_pull_conditional():
+    events = []
+    runner = fixtures.FakeRunner(events)
+    runner.run(fixtures.make_ctx(flags={"pull_raw_logs": True, "png": False}),
+               fixtures.make_workload("w1"))
+    assert "deploy.pull_files" in events
+
+    quiet = []
+    fixtures.FakeRunner(quiet).run(fixtures.make_ctx(),
+                                   fixtures.make_workload("w1"))
+    assert "deploy.pull_files" not in quiet
+
+
+def test_template_outcome_fields():
+    runner = fixtures.FakeRunner([])
+    outcome = runner.run(fixtures.make_ctx(), fixtures.make_workload("w1"))
+    assert outcome.sweep_target == {"node": "n1"}
+    assert outcome.report_kwargs == {"mode": "basic"}
+    assert outcome.has_artifacts is True
+    assert outcome.log_dir.endswith("/logs/w1")
+
+    dry = fixtures.FakeRunner([]).run(
+        fixtures.make_ctx(dry_run=True), fixtures.make_workload("w1"))
+    assert dry.has_artifacts is False
+
+
+def test_template_on_workload_end_hook():
+    calls = []
+    ctx = fixtures.make_ctx(
+        on_workload_end=lambda *args: calls.append(args))
+    fixtures.FakeRunner([]).run(ctx, fixtures.make_workload("w1"))
+    assert len(calls) == 1
+    _, workload, plan, result = calls[0]
+    assert workload["workload"]["name"] == "w1"
+    assert plan == {"entries": ["e1"]}          # 钩子收到的是物理计划（realize 之后）
+    assert result["sweep_target"] == {"node": "n1"}
+
+
+def test_eight_cells_assemble():
+    for engine in ("python", "kvtest"):
+        for scenario in ("basic", "pipeline"):
+            for deploy in ("ssh", "k8s"):
+                r = surface.runner_for(
+                    {"engine": engine, "scenario": scenario,
+                     "deploy": deploy})
+                assert isinstance(r, surface.Runner)
+                assert r.scenario.__class__.__name__ in ("Basic", "Pipeline")
+                assert r.engine.__class__.__name__ in ("Python", "Kvtest")
+                assert r.deploy.__class__.__name__ in ("SshDeploy", "K8sDeploy")

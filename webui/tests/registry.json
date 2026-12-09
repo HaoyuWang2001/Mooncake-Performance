@@ -7879,7 +7879,8 @@
     "test_d_collect_surface_map",
     "test_e_report_surface_map",
     "test_f_webui_surface_map",
-    "test_b_orchestration_surface_map_new_face"
+    "test_b_orchestration_surface_map_new_face",
+    "test_c_run_surface_map_new_face"
    ],
    "e2e": []
   },
@@ -8013,6 +8014,25 @@
     "test_finalize_background_failure_appended_to_failed",
     "test_finalize_clean_up_reaps_before_cluster_cleanup",
     "test_finalize_keep_debug_skips_teardown_and_holds"
+   ],
+   "e2e": []
+  },
+  {
+   "id": "E-484",
+   "module": "benchmark",
+   "desc": "C 层接口重塑：Runner 模板四段序列与失败契约、停机穿透、8 格装配、execution/ 轴纯度",
+   "req": "",
+   "unit": [
+    "test_template_call_sequence",
+    "test_template_failure_contract",
+    "test_template_failure_stage",
+    "test_template_stop_passes_through",
+    "test_template_destroy_idempotent",
+    "test_template_raw_pull_conditional",
+    "test_template_outcome_fields",
+    "test_template_on_workload_end_hook",
+    "test_eight_cells_assemble",
+    "test_execution_axis_purity"
    ],
    "e2e": []
   }

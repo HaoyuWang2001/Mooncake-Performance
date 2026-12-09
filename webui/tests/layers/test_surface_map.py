@@ -66,6 +66,16 @@ def test_c_run_surface_map():
         _assert_from(fn, "moonperf/engines/kvtest/config.py")
 
 
+def test_c_run_surface_map_new_face():
+    """C 重塑面的物理位置（迁移清单）。"""
+    _assert_from(c_run.Runner, "moonperf/execution/runner.py")
+    _assert_from(c_run.Scenario, "moonperf/execution/scenario.py")
+    _assert_from(c_run.Engine, "moonperf/execution/engine.py")
+    _assert_from(c_run.Deploy, "moonperf/execution/deploy.py")
+    _assert_from(c_run.runner_for, "moonperf/execution/cells.py")
+    _assert_from(c_run.ScenarioFailed, "moonperf/execution/outcome.py")
+
+
 def test_d_collect_surface_map():
     for fn in (d_collect.compute_stats, d_collect.python_map_instance,
                d_collect.kvtest_map_instance, d_collect.have_sketch):

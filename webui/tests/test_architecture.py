@@ -202,6 +202,31 @@ def test_architecture_census_package_zero():
         "{}: {}".format(p, h) for p, h in bad)
 
 
+# execution/ 重塑面的轴纯度：scenario 零引擎/部署名、engine 零场景/部署名、
+# deploy 零引擎/场景名；runner/outcome 零变体名。cells/__init__ 是装配点，豁免。
+EXECUTION_PURITY = {
+    "execution/scenario.py": ENGINE_NAMES | DEPLOY_NAMES,
+    "execution/engine.py": SCENARIO_NAMES | DEPLOY_NAMES,
+    "execution/deploy.py": ENGINE_NAMES | SCENARIO_NAMES,
+    "execution/runner.py": ALL_VARIANTS,
+    "execution/outcome.py": ALL_VARIANTS,
+}
+
+
+def test_execution_axis_purity():
+    """execution/ 三轴互盲：各轴文件不得出现他轴变体名（装配点除外）。"""
+    assert os.path.isdir(PKG), "moonperf/ 尚未创建"
+    bad = []
+    for rel, forbidden in EXECUTION_PURITY.items():
+        path = os.path.join(PKG, *rel.split("/"))
+        assert os.path.isfile(path), rel
+        hit = sorted(_variant_tokens(path) & forbidden)
+        if hit:
+            bad.append((rel, hit))
+    assert not bad, "execution/ 轴纯度违规：\n" + "\n".join(
+        "{}: {}".format(r, h) for r, h in bad)
+
+
 def test_report_no_engine_comparison():
     """渲染层对 meta.engine 只允许一次透传读取（副标题徽记），禁止比较。"""
     src = open(os.path.join(ROOT, "scripts", "report.py"),

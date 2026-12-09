@@ -37,6 +37,11 @@ def test_c_run_surface_importable():
                c_run.artifact_prefix, c_run.writer_operation,
                c_run.reader_operation):
         assert callable(fn)
+    # C 重塑面（Runner 模板 + 三轴基类）
+    for cls in (c_run.Runner, c_run.Scenario, c_run.Engine, c_run.Deploy):
+        assert isinstance(cls, type)
+    assert callable(c_run.runner_for)
+    assert issubclass(c_run.ScenarioFailed, RuntimeError)
 
 
 def test_d_collect_surface_importable():
