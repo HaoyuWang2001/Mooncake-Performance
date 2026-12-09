@@ -33,13 +33,15 @@ class RecordingDeployment(Deployment):
     def cluster_targets(self, cluster):
         return self._rec("cluster_targets", cluster=cluster)
 
-    def ensure_workers(self, cluster, plan, *, ts, cfg_name):
+    def ensure_workers(self, cluster, plan, *, ts, cfg_name, dry_run=False):
         return self._rec("ensure_workers", cluster=cluster, plan=plan,
-                         ts=ts, cfg_name=cfg_name)
+                         ts=ts, cfg_name=cfg_name, dry_run=dry_run)
 
-    def ship_payloads(self, cluster, files, remote_dir, *, ts, cfg_name):
-        return self._rec("ship_payloads", cluster=cluster, files=files,
-                         remote_dir=remote_dir, ts=ts, cfg_name=cfg_name)
+    def ship_payloads(self, cluster, plan, files, *, ts, cfg_name,
+                      dry_run=False):
+        return self._rec("ship_payloads", cluster=cluster, plan=plan,
+                         files=files, ts=ts, cfg_name=cfg_name,
+                         dry_run=dry_run)
 
     def exec(self, target, cmd, *, dry_run=False):
         return self._rec("exec", target=target, cmd=cmd, dry_run=dry_run)
@@ -52,9 +54,9 @@ class RecordingDeployment(Deployment):
         return self._rec("pull", target=target, remote_glob=remote_glob,
                          local_dir=local_dir)
 
-    def wait_ready(self, cluster, plan, *, timeout_s):
+    def wait_ready(self, cluster, plan, *, timeout_s, dry_run=False):
         return self._rec("wait_ready", cluster=cluster, plan=plan,
-                         timeout_s=timeout_s)
+                         timeout_s=timeout_s, dry_run=dry_run)
 
     def teardown(self, cluster, *, trigger, targets=None, dry_run=False,
                  globals_cfg=None):

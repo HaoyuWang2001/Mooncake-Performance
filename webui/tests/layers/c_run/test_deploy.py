@@ -45,7 +45,7 @@ def test_create_workers_and_upload(port):
     d.upload_files(ctx, plan, ["a.sh"])
     assert port.events == ["ensure_workers", "wait_ready", "ship_payloads"]
     assert port.calls[0] == ("ensure_workers", "put")
-    assert port.calls[-1] == ("ship_payloads", ["a.sh"], "/r/scripts")
+    assert port.calls[-1] == ("ship_payloads", ["a.sh"], "put")
 
 
 def test_exec_passes_dry_run(port):

@@ -17,6 +17,10 @@ class Scenario:
           name           本 workload 名（部署物化用）
           workers        节点名列表（回拉 / 清库的目标工作单元）
           remote_dir     远端脚本目录（文件分发用）
+          remote_log_dir 远端日志目录（pod 日志子目录 / mkdir 用）
+          worker_specs   工作单元物化声明：
+                         [{"kind": "pod", "role": ...} |
+                          {"kind": "deployment", "role": ..., "replicas": N}]
           scenario_params / cluster_session  实例配置派生输入（分发用）
           report_kwargs  报表参数（nodes / qps_target / launch_mode …）
           sweep_target   收尾全量清库坐标（返回时工作单元仍存活）

@@ -2,7 +2,7 @@
 
 P2/P3 会把这里委托的函数逐步内移；本阶段先建立端口与唯一分派点。
 """
-from ..base import Deployment
+from ..base import Deployment, DeploymentError
 
 
 def _bm():
@@ -46,16 +46,40 @@ class K8sDeployment(Deployment):
         return sorted(n for n in (cluster.get("nodes") or {})
                       if not str(n).startswith("_"))
 
-    def ensure_workers(self, cluster, plan, *, ts, cfg_name):
-        # pod/Deployment 物化由场景部署步骤完成（P2/P3 收口到端口）
-        return None
+    def ensure_workers(self, cluster, plan, *, ts, cfg_name, dry_run=False):
+        """物化 ConfigMap + 计划声明的 worker_specs（pod / per-role Deployment）。"""
+        from . import workers
+        workers.ensure_configmap(
+            cluster, ts, cfg_name,
+            plan.get("scenario_params") or {},
+            plan.get("cluster_session") or {}, dry_run)
+        for spec in plan.get("worker_specs") or []:
+            kind = spec.get("kind")
+            if kind == "pod":
+                workers.ensure_pod(cluster, ts, cfg_name, dry_run)
+            elif kind == "deployment":
+                workers.ensure_deployment(
+                    cluster, ts, cfg_name, spec.get("role") or "",
+                    int(spec.get("replicas", 1)), dry_run)
+            else:
+                raise DeploymentError(
+                    "unknown worker_specs kind {!r}".format(kind))
 
-    def ship_payloads(self, cluster, files, remote_dir, *, ts, cfg_name,
-                      scenario_params=None, cluster_session=None):
-        bm = _bm()
-        return bm.ensure_configmap(cluster, scenario_params or {},
-                                   cluster_session or {}, ts, cfg_name,
-                                   dry_run=False)
+    def ship_payloads(self, cluster, plan, files, *, ts, cfg_name,
+                      dry_run=False):
+        """脚本经 ConfigMap 只读挂载；此处仅确保各 pod 日志目录存在。"""
+        from utils import get_node, run_ssh
+        from .lifecycle import k8s_run_label
+        remote_log_dir = plan.get("remote_log_dir") or ""
+        run_label = k8s_run_label(ts, cfg_name)
+        for name, node in (cluster.get("nodes") or {}).items():
+            if node.get("kind") != "k8s-pod":
+                continue
+            if node.get("_run_label") != run_label:
+                continue
+            n = get_node(cluster, name)
+            run_ssh(n["ip"], n, "mkdir -p {}".format(remote_log_dir),
+                    dry_run=dry_run)
 
     def exec(self, target, cmd, *, dry_run=False):
         bm = _bm()
@@ -72,8 +96,8 @@ class K8sDeployment(Deployment):
         node = bm.get_node(self.cluster, target) if isinstance(target, str) else target
         return bm.scp_pull(node["ip"], node, remote_glob, local_dir)
 
-    def wait_ready(self, cluster, plan, *, timeout_s):
-        # 场景代码负责具体 pod 就绪（P2/P3 收口）
+    def wait_ready(self, cluster, plan, *, timeout_s, dry_run=False):
+        """物化时已逐工作单元等待就绪（ensure_pod / ensure_deployment）。"""
         return None
 
     # ---- 监控 / 诊断 ---------------------------------------------------

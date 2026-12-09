@@ -28,16 +28,16 @@ class Deploy:
     def create_workers(self, ctx, plan):
         port = self._port(ctx)
         port.ensure_workers(ctx["cluster"], plan, ts=ctx["ts"],
-                            cfg_name=_plan_name(plan))
-        port.wait_ready(ctx["cluster"], plan, timeout_s=300)
+                            cfg_name=_plan_name(plan),
+                            dry_run=ctx["dry_run"])
+        port.wait_ready(ctx["cluster"], plan, timeout_s=300,
+                        dry_run=ctx["dry_run"])
 
     def upload_files(self, ctx, plan, files):
         port = self._port(ctx)
-        port.ship_payloads(
-            ctx["cluster"], list(files), (plan or {}).get("remote_dir", ""),
-            ts=ctx["ts"], cfg_name=_plan_name(plan),
-            scenario_params=(plan or {}).get("scenario_params"),
-            cluster_session=(plan or {}).get("cluster_session"))
+        port.ship_payloads(ctx["cluster"], plan, list(files), ts=ctx["ts"],
+                           cfg_name=_plan_name(plan),
+                           dry_run=ctx["dry_run"])
 
     def exec(self, ctx, worker, command, **kwargs):
         return self._port(ctx).exec(worker, command, dry_run=ctx["dry_run"])
