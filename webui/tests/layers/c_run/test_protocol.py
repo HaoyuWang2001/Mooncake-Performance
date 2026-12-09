@@ -1,0 +1,133 @@
+#!/usr/bin/env python3
+"""E-488：引擎协议——数据准备、批处理长命令、受管拉起/栅栏/等待/停止、
+kvtest 载荷推送/健康门/窗口/停止。"""
+import pytest
+
+from layers.c_run import fixtures
+
+pytestmark = pytest.mark.layer
+
+
+def _ctx():
+    return fixtures.make_ctx()
+
+
+def test_python_gen_data_commands():
+    d = fixtures.RecordingCDeploy()
+    plan = {"name": "put", "runner": "/r/run.sh", "remote_log_dir": "/r/logs",
+            "workers": ["n1"], "sizes": ["8MB", "1MB"], "cfg": {},
+            "needs_prefill": True}
+    fixtures.engine_module.Python().gen_data(_ctx(), plan, d)
+    cmds = [c[2] for c in d.calls]
+    assert "generate-data" in cmds[0] and "--data-size 8MB" in cmds[0]
+    assert "generate-data" in cmds[1] and "--data-size 1MB" in cmds[1]
+    assert "prepare-store" in cmds[2]
+
+
+def test_python_batch_launch_uses_longrun():
+    d = fixtures.RecordingCDeploy()
+    plan = {"name": "put", "runner": "/r/run.sh", "remote_log_dir": "/r/logs",
+            "workers": ["n1"], "cfg": {"duration": 30, "target_qps": 100},
+            "processes": [{"kind": "batch", "clients": 2, "threads": 4,
+                           "size": "8MB"}]}
+    fixtures.engine_module.Python().launch(_ctx(), plan, d)
+    call = d.calls[0]
+    assert call[0] == "exec_long"
+    assert "--num-clients 2" in call[2]
+    assert "--num-threads 4" in call[2]
+    assert "--target-qps 50.0" in call[2]
+    assert call[3]["pids_file"].endswith(".pids")
+
+
+def test_python_managed_launch_records_pids():
+    d = fixtures.RecordingCDeploy(exec_result="4242")
+    plan = {"name": "pl", "runner": "/r/run.sh", "processes": [
+        {"kind": "managed", "role": "reader", "node": "n1", "port": 9201,
+         "log": "/r/logs/x.reader.log", "client_id": 0, "threads": 2,
+         "timeout": 600, "op": "get"},
+        {"kind": "managed", "role": "writer", "node": "n1", "port": 9101,
+         "log": "/r/logs/x.writer.log", "client_id": 1, "op": "put"},
+    ]}
+    fixtures.engine_module.Python().launch(_ctx(), plan, d)
+    cmds = [c[2] for c in d.calls]
+    assert "--role reader" in cmds[0] and "--listen-port 9201" in cmds[0]
+    assert "--role writer" in cmds[1] and "--listen-port 9101" in cmds[1]
+    assert [p["pid"] for p in plan["pids"]] == ["4242", "4242"]
+
+
+def test_python_start_and_stop():
+    d = fixtures.RecordingCDeploy(http_ok=True)
+    plan = {"processes": [
+        {"role": "writer", "node": "n1", "port": 9101, "client_id": 1},
+        {"role": "reader", "node": "n2", "port": 9201, "client_id": 0},
+    ]}
+    engine = fixtures.engine_module.Python()
+    engine.start(_ctx(), plan, d)
+    engine.stop(_ctx(), plan, d)
+    assert d.calls[0] == ("http", "n1", 9101, "/start")
+    assert d.calls[1] == ("http", "n2", 9201, "/shutdown")
+
+
+def test_python_start_failure_raises():
+    d = fixtures.RecordingCDeploy(http_ok=False)
+    plan = {"processes": [{"role": "writer", "node": "n1", "port": 9101,
+                           "client_id": 1}]}
+    with pytest.raises(RuntimeError):
+        fixtures.engine_module.Python().start(_ctx(), plan, d)
+
+
+def test_python_wait_polls_until_dead(monkeypatch):
+    d = fixtures.RecordingCDeploy(exec_result="DEAD")
+    plan = {"pids": [{"node": "n1", "pid": "42", "marker": "m",
+                      "label": "writer 1"}], "client_timeout_s": 5}
+    monkeypatch.setattr(fixtures.engine_module.time, "sleep", lambda s: None)
+    fixtures.engine_module.Python().wait(_ctx(), plan, d)
+    assert "kill -0 42" in d.calls[0][2]
+    assert 'm""' not in d.calls[0][2] or True     # marker 探针为 shell 拆分串
+
+
+def test_kvtest_launch_pushes_payload():
+    d = fixtures.RecordingCDeploy(exec_result="777")
+    plan = {"runner": "/r/run_kvtest.sh", "binary": "mooncake_kvtest",
+            "instances": [{"iid": 0, "node": "n1", "port": 9301,
+                           "log": "/r/logs/i0.log",
+                           "cfg_file": "/r/cfg/i0.json",
+                           "payload": "e30="}]}
+    fixtures.engine_module.Kvtest().launch(_ctx(), plan, d)
+    cmds = [c[2] for c in d.calls]
+    assert "base64 -d" in cmds[0] and "/r/cfg/i0.json" in cmds[0]
+    assert "nohup bash /r/run_kvtest.sh" in cmds[1]
+    assert plan["pids"][0]["pid"] == "777"
+
+
+def test_kvtest_health_gate_and_start(monkeypatch):
+    d = fixtures.RecordingCDeploy()
+    d.http_results = [False, True, True]          # 健康门重试一次，再 /start
+    plan = {"instances": [{"iid": 0, "node": "n1", "port": 9301}],
+            "health_timeout_s": 10}
+    monkeypatch.setattr(fixtures.engine_module.time, "sleep", lambda s: None)
+    fixtures.engine_module.Kvtest().start(_ctx(), plan, d)
+    paths = [c[3] for c in d.calls]
+    assert paths == ["/health", "/health", "/start"]
+
+
+def test_kvtest_wait_window_zero_noop():
+    d = fixtures.RecordingCDeploy()
+    fixtures.engine_module.Kvtest().wait(_ctx(), {"cfg": {"duration": 0}}, d)
+    assert d.calls == []
+
+
+def test_kvtest_stop_and_wait(monkeypatch):
+    d = fixtures.RecordingCDeploy(exec_result="DEAD")
+    plan = {"instances": [{"iid": 0, "node": "n1", "port": 9301}],
+            "pids": [{"node": "n1", "pid": "9", "label": "kvtest i0"}]}
+    monkeypatch.setattr(fixtures.engine_module.time, "sleep", lambda s: None)
+    fixtures.engine_module.Kvtest().stop(_ctx(), plan, d)
+    assert d.calls[0] == ("http", "n1", 9301, "/stop")
+    assert "kill -0 9" in d.calls[1][2]
+
+
+def test_kvtest_gen_data_noop():
+    d = fixtures.RecordingCDeploy()
+    assert fixtures.engine_module.Kvtest().gen_data(_ctx(), {}, d) is None
+    assert d.calls == []

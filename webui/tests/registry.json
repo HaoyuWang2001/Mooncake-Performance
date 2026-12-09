@@ -8088,6 +8088,26 @@
     "test_pipeline_plan_carries_cfg"
    ],
    "e2e": []
+  },
+  {
+   "id": "E-488",
+   "module": "benchmark",
+   "desc": "C 层引擎协议：数据准备命令、批处理长命令、受管拉起/pids 台账、栅栏/等待/停止、kvtest 载荷推送/健康门/窗口/停止",
+   "req": "",
+   "unit": [
+    "test_python_gen_data_commands",
+    "test_python_batch_launch_uses_longrun",
+    "test_python_managed_launch_records_pids",
+    "test_python_start_and_stop",
+    "test_python_start_failure_raises",
+    "test_python_wait_polls_until_dead",
+    "test_kvtest_launch_pushes_payload",
+    "test_kvtest_health_gate_and_start",
+    "test_kvtest_wait_window_zero_noop",
+    "test_kvtest_stop_and_wait",
+    "test_kvtest_gen_data_noop"
+   ],
+   "e2e": []
   }
  ]
 }

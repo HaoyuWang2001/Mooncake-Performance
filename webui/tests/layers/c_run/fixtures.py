@@ -130,6 +130,33 @@ class RecordingDeploy(Deploy):
         self.events.append("deploy.cleanup_workers")
 
 
+class RecordingCDeploy(Deploy):
+    """引擎协议测试用记录式 deploy：exec/http 结果可编程。"""
+
+    def __init__(self, events=None, http_ok=True, exec_result=""):
+        self.events = events if events is not None else []
+        self.calls = []
+        self.http_ok = http_ok
+        self.http_results = None      # 可选：按调用序列消费的 http 结果
+        self.exec_result = exec_result
+
+    def exec(self, ctx, worker, command, **kwargs):
+        self.events.append(("exec", worker))
+        self.calls.append(("exec", worker, command))
+        return self.exec_result
+
+    def exec_long(self, ctx, worker, command, *, label, **kwargs):
+        self.events.append(("exec_long", worker))
+        self.calls.append(("exec_long", worker, command, kwargs))
+
+    def http(self, ctx, worker, port, path, *, timeout=5, method="POST"):
+        self.events.append(("http", path))
+        self.calls.append(("http", worker, port, path))
+        if self.http_results is not None:
+            return self.http_results.pop(0) if self.http_results else True
+        return self.http_ok
+
+
 class FakeRunner(Runner):
     """把三轴替换为记录式假实现的绑定 Runner。"""
 
