@@ -26,6 +26,8 @@ import time
 
 import benchmark as bm
 
+from moonperf.config import _workload as _a_workload
+
 from .paths import INSTANCES_DIR, ROOT
 
 SNAPSHOT_VERSION = 1
@@ -106,7 +108,7 @@ def _scenario_files(selector):
         full = _require_inside_root(d, "配置目录")
         if not os.path.isdir(full):
             raise SnapshotError("config dir not found: {}".format(d))
-        found = bm.collect_config_files(full)
+        found = _a_workload._collect(full)
         if not found:
             raise SnapshotError("配置目录下没有可运行配置：{}".format(d))
         out.extend(found)

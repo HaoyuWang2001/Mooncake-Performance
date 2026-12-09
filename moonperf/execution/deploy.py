@@ -233,3 +233,17 @@ def _etcd_delete_prefix(cluster, endpoints, prefix, timeout=5):
                                     payload, timeout)
         return int(out.get("deleted", 0) or 0)
     return et.kv_delete_prefix(endpoints, prefix, timeout)
+
+
+def _etcd_range(cluster, endpoints, prefix, timeout=5):
+    """前缀扫描：k8s 经控制器；ssh 直连。返回 {key: value}。"""
+    et = _bench_etcd()
+    if cluster is not None and cluster.get("_controller") is not None:
+        payload = {"key": et._b64(prefix),
+                   "range_end": et._b64(et._prefix_end(prefix))}
+        out = _controller_etcd_post(cluster, endpoints, "/v3/kv/range",
+                                    payload, timeout)
+        kvs = out.get("kvs") or []
+        return {et._unb64(kv["key"]): et._unb64(kv.get("value", ""))
+                for kv in kvs}
+    return et.kv_range(endpoints, prefix, timeout)

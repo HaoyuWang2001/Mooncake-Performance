@@ -170,9 +170,9 @@ class Pipeline(Scenario):
                         item.get("iid", item.get("gid", item.get("index", 0))))
             plan_for_window = dict(plan, processes=window, pids=[])
             engine.launch(ctx, plan_for_window, deploy, role="reader")
-            _rendezvous(ctx, "readers", ds)
+            _rendezvous(ctx, plan_for_window, "readers", ds)
             engine.launch(ctx, plan_for_window, deploy, role="writer")
-            _rendezvous(ctx, "writers", ds)
+            _rendezvous(ctx, plan_for_window, "writers", ds)
             engine.start(ctx, plan_for_window, deploy)
             _hook(ctx, "on_measure_start", {"size": ds})
             engine.wait(ctx, plan_for_window, deploy)
@@ -236,8 +236,12 @@ def _instance_log(plan, proc, ds):
         base, proc.get("node"), proc.get("gid") or proc.get("iid"))
 
 
-def _rendezvous(ctx, what, ds):
-    """会合屏障：prerun 装配的 ctx["rendezvous"] 钩子（未接线则跳过）。"""
+def _rendezvous(ctx, plan, what, ds):
+    """会合屏障：优先 ctx 钩子；否则 C 的 etcd 原语（dry-run/未配置跳过）。"""
     fn = ctx.get("rendezvous")
     if fn is not None:
         fn(what, ds)
+        return
+    from moonperf.execution import rendezvous
+    role = "readers" if what == "readers" else "writers"
+    rendezvous.barrier(ctx, what, len(plan.get(role) or []), what=what)

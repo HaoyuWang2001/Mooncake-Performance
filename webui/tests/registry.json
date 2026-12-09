@@ -8228,6 +8228,21 @@
     "test_http_dry_run_skips_probe"
    ],
    "e2e": []
+  },
+  {
+   "id": "E-495",
+   "module": "benchmark",
+   "desc": "C 层 etcd 会合屏障：dry-run/未配置跳过、注册即返回、超时报错、场景钩子优先与回退",
+   "req": "",
+   "unit": [
+    "test_barrier_skips_dry_run",
+    "test_barrier_skips_without_endpoints",
+    "test_barrier_returns_when_registered",
+    "test_barrier_timeout_raises",
+    "test_scenario_hook_takes_priority",
+    "test_scenario_falls_back_to_barrier"
+   ],
+   "e2e": []
   }
  ]
 }
