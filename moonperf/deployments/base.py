@@ -27,12 +27,13 @@ class Deployment(object):
         """本次可用的部署目标（节点名列表）。"""
         raise NotImplementedError
 
-    def ensure_workers(self, cluster, plan, *, ts, cfg_name):
+    def ensure_workers(self, cluster, plan, *, ts, cfg_name, dry_run=False):
         """按计划物化工作目标（如 Pod/Deployment）；直连节点部署为空操作。"""
         raise NotImplementedError
 
-    def ship_payloads(self, cluster, files, remote_dir, *, ts, cfg_name):
-        """把节点侧载荷（脚本/配置）分发到各目标。"""
+    def ship_payloads(self, cluster, plan, files, *, ts, cfg_name,
+                      dry_run=False):
+        """把节点侧载荷（脚本/配置）分发到计划内各目标。"""
         raise NotImplementedError
 
     def exec(self, target, cmd, *, dry_run=False):
@@ -45,7 +46,7 @@ class Deployment(object):
     def pull(self, target, remote_glob, local_dir):
         raise NotImplementedError
 
-    def wait_ready(self, cluster, plan, *, timeout_s):
+    def wait_ready(self, cluster, plan, *, timeout_s, dry_run=False):
         raise NotImplementedError
 
     def teardown(self, cluster, *, trigger, targets=None, dry_run=False,

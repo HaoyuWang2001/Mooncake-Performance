@@ -31,16 +31,13 @@ class SSHDeployment(Deployment):
         return sorted(n for n in (cluster.get("nodes") or {})
                       if not str(n).startswith("_"))
 
-    def ensure_workers(self, cluster, plan, *, ts, cfg_name):
+    def ensure_workers(self, cluster, plan, *, ts, cfg_name, dry_run=False):
         return None
 
-    def ship_payloads(self, cluster, files, remote_dir, *, ts, cfg_name,
-                      scenario_params=None, cluster_session=None,
-                      targets=None, dry_run=False):
-        bm = _bm()
-        return bm.deploy_scripts(cluster, list(targets or []),
-                                 scenario_params or {}, cluster_session or {},
-                                 remote_dir, remote_dir, dry_run=dry_run)
+    def ship_payloads(self, cluster, plan, files, *, ts, cfg_name,
+                      dry_run=False):
+        from ..ssh import scripts
+        return scripts.deploy_scripts(cluster, plan, dry_run=dry_run)
 
     def exec(self, target, cmd, *, dry_run=False):
         bm = _bm()
@@ -57,7 +54,7 @@ class SSHDeployment(Deployment):
         node = bm.get_node(self.cluster, target) if isinstance(target, str) else target
         return bm.scp_pull(node["ip"], node, remote_glob, local_dir)
 
-    def wait_ready(self, cluster, plan, *, timeout_s):
+    def wait_ready(self, cluster, plan, *, timeout_s, dry_run=False):
         return None
 
     def profiling_targets(self, cluster, involved, *, ts, cfg_name,

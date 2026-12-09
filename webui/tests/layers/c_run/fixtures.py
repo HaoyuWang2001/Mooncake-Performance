@@ -1,4 +1,11 @@
 """C 层输入夹具：记录式假三轴 + 假部署端口 + workload/ctx 工厂。"""
+import utils as utils_module
+
+from moonperf.deployments.k8s import deployment as k8s_deployment_module
+from moonperf.deployments.k8s import lifecycle as k8s_lifecycle_module
+from moonperf.deployments.k8s import workers as k8s_workers_module
+from moonperf.deployments.ssh import deployment as ssh_deployment_module
+from moonperf.deployments.ssh import scripts as ssh_scripts_module
 from moonperf.execution import cleanup as cleanup_ops
 from moonperf.execution import deploy as deploy_module
 from moonperf.execution import remove_keys as remove_keys_module
@@ -24,18 +31,19 @@ class FakePort:
         self.events.append("prepare_run")
         self.calls.append(("prepare_run", ts, dry_run))
 
-    def ensure_workers(self, cluster, plan, *, ts, cfg_name):
+    def ensure_workers(self, cluster, plan, *, ts, cfg_name, dry_run=False):
         self.events.append("ensure_workers")
         self.calls.append(("ensure_workers", cfg_name))
 
-    def wait_ready(self, cluster, plan, *, timeout_s):
+    def wait_ready(self, cluster, plan, *, timeout_s, dry_run=False):
         self.events.append("wait_ready")
         self.calls.append(("wait_ready", timeout_s))
 
-    def ship_payloads(self, cluster, files, remote_dir, *, ts, cfg_name,
-                      scenario_params=None, cluster_session=None):
+    def ship_payloads(self, cluster, plan, files, *, ts, cfg_name,
+                      dry_run=False):
         self.events.append("ship_payloads")
-        self.calls.append(("ship_payloads", list(files), remote_dir))
+        self.calls.append(("ship_payloads", list(files),
+                           (plan or {}).get("name")))
 
     def exec(self, target, cmd, *, dry_run=False):
         self.events.append("exec")

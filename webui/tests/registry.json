@@ -8058,6 +8058,20 @@
     "test_reap_filters_cfg_and_marks"
    ],
    "e2e": []
+  },
+  {
+   "id": "E-486",
+   "module": "benchmark",
+   "desc": "C 层工作单元物化：k8s worker_specs（configmap/pod/Deployment）物化、日志目录 mkdir、脚本分发委托、就绪语义",
+   "req": "",
+   "unit": [
+    "test_k8s_ensure_workers_materializes_specs",
+    "test_k8s_ensure_workers_rejects_unknown_spec",
+    "test_k8s_ship_payloads_mkdirs_pod_log_dirs",
+    "test_k8s_wait_ready_noop",
+    "test_ssh_ship_payloads_delegates_to_scripts"
+   ],
+   "e2e": []
   }
  ]
 }
