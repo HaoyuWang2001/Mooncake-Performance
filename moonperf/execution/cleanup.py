@@ -206,3 +206,30 @@ def delete_run_workers(ctx):
             controller_run(c, ["-n", ns, "delete", "configmap", cm,
                                "--ignore-not-found=true"], check=False)
         cluster.get("nodes", {}).pop(name, None)
+
+
+def reap_stopped_run(cluster, state_path=None):
+    """外部停止（WebUI STOP）后的残留回收入口。
+
+    k8s：残留命名空间 → 本次命名空间 → 进程台账；ssh：进程台账。
+    只接受 cluster 原文（含 controller 时按 k8s 处理），运行期对象在此构造。
+    """
+    from moonperf.deployments import state as state_module
+    from moonperf.execution import deploy_for
+
+    if state_path:
+        state_module.STATE_FILE = state_path
+    if (cluster or {}).get("controller"):
+        from moonperf.deployments.k8s import lifecycle as k8s_lifecycle
+        cluster["_controller"] = k8s_lifecycle.build_controller(cluster)
+        k8s_lifecycle.k8s_settings(cluster)
+        cluster["_deploy"] = "k8s"
+        ctx = {"cluster": cluster, "deploy": "k8s", "dry_run": False,
+               "globals": {}}
+        reap_k8s_namespaces(ctx)
+        deploy_for(cluster).cleanup_on_stop(ctx)
+        reap_state_entries(ctx)
+        return
+    cluster["_deploy"] = "ssh"
+    reap_state_entries({"cluster": cluster, "deploy": "ssh",
+                        "dry_run": False})

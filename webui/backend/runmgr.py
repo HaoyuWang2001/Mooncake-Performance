@@ -642,7 +642,7 @@ class RunManager(object):
         多节点 SSH 需数秒，不阻塞停止响应。"""
         def worker():
             try:
-                import benchmark as bm  # lazy: heavy module
+                from moonperf.execution import cleanup as _cleanup
                 base_state = run.state_path or os.path.join(ROOT, ".state")
                 cluster_specs = [("configs/cluster.json", base_state)]
                 try:
@@ -664,23 +664,17 @@ class RunManager(object):
                     if not cluster_path or cluster_path in seen_paths:
                         continue
                     seen_paths.add(cluster_path)
-                    bm.STATE_FILE = state_path
                     full = os.path.join(ROOT, cluster_path)
                     if not os.path.isfile(full):
                         continue
                     with open(full, "r", encoding="utf-8") as f:
                         cluster = json.load(f)
-                    if cluster.get("controller"):
-                        cluster["_controller"] = bm.build_controller(cluster)
-                        try:
-                            bm.k8s_settings(cluster)
-                            bm.reap_k8s_namespaces(cluster)
-                            bm.cleanup_k8s_namespace(cluster, dry_run=False)
-                        except Exception as exc:
-                            sys.stderr.write(
-                                "[webui] k8s cleanup for {} ({}): {}\n".format(
-                                    run.id, cluster_path, exc))
-                    bm.reap_state_entries(cluster)
+                    try:
+                        _cleanup.reap_stopped_run(cluster, state_path)
+                    except Exception as exc:
+                        sys.stderr.write(
+                            "[webui] cleanup for {} ({}): {}\n".format(
+                                run.id, cluster_path, exc))
             except Exception as exc:
                 sys.stderr.write("[webui] remote cleanup for {}: {}\n".format(
                     run.id, exc))

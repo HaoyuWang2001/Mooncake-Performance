@@ -9,6 +9,11 @@ import tempfile
 
 import benchmark as bm
 
+from moonperf.core import paths as _core_paths
+from moonperf.engines import base as _engine_base
+from moonperf.engines.kvtest import plan as _kvtest_engine_plan
+from moonperf.scenarios import base as _scenario_base
+
 from .. import runmgr
 from ..common import (ApiError, atomic_write, jpath, read_json_body,
                       real_under)
@@ -29,15 +34,38 @@ def _deep_merge(base, overlay):
 
 # ------------------------------------------------------------- 校验（复用编排器）
 
+def _pipeline_plan(cfg, node_count=1):
+    return _scenario_base.plan("pipeline", cfg, node_count)
+
+
+def _kvtest_plan(cfg, node_count=1):
+    base_cfg = dict(cfg)
+    base_cfg.pop("client", None)
+    plan = _pipeline_plan(base_cfg, node_count)
+    if cfg.get("scenario") == "basic":
+        role = _scenario_base.get("basic").single_role(cfg)
+        return _kvtest_engine_plan.single_role_plan(cfg, plan, role)
+    return _kvtest_engine_plan.adapt_plan(cfg, plan, node_count)
+
+
+def _basic_k8s_numa_node(cfg):
+    node = cfg.get("k8s_numa_node")
+    if node is None:
+        return None
+    if isinstance(node, bool) or not isinstance(node, int) or node < 0:
+        raise RuntimeError("k8s_numa_node must be a non-negative integer")
+    return node
+
+
 def _inheritance_chain(path):
     """-> (root marker, [configs 根 -> 文件所在目录])；外部路径 -> (None, [])。"""
     rp = os.path.realpath(path)
-    root = os.path.realpath(bm.CONFIGS_DIR)
+    root = os.path.realpath(_core_paths.CONFIGS_DIR)
     if not (rp == root or rp.startswith(root + os.sep)):
         return None, []
     rel = os.path.relpath(os.path.dirname(rp), root)
     first = rel.split(os.sep)[0]
-    if first not in bm.engine_base.ENGINE_NAMES:
+    if first not in _engine_base.ENGINE_NAMES:
         return None, []
     chain = [root]
     if rel != ".":
@@ -75,7 +103,7 @@ def validate_config_content(path, content):
     _deep_merge(merged, cfg)
     engine = merged.get("engine")
     try:
-        engine = bm.engine_base.resolve_engine(None, engine)
+        engine = _engine_base.resolve_engine(None, engine)
         if "engines" in merged:
             raise RuntimeError(
                 "engines.<engine> is retired: put keys at the top level and "
@@ -85,8 +113,8 @@ def validate_config_content(path, content):
             raise RuntimeError(
                 "scenario must be basic|pipeline (got {!r})".format(scenario))
         parts = os.path.relpath(os.path.realpath(os.path.dirname(path)),
-                                os.path.realpath(bm.CONFIGS_DIR)).split(os.sep)
-        if parts and parts[0] in bm.engine_base.ENGINE_NAMES and parts[0] != engine:
+                                os.path.realpath(_core_paths.CONFIGS_DIR)).split(os.sep)
+        if parts and parts[0] in _engine_base.ENGINE_NAMES and parts[0] != engine:
             raise RuntimeError(
                 "config path pins engine={} but effective engine is {}".format(
                     parts[0], engine))
@@ -100,7 +128,7 @@ def validate_config_content(path, content):
         errors.append(str(exc))
         engine, scenario = None, None
     try:
-        bm.data_size_list(merged)
+        _scenario_base.data_size_list(merged)
     except (RuntimeError, KeyError) as exc:
         errors.append(str(exc))
     if scenario == "basic":
@@ -109,17 +137,17 @@ def validate_config_content(path, content):
             errors.append("params must be a non-empty array of "
                           "{num_clients, num_threads} objects")
         try:
-            bm.basic_k8s_numa_node(merged)
+            _basic_k8s_numa_node(merged)
         except RuntimeError as exc:
             errors.append(str(exc))
     elif engine == "kvtest":
         try:
-            bm.kvtest_plan(merged, 1)
+            _kvtest_plan(merged, 1)
         except (RuntimeError, KeyError, ValueError) as exc:
             errors.append("kvtest plan invalid: {}".format(exc))
     elif engine == "python":
         try:
-            bm.pipeline_plan(merged, 1)
+            _pipeline_plan(merged, 1)
         except (RuntimeError, KeyError, ValueError) as exc:
             errors.append("pipeline plan invalid: {}".format(exc))
     if merged.get("protocol") not in (None, "tcp", "rdma", "ub"):
@@ -184,11 +212,11 @@ def api_configs(handler, query):
     config tree for EVERY non-underscore subdirectory of configs/."""
     out = {"general": [], "categories": {}, "cluster_candidates": [],
            "global_candidates": [], "profile_candidates": []}
-    if not os.path.isdir(bm.CONFIGS_DIR):
+    if not os.path.isdir(_core_paths.CONFIGS_DIR):
         return out
     general_dirs = ["", "_ssh", "_k8s"]
     for sub in general_dirs:
-        dpath = os.path.join(bm.CONFIGS_DIR, sub)
+        dpath = os.path.join(_core_paths.CONFIGS_DIR, sub)
         if not os.path.isdir(dpath):
             continue
         prefix = ("configs/" + sub) if sub else "configs"
@@ -197,8 +225,8 @@ def api_configs(handler, query):
             if os.path.isfile(fp) and f.endswith(".json") \
                     and not f.endswith(".example.json"):
                 out["general"].append(prefix.rstrip("/") + "/" + f)
-    for name in sorted(os.listdir(bm.CONFIGS_DIR)):
-        dpath = os.path.join(bm.CONFIGS_DIR, name)
+    for name in sorted(os.listdir(_core_paths.CONFIGS_DIR)):
+        dpath = os.path.join(_core_paths.CONFIGS_DIR, name)
         if not os.path.isdir(dpath) or name.startswith("_") or name.startswith("."):
             continue
         tree = _config_tree(dpath, "configs/" + name + "/")
