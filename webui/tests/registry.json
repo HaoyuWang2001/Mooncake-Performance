@@ -8156,6 +8156,26 @@
     "test_store_capacity_single_sources"
    ],
    "e2e": []
+  },
+  {
+   "id": "E-491",
+   "module": "benchmark",
+   "desc": "D 层收集：partial→reduced finalize（幂等/early_stop/缺轴容错）、本地补算 stats/trace、日志元信息推导、Collector 委托",
+   "req": "",
+   "unit": [
+    "test_finalize_stage_writes_reduced",
+    "test_finalize_stage_idempotent",
+    "test_finalize_stage_early_stop",
+    "test_finalize_stage_missing_axes_keeps_meta",
+    "test_collect_local_stats_recomputes",
+    "test_collect_local_stats_keeps_pulled",
+    "test_collect_local_traces_from_glog",
+    "test_is_client_log_filters_stage_logs",
+    "test_derive_log_meta_role_size_node",
+    "test_data_warmup_cutoff_min",
+    "test_collector_delegates"
+   ],
+   "e2e": []
   }
  ]
 }
