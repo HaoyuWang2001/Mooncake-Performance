@@ -1,29 +1,91 @@
-"""E 层 · 报表：接口定义（空实现）。只读 reduced.json。
+"""E 层 · 报表：接口与真实实现（委托 _impl 的纯函数）。
 
 约束：全部输入来自参数（不读 env / 时钟 / 模块全局）；相同参数 → 相同返回；
 副作用只落在参数指定的输出路径上。
+
+``--rebuild-report``（rebuild 家族）属 E2 批：本批显式抛错，避免静默成功。
 """
+import glob
+import os
+
+from utils import log
+
+from moonperf.report import _impl
 
 
 class Reporter:
+    def __init__(self):
+        # 渲染累加器（overview 输入）：一次运行一个 Reporter 实例
+        _impl._REPORT_ACC[:] = []
+
     def write_workload_report(self, ctx, workload, log_dir,
                               cluster_snapshot, store_nodes, *, early=False):
-        """为一个 workload 出 <cfg>.csv 与 report.html / data.js / meta.json；
-        返回 CSV 行（供整次运行的 detail CSV 汇总）。
-
-        early=True：失败/停机的部分报表——已拉回多少数据出多少（early_stop）。
-        """
-        ...
+        """单个 workload：effective cfg 归档 → 报表（reduce+render）→ CSV。"""
+        cfg = (workload or {}).get("workload", {}).get("cfg") or {}
+        flags = _impl.Flags(ctx.get("flags") or {})
+        ts = ctx.get("ts") or ""
+        ts_dir = ctx.get("ts_dir")
+        _impl._persist_effective_cfg(cfg, log_dir)
+        engine = cfg.get("engine")
+        scenario = cfg.get("scenario")
+        if engine == "kvtest":
+            _impl._kvtest_generate_reports(
+                cfg, log_dir, flags, early_stop=early)
+            rows = _impl.write_scenario_csv(
+                log_dir, cfg, ts, cfg.get("__cfg_path__") or "",
+                cluster_snapshot, store_nodes, result_dir=ts_dir)
+        elif scenario == "pipeline":
+            _impl._generate_reports(
+                cfg, log_dir, flags, early_stop=early, mode="pipeline")
+            rows = _impl.write_scenario_csv(
+                log_dir, cfg, ts, cfg.get("__cfg_path__") or "",
+                cluster_snapshot, store_nodes, result_dir=ts_dir)
+        else:
+            rows = _impl.write_scenario_csv(
+                log_dir, cfg, ts, cfg.get("__cfg_path__") or "",
+                cluster_snapshot, store_nodes, result_dir=ts_dir)
+            _impl._generate_reports(
+                cfg, log_dir, flags, early_stop=early, mode="basic")
+        return rows
 
     def write_run_report(self, ctx, outcomes):
-        """为整次运行出 benchmark_detail.csv 与 overview.html；按 --png 画图。"""
-        ...
+        """整次运行：benchmark_detail.csv + overview（+ 按 --png 画图）。"""
+        all_rows, categories = [], set()
+        for outcome in outcomes:
+            rows = outcome.rows or []
+            if not rows:
+                continue
+            scenario = (rows[0].get("scenario")
+                        or (outcome.workload or {}).get("workload", {})
+                        .get("cfg", {}).get("scenario") or "")
+            categories.add(scenario)
+            if scenario == "pipeline":
+                all_rows.extend(
+                    [r for r in rows if r.get("instance") == "TOTAL"])
+            else:
+                all_rows.extend(rows)
+        _impl._write_detail_csv(ctx["ts_dir"], categories, all_rows)
+
+        flags = _impl.Flags(ctx.get("flags") or {})
+        if not getattr(flags, "no_report", False):
+            _impl._render_run_overview(ctx["ts_dir"], ctx.get("deploy") or "")
+        if getattr(flags, "png", False):
+            log_dir = os.path.join(ctx["ts_dir"], "logs")
+            has_logs = bool(glob.glob(os.path.join(
+                log_dir, "**", "*.log"), recursive=True))
+            has_samples = bool(glob.glob(os.path.join(
+                log_dir, "**", "*.samples.csv"), recursive=True))
+            if has_logs or has_samples:
+                _impl._run_legacy_plots(log_dir)
 
     def cleanup_intermediates(self, ctx, failed):
-        """报表验证后清理成功 workload 的中间产物；失败者保留，
-        report/ 与 profiling/ 永远保留。"""
-        ...
+        """报表验证后清理成功 workload 的中间产物；失败者保留。"""
+        _impl._cleanup_run_intermediates(
+            ctx["ts_dir"], list(failed or []),
+            _impl.Flags(ctx.get("flags") or {}))
 
     def rebuild(self, ts, run_specs):
-        """--rebuild-report：从一次已有运行的本地产物重建全部报表与 CSV；返回退出码。"""
-        ...
+        """--rebuild-report：rebuild 家族属 E2 批（显式失败，不静默）。"""
+        raise RuntimeError(
+            "--rebuild-report 的 rebuild 家族尚未下沉（E2 批）；"
+            "本批只覆盖运行主链报表")

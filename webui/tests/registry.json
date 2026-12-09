@@ -8176,6 +8176,27 @@
     "test_collector_delegates"
    ],
    "e2e": []
+  },
+  {
+   "id": "E-492",
+   "module": "benchmark",
+   "desc": "E 层报表：workload 报表编排（cfg 归档/CSV/渲染次序）、run 级 detail CSV + overview + PNG 门槛、中间产物清理、flags 视图、rebuild 显式失败",
+   "req": "",
+   "unit": [
+    "test_flags_view",
+    "test_reporter_resets_render_acc",
+    "test_write_workload_report_kvtest_order",
+    "test_write_workload_report_pipeline_reduces_before_csv",
+    "test_write_workload_report_basic_csv_before_render",
+    "test_persist_effective_cfg_strips_private",
+    "test_write_detail_csv_header_basic",
+    "test_write_run_report_keeps_total_rows",
+    "test_write_run_report_png_requires_local_artifacts",
+    "test_cleanup_intermediates_delegates",
+    "test_rebuild_explicit_failure",
+    "test_write_scenario_csv_pipeline_requires_reduced"
+   ],
+   "e2e": []
   }
  ]
 }

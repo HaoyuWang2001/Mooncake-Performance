@@ -174,44 +174,45 @@ def collect_local_traces(log_dir):
     return sorted(set(traces))
 
 
+def finalize_partial(partial_path, log_dir, *, early_stop=False):
+    """单个 partial.json.gz → reduced.json（幂等）；返回 reduced 路径。"""
+    report = _script("report", "report.py")
+    unit_dir = os.path.dirname(partial_path)
+    red = os.path.join(unit_dir, "reduced.json")
+    if os.path.isfile(red):
+        return red
+    with gzip.open(partial_path, "rb") as f:
+        data = json.loads(f.read().decode("utf-8"))
+    meta = _canonical_meta(report, data.get("meta") or {}, unit_dir)
+    data["meta"] = meta
+    if early_stop:
+        meta["early_stop"] = True
+    monitors = report.reduce_monitors(
+        log_dir, t0=meta.get("ts_from"), t1=meta.get("ts_to"),
+        warmup_cutoff=data_warmup_cutoff(data))
+    sites = report.reduce_monitor_sites(log_dir)
+    data = report.finalize_digests(
+        data, monitors, sites, partial_bytes=os.path.getsize(partial_path))
+    tmp = red + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(data, f, ensure_ascii=False, separators=(",", ":"))
+    os.replace(tmp, red)
+    log("[collect] finalize {} (digest tails merged, logsite built)"
+        .format(os.path.basename(unit_dir)))
+    return red
+
+
 def finalize_stage(log_dir, *, early_stop=False):
     """report/<unit>/partial.json.gz → reduced.json（幂等）。
 
     digest 尾部合并、监控注入、logsite 建表全部经 scripts/report.py；
     已存在的 reduced.json 原样保留。返回 reduced 路径列表。
     """
-    return _finalize_partial_units(log_dir, early_stop=early_stop)
-
-
-def _finalize_partial_units(log_dir, *, early_stop=False):
-    report = _script("report", "report.py")
     written = []
     pattern = os.path.join(log_dir, "report", "*", "partial.json.gz")
     for partial in sorted(_glob(pattern)):
-        unit_dir = os.path.dirname(partial)
-        red = os.path.join(unit_dir, "reduced.json")
-        if os.path.isfile(red):
-            written.append(red)
-            continue
-        with gzip.open(partial, "rb") as f:
-            data = json.loads(f.read().decode("utf-8"))
-        meta = _canonical_meta(report, data.get("meta") or {}, unit_dir)
-        data["meta"] = meta
-        if early_stop:
-            meta["early_stop"] = True
-        monitors = report.reduce_monitors(
-            log_dir, t0=meta.get("ts_from"), t1=meta.get("ts_to"),
-            warmup_cutoff=data_warmup_cutoff(data))
-        sites = report.reduce_monitor_sites(log_dir)
-        data = report.finalize_digests(
-            data, monitors, sites, partial_bytes=os.path.getsize(partial))
-        tmp = red + ".tmp"
-        with open(tmp, "w", encoding="utf-8") as f:
-            json.dump(data, f, ensure_ascii=False, separators=(",", ":"))
-        os.replace(tmp, red)
-        log("[collect] finalize {} (digest tails merged, logsite built)"
-            .format(os.path.basename(unit_dir)))
-        written.append(red)
+        written.append(finalize_partial(partial, log_dir,
+                                        early_stop=early_stop))
     return written
 
 
