@@ -1,5 +1,8 @@
-"""C 层输入夹具：记录式假三轴 + workload/ctx 工厂（模板契约用）。"""
-from moonperf.execution.deploy import Deploy
+"""C 层输入夹具：记录式假三轴 + 假部署端口 + workload/ctx 工厂。"""
+from moonperf.execution import cleanup as cleanup_ops
+from moonperf.execution import deploy as deploy_module
+from moonperf.execution import remove_keys as remove_keys_module
+from moonperf.execution.deploy import Deploy, K8sDeploy, SshDeploy
 from moonperf.execution.engine import Engine
 from moonperf.execution.runner import Runner
 from moonperf.execution.scenario import Scenario
@@ -7,6 +10,47 @@ from moonperf.execution.scenario import Scenario
 
 class FakeStop(RuntimeError):
     """模板契约测试用的停止异常（真实由 B 的 ctx["stop_exception"] 注入）。"""
+
+
+class FakePort:
+    """Deployment 端口的记录式假实现（exec 返回值可编程）。"""
+
+    def __init__(self):
+        self.events = []
+        self.calls = []
+        self.exec_result = ""
+
+    def prepare_run(self, cluster, *, ts, dry_run=False):
+        self.events.append("prepare_run")
+        self.calls.append(("prepare_run", ts, dry_run))
+
+    def ensure_workers(self, cluster, plan, *, ts, cfg_name):
+        self.events.append("ensure_workers")
+        self.calls.append(("ensure_workers", cfg_name))
+
+    def wait_ready(self, cluster, plan, *, timeout_s):
+        self.events.append("wait_ready")
+        self.calls.append(("wait_ready", timeout_s))
+
+    def ship_payloads(self, cluster, files, remote_dir, *, ts, cfg_name,
+                      scenario_params=None, cluster_session=None):
+        self.events.append("ship_payloads")
+        self.calls.append(("ship_payloads", list(files), remote_dir))
+
+    def exec(self, target, cmd, *, dry_run=False):
+        self.events.append("exec")
+        self.calls.append(("exec", target, cmd, dry_run))
+        return self.exec_result
+
+    def pull(self, target, remote_glob, local_dir):
+        self.events.append("pull")
+        self.calls.append(("pull", target, remote_glob, local_dir))
+        return [local_dir]
+
+    def teardown(self, cluster, *, trigger, targets=None, dry_run=False,
+                 globals_cfg=None):
+        self.events.append("teardown:" + trigger)
+        self.calls.append(("teardown", trigger, globals_cfg))
 
 
 class RecordingScenario(Scenario):
@@ -90,11 +134,22 @@ def make_workload(name="w1"):
                          "path": "configs/x/" + name + ".json", "cfg": {}}}
 
 
+def make_cluster(deploy="ssh", controller=None):
+    cluster = {"_deploy": deploy,
+               "nodes": {"n1": {"ip": "10.0.0.1"}}}
+    if controller is not None:
+        cluster["_controller"] = controller
+    return cluster
+
+
 def make_ctx(**over):
     ctx = {
         "ts": "t", "ts_dir": "/tmp/res", "deploy": "ssh", "dry_run": False,
         "flags": {"pull_raw_logs": False, "png": False},
         "stop_exception": FakeStop,
+        "cluster": make_cluster(),
+        "globals": {},
+        "check_stop": lambda: None,
     }
     ctx.update(over)
     return ctx

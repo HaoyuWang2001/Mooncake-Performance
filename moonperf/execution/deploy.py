@@ -1,81 +1,119 @@
-"""C 层 · 部署轴（接口定义，空实现）。
+"""C 层 · 部署轴：传输通道与资源生命周期的真实实现。
 
-部署决定"在哪里、以什么方式执行"：传输通道与资源生命周期。
-不出现引擎实现或场景逻辑的概念——计划数据一律经参数传入。
+组成：
+- 既有 Deployment 端口（deployments/{ssh,k8s}）承载 run 级生命周期与
+  分发/执行/回拉（过渡实现，工作单元的物化逻辑随 C3 收口）；
+- remove-keys 门控（remove_keys.py）、残留 reap 与 run 级工作单元删除
+  （cleanup.py）在本层新实现。
+
+约束：不出现引擎实现或场景逻辑——计划数据一律来自参数。
 """
+from utils import log
+
+from moonperf.deployments.base import deployment_for
+from moonperf.execution import cleanup, remove_keys
+
+
+def _plan_name(plan):
+    return (plan or {}).get("name") or ""
 
 
 class Deploy:
+    name = ""
+
+    def _port(self, ctx):
+        return deployment_for(ctx["cluster"])
+
     # ---- workload 级机械动作 ----
     def create_workers(self, ctx, plan):
-        """按计划创建工作单元并等就绪：k8s 建 ConfigMap/pod/Deployment；
-        ssh 的节点本身即工作单元（空操作）。"""
-        ...
+        port = self._port(ctx)
+        port.ensure_workers(ctx["cluster"], plan, ts=ctx["ts"],
+                            cfg_name=_plan_name(plan))
+        port.wait_ready(ctx["cluster"], plan, timeout_s=300)
 
     def upload_files(self, ctx, plan, files):
-        """把文件清单传到各工作单元（脚本 / 实例配置 / 二进制）。"""
-        ...
+        port = self._port(ctx)
+        port.ship_payloads(
+            ctx["cluster"], list(files), (plan or {}).get("remote_dir", ""),
+            ts=ctx["ts"], cfg_name=_plan_name(plan),
+            scenario_params=(plan or {}).get("scenario_params"),
+            cluster_session=(plan or {}).get("cluster_session"))
 
     def exec(self, ctx, worker, command, **kwargs):
-        """在工作单元上执行命令（ssh exec / kubectl exec）。
-        worker = 计划中的工作单元标识；kwargs 透传进度/心跳/期望时长。"""
-        ...
+        return self._port(ctx).exec(worker, command, dry_run=ctx["dry_run"])
 
-    def http(self, ctx, worker, path, *, timeout=5):
-        """向工作单元上的受管进程发 HTTP 控制/查询（节点 IP / pod IP）。"""
-        ...
+    def http(self, ctx, worker, port, path, *, timeout=5, method="POST"):
+        """在目标节点/pod 内 loopback curl 受管进程的 HTTP 端点。
+
+        orchestrator 不能假设可直达 pod IP / fabric 网络；legacy 同款做法是
+        在传输通道内部 curl 127.0.0.1。返回 True 仅当 HTTP 200。
+        """
+        cmd = ("curl -s --noproxy '*' --connect-timeout 2 --max-time {} "
+               "-X {} -o /dev/null -w '%{{http_code}}' "
+               "http://127.0.0.1:{}{}").format(timeout, method, port, path)
+        out = self._port(ctx).exec(worker, cmd, dry_run=ctx["dry_run"])
+        return str(out).strip() == "200"
 
     def pull_files(self, ctx, plan, pattern, to, *, worker=None):
-        """按 glob 回拉文件到本地目录（ssh scp / kubectl cp）；
-        worker=None 表示计划内全部工作单元。"""
-        ...
+        if ctx["dry_run"]:
+            log("[dry-run] would pull {} -> {}".format(pattern, to))
+            return []
+        port = self._port(ctx)
+        workers = [worker] if worker else list((plan or {}).get("workers") or [])
+        pulled = []
+        for w in workers:
+            pulled.extend(port.pull(w, pattern, to) or [])
+        return pulled
 
     def remove_keys(self, ctx, workload, scope, target=None):
-        """清 store key（脚本 + 通道的机械动作）。
-
-        scope 是调用点语义，deploy 内部映射到实际 key 范围与时机：
-          "pre-run"    本 workload 起跑前（全量）
-          "run"        某一测量窗口前（全量，防残留）
-          "config-end" 本 workload 收尾（只清本 config 写入的 key 前缀）
-          "full"       整次运行收尾（全量；预检发现 store 已空则跳过）。
-        返回是否真的执行（预检跳过 → False，供收尾的条件回拉判断）。
-        """
-        ...
+        """scope ∈ {pre-run, run, config-end, full}；返回是否真的执行。"""
+        return remove_keys.run(self._port(ctx), ctx, workload, scope,
+                               target or {})
 
     def cleanup_workers(self, ctx, plan):
-        """本 workload 的进程级幂等收尾：杀残余进程、停监视器、
-        清远端临时目录。不删工作单元本身（pod 删除归 run 级）。"""
-        ...
+        """进程级幂等收尾：杀本 workload 在 .state 台账里的残留进程。"""
+        cleanup.reap_state_entries(ctx, cfg_name=_plan_name(plan) or None)
 
     # ---- run 级机械动作（B 的 lifecycle / prerun 调用）----
     def prepare_environment(self, ctx):
-        """准备本次运行的部署环境：k8s 建命名空间/工作区；ssh 空操作。"""
-        ...
+        self._port(ctx).prepare_run(ctx["cluster"], ts=ctx["ts"],
+                                    dry_run=ctx["dry_run"])
 
     def cleanup_leftovers(self, ctx):
-        """清理上次运行的残留：.state 台账 reap、k8s 残留命名空间。"""
-        ...
+        """上次运行残留：k8s 命名空间 + .state 台账（幂等）。"""
+        if (ctx.get("cluster") or {}).get("_controller") is not None:
+            cleanup.reap_k8s_namespaces(ctx)
+        cleanup.reap_state_entries(ctx)
 
     def cleanup_on_exit(self, ctx):
-        """正常结束：拆除部署环境（k8s 删命名空间与工作区）。"""
-        ...
+        self._port(ctx).teardown(ctx["cluster"], trigger="exit",
+                                 dry_run=ctx["dry_run"])
 
     def cleanup_on_stop(self, ctx):
-        """被停止：杀本次启动的远端进程、删 k8s 命名空间。"""
-        ...
+        self._port(ctx).teardown(ctx["cluster"], trigger="stop",
+                                 dry_run=ctx["dry_run"])
 
     def cleanup_cluster(self, ctx):
-        """--clean-up：删除集群每个节点上的整个测试目录。"""
-        ...
+        self._port(ctx).teardown(ctx["cluster"], trigger="cleanup",
+                                 dry_run=ctx["dry_run"],
+                                 globals_cfg=ctx.get("globals"))
 
     def cleanup_run_workers(self, ctx):
-        """run 级工作单元删除：本 run 建过的全部 pod/Deployment/ConfigMap。"""
-        ...
+        """方案甲：run 收尾统一删除本 run 建过的 pod/Deployment/ConfigMap。"""
+        cleanup.delete_run_workers(ctx)
 
 
 class SshDeploy(Deploy):
     """直连节点（ssh/scp）。"""
 
+    name = "ssh"
+
 
 class K8sDeploy(Deploy):
     """k8s（kubectl / pod / 命名空间）。"""
+
+    name = "k8s"
+
+    def cleanup_workers(self, ctx, plan):
+        """k8s 进程随 pod 生命周期；工作单元统一在 run 级删除（方案甲）。"""
+        return None

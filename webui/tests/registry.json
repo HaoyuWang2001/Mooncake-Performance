@@ -8035,6 +8035,29 @@
     "test_execution_axis_purity"
    ],
    "e2e": []
+  },
+  {
+   "id": "E-485",
+   "module": "benchmark",
+   "desc": "C 层部署轴：端口挂接、HTTP loopback 寻址、清库门控（预检跳过/full 释放）、回拉、收尾删除与台账 reap",
+   "req": "",
+   "unit": [
+    "test_prepare_environment_maps_port",
+    "test_teardown_triggers",
+    "test_create_workers_and_upload",
+    "test_exec_passes_dry_run",
+    "test_http_loopback",
+    "test_pull_files_all_or_one",
+    "test_pull_files_skips_in_dry_run",
+    "test_remove_keys_config_end_scope",
+    "test_remove_keys_precheck_skip",
+    "test_cleanup_leftovers_k8s",
+    "test_cleanup_workers_ssh_reaps_cfg",
+    "test_cleanup_workers_k8s_noop",
+    "test_delete_run_workers",
+    "test_reap_filters_cfg_and_marks"
+   ],
+   "e2e": []
   }
  ]
 }
