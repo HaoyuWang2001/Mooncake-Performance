@@ -48,6 +48,38 @@ def k8s_settings(cluster):
     k8s.setdefault("host_log_root", "/var/lib/mooncake-bench")
     return k8s
 
+
+def enrich_k8s_nodes(cluster):
+    """Merge cluster-level k8s settings (namespace/kubecontext) into every
+    k8s-pod node (_ns/_ctx), so the transports need no cluster arg."""
+    k8s = cluster.get("k8s") or {}
+    ns_default = k8s.get("namespace", "default")
+    ctx_default = k8s.get("kubecontext", "")
+    for node in (cluster.get("nodes") or {}).values():
+        if node.get("kind") == "k8s-pod":
+            node["_ns"] = node.get("namespace") or ns_default
+            node["_ctx"] = node.get("kubecontext") or ctx_default
+
+
+def log_controller_info(controller):
+    """Startup diagnostics: one line of controller identity + env echo."""
+    try:
+        info = _p().controller_diagnose(controller)
+    except Exception as exc:                       # noqa: BLE001
+        _p().log("[WARN] k8s controller info: {}".format(exc))
+        return
+    keep, extra = [], []
+    for ln in (info or "").splitlines():
+        if ln.startswith(("HOME=", "PATH=")):
+            extra.append(ln)
+            continue
+        k, _, v = ln.partition("=")
+        keep.append("{}={}".format(k, v or "<unset>"))
+    _p().log("[k8s] controller: {} | {}".format(
+        _p().controller_desc(controller), " | ".join(keep)))
+    if extra:
+        _p().log_detail("[k8s] controller env: " + " | ".join(extra))
+
 def host_log_dir(cluster, ts):
     """Per-run hostPath directory mounted at the pod's logs/<ts> path."""
     return "{}/{}".format(k8s_settings(cluster)["host_log_root"].rstrip("/"), ts)
