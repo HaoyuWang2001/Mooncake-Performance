@@ -157,9 +157,25 @@ def test_cleanup_intermediates_delegates(monkeypatch):
     assert calls == [("/tmp/res", ["w1"], True)]
 
 
-def test_rebuild_explicit_failure():
-    with pytest.raises(RuntimeError, match="E2"):
-        Reporter().rebuild("20260101-0000", {"specs": []})
+def test_rebuild_delegates_to_engine(monkeypatch):
+    calls = []
+    monkeypatch.setattr(
+        _impl, "_generate_reports",
+        lambda cfg, d, f, early_stop=False, mode="pipeline": calls.append(mode))
+    # rebuild 的委托目标：rebuild 模块是唯一实现
+    from moonperf.report import rebuild as rb
+    monkeypatch.setattr(rb, "rebuild_reports",
+                        lambda ts, flags=None: calls.append(ts) or 0)
+    assert Reporter().rebuild("TS", {"flags": {}}) == 0
+    assert calls == ["TS"]
+
+
+def test_generate_reports_real_path_without_stats(tmp_path):
+    """E1 回归：真实 _generate_report_units 路径（D 别名 + 脚本加载）不炸。"""
+    cfg = {"scenario": "basic", "engine": "python",
+           "__cfg_path__": "w1.json"}
+    assert _impl._generate_reports(
+        cfg, str(tmp_path), _impl.Flags({}), mode="basic") is None
 
 
 def test_write_scenario_csv_pipeline_requires_reduced(tmp_path):

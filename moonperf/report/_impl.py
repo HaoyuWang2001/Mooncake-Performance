@@ -68,6 +68,40 @@ def kvtest_plan(cfg, node_count=1):
     return kvtest_engine_plan.adapt_plan(cfg, plan, node_count)
 
 
+# ---- D 层复用（本地补算 / finalize / 脚本加载）----
+_collect_local_stats = _collect.collect_local_stats
+_collect_local_traces = _collect.collect_local_traces
+_derive_log_meta = _collect.derive_log_meta
+_is_client_log = _collect.is_client_log
+_data_warmup_cutoff = _collect.data_warmup_cutoff
+_hifreq_sample_rate = _collect.hifreq_sample_rate
+
+
+def _logstats_module():
+    return _collect._script("logstats", "logstats.py")
+
+
+def _trace_module():
+    return _collect._script("tracestats", "tracestats.py")
+
+
+def _finalize_partial(partial_path, local_log_dir, early_stop=False):
+    return _collect.finalize_partial(partial_path, local_log_dir,
+                                     early_stop=early_stop)
+
+
+def _kvtest_finalize_stage(local_log_dir, early_stop=False):
+    return _collect.finalize_stage(local_log_dir, early_stop=early_stop)
+
+
+def _kvtest_writer_operation(cfg):
+    return kvtest_config.writer_operation(cfg)
+
+
+def _kvtest_reader_operation(cfg):
+    return kvtest_config.reader_operation(cfg)
+
+
 
 # ---- LATENCY_THRESHOLD_US ----
 LATENCY_THRESHOLD_US = (2000, 5000, 6000, 7000, 8000, 9000, 10000, 20000)

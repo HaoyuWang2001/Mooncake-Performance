@@ -8193,8 +8193,29 @@
     "test_write_run_report_keeps_total_rows",
     "test_write_run_report_png_requires_local_artifacts",
     "test_cleanup_intermediates_delegates",
-    "test_rebuild_explicit_failure",
+    "test_rebuild_delegates_to_engine",
+    "test_generate_reports_real_path_without_stats",
     "test_write_scenario_csv_pipeline_requires_reduced"
+   ],
+   "e2e": []
+  },
+  {
+   "id": "E-493",
+   "module": "benchmark",
+   "desc": "E 层 rebuild（--rebuild-report）：本地重建入口、combined parent 递归、配置来源优先级、运行时键回填、CSV 回读与场景推断",
+   "req": "",
+   "unit": [
+    "test_infer_csv_scenario",
+    "test_read_back_csv_rows",
+    "test_snapshot_cfg_roots_parent_and_child",
+    "test_rebuild_load_cfg_prefers_report_cfg",
+    "test_rebuild_load_cfg_missing",
+    "test_backfill_runtime_keys",
+    "test_backfill_runtime_keys_never_overwrites",
+    "test_rebuild_reports_missing_logs_returns_2",
+    "test_rebuild_reports_delegates_single",
+    "test_combined_parent_recurses",
+    "test_reporter_rebuild_delegates"
    ],
    "e2e": []
   }

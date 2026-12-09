@@ -85,7 +85,7 @@ class Reporter:
             _impl.Flags(ctx.get("flags") or {}))
 
     def rebuild(self, ts, run_specs):
-        """--rebuild-report：rebuild 家族属 E2 批（显式失败，不静默）。"""
-        raise RuntimeError(
-            "--rebuild-report 的 rebuild 家族尚未下沉（E2 批）；"
-            "本批只覆盖运行主链报表")
+        """--rebuild-report：从已有运行的本地产物重建报表与 CSV。"""
+        from moonperf.report import rebuild as _rebuild
+        return _rebuild.rebuild_reports(
+            ts, _impl.Flags((run_specs or {}).get("flags") or {}))
