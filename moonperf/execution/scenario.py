@@ -14,6 +14,10 @@ class Scenario:
           roles          角色表（如 writers / readers），每角色若干逻辑实例
           entries        逻辑实例清单：角色 / 编号 / 节点 / 端口 / 线程等
           windows        扫描表：本次 workload 的测量窗口序列（size × 参数）
+          name           本 workload 名（部署物化用）
+          workers        节点名列表（回拉 / 清库的目标工作单元）
+          remote_dir     远端脚本目录（文件分发用）
+          scenario_params / cluster_session  实例配置派生输入（分发用）
           report_kwargs  报表参数（nodes / qps_target / launch_mode …）
           sweep_target   收尾全量清库坐标（返回时工作单元仍存活）
         """

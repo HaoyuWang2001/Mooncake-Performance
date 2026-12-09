@@ -1,0 +1,188 @@
+#!/usr/bin/env python3
+"""E-485：部署轴真实实现——端口挂接、HTTP 寻址、清库门控、回拉、收尾删除。"""
+import pytest
+
+from layers.c_run import fixtures
+
+pytestmark = pytest.mark.layer
+
+
+@pytest.fixture
+def port(monkeypatch):
+    p = fixtures.FakePort()
+    monkeypatch.setattr(fixtures.deploy_module, "deployment_for",
+                        lambda cluster: p)
+    return p
+
+
+@pytest.fixture(autouse=True)
+def _no_ledger_writes(monkeypatch):
+    """清库/收尾测试不触碰真实 .state 文件。"""
+    monkeypatch.setattr(fixtures.remove_keys_module, "state_remove_cfg",
+                        lambda name: None)
+
+
+def test_prepare_environment_maps_port(port):
+    fixtures.SshDeploy().prepare_environment(fixtures.make_ctx())
+    assert port.events == ["prepare_run"]
+
+
+def test_teardown_triggers(port):
+    d = fixtures.SshDeploy()
+    ctx = fixtures.make_ctx(globals={"remote_dir": "/r"})
+    d.cleanup_on_exit(ctx)
+    d.cleanup_on_stop(ctx)
+    d.cleanup_cluster(ctx)
+    assert port.events == ["teardown:exit", "teardown:stop", "teardown:cleanup"]
+    assert port.calls[-1] == ("teardown", "cleanup", {"remote_dir": "/r"})
+
+
+def test_create_workers_and_upload(port):
+    plan = {"name": "put", "remote_dir": "/r/scripts", "workers": ["n1"]}
+    d = fixtures.SshDeploy()
+    ctx = fixtures.make_ctx()
+    d.create_workers(ctx, plan)
+    d.upload_files(ctx, plan, ["a.sh"])
+    assert port.events == ["ensure_workers", "wait_ready", "ship_payloads"]
+    assert port.calls[0] == ("ensure_workers", "put")
+    assert port.calls[-1] == ("ship_payloads", ["a.sh"], "/r/scripts")
+
+
+def test_exec_passes_dry_run(port):
+    fixtures.SshDeploy().exec(
+        fixtures.make_ctx(dry_run=True), "n1", "echo hi")
+    assert port.calls[0] == ("exec", "n1", "echo hi", True)
+
+
+def test_http_loopback(port):
+    d = fixtures.SshDeploy()
+    ctx = fixtures.make_ctx()
+    port.exec_result = "200"
+    assert d.http(ctx, "n1", 9101, "/start") is True
+    cmd = port.calls[0][2]
+    assert "127.0.0.1:9101/start" in cmd
+    assert "-X POST" in cmd
+    port.exec_result = "000"
+    assert d.http(ctx, "n1", 9101, "/start") is False
+
+
+def test_pull_files_all_or_one(port):
+    d = fixtures.SshDeploy()
+    ctx = fixtures.make_ctx()
+    plan = {"workers": ["n1", "n2"]}
+    assert d.pull_files(ctx, plan, "*.log", "/tmp/logs") == \
+        ["/tmp/logs", "/tmp/logs"]
+    assert [c[1] for c in port.calls] == ["n1", "n2"]
+    d.pull_files(ctx, plan, "*.log", "/tmp/logs", worker="n2")
+    assert port.calls[-1][1] == "n2"
+
+
+def test_pull_files_skips_in_dry_run(port):
+    assert fixtures.SshDeploy().pull_files(
+        fixtures.make_ctx(dry_run=True), {"workers": ["n1"]},
+        "*.log", "/tmp/x") == []
+    assert port.calls == []
+
+
+def test_remove_keys_config_end_scope(port):
+    d = fixtures.SshDeploy()
+    ctx = fixtures.make_ctx()
+    target = {"worker": "n1", "runner": "/r/run_benchmark_basic.sh",
+              "log_dir": "/r/logs/put", "log_name": "put.remove-keys-end"}
+    assert d.remove_keys(ctx, fixtures.make_workload("put"),
+                         "config-end", target) is True
+    cmd = port.calls[0][2]
+    assert "bash /r/run_benchmark_basic.sh remove-keys" in cmd
+    assert "/r/logs/put/put.remove-keys-end.remove-keys.log" in cmd
+    assert "--scope key-prefix" in cmd
+
+
+def test_remove_keys_precheck_skip(port, monkeypatch):
+    monkeypatch.setattr(fixtures.remove_keys_module, "_remove_skip_when_clean",
+                        lambda g: True)
+    monkeypatch.setattr(
+        fixtures.remove_keys_module, "_store_usage_snapshot",
+        lambda c, g: {"allocated": 0, "total": 1, "pct": 0.0,
+                      "seg_alloc": [], "seg_cap": []})
+    assert fixtures.SshDeploy().remove_keys(
+        fixtures.make_ctx(), fixtures.make_workload("w1"), "pre-run",
+        {"worker": "n1", "runner": "r", "log_dir": "d"}) is False
+    assert port.events == []                     # 阶段未执行
+
+
+def test_cleanup_leftovers_k8s(monkeypatch):
+    events = []
+    monkeypatch.setattr(fixtures.cleanup_ops, "reap_k8s_namespaces",
+                        lambda ctx: events.append("ns"))
+    monkeypatch.setattr(fixtures.cleanup_ops, "reap_state_entries",
+                        lambda ctx, cfg_name=None: events.append("procs"))
+    ctx = fixtures.make_ctx(
+        cluster=fixtures.make_cluster(controller={"ip": "1.1.1.1"}))
+    fixtures.K8sDeploy().cleanup_leftovers(ctx)
+    assert events == ["ns", "procs"]
+
+
+def test_cleanup_workers_ssh_reaps_cfg(monkeypatch):
+    seen = []
+    monkeypatch.setattr(fixtures.cleanup_ops, "reap_state_entries",
+                        lambda ctx, cfg_name=None: seen.append(cfg_name))
+    fixtures.SshDeploy().cleanup_workers(fixtures.make_ctx(), {"name": "put"})
+    assert seen == ["put"]
+
+
+def test_cleanup_workers_k8s_noop(port):
+    assert fixtures.K8sDeploy().cleanup_workers(
+        fixtures.make_ctx(), {"name": "put"}) is None
+    assert port.events == []
+
+
+def test_delete_run_workers(monkeypatch):
+    calls = []
+    monkeypatch.setattr(
+        fixtures.cleanup_ops, "controller_run",
+        lambda c, args, check=False: calls.append(args) or ("", 0))
+    cluster = {
+        "_deploy": "k8s", "_controller": {"ip": "1.1.1.1"},
+        "k8s": {"namespace": "bench", "image": "img",
+                "controller_workspace": "/work", "pod_workspace": "/pod"},
+        "nodes": {
+            "pod-a": {"kind": "k8s-pod", "_pod": "pod-a",
+                      "_run_label": "run-x"},
+            "node-b": {"ip": "10.0.0.2"},
+        },
+        "_k8s_deployments": ["dep-w"],
+    }
+    fixtures.cleanup_ops.delete_run_workers(
+        fixtures.make_ctx(cluster=cluster))
+    blob = " | ".join(" ".join(a) for a in calls)
+    assert "delete deployment dep-w" in blob
+    assert "delete pod pod-a" in blob
+    assert "delete configmap" in blob
+    assert "pod-a" not in cluster["nodes"]
+    assert "node-b" in cluster["nodes"]
+
+
+def test_reap_filters_cfg_and_marks(monkeypatch):
+    ledger = [
+        {"cfg": "put", "ip": "10.0.0.1", "pid": 101, "node": "n1",
+         "marker": "mooncake_benchmark_client"},
+        {"cfg": "get", "ip": "10.0.0.9", "pid": 202, "node": "n2"},
+    ]
+    writes = []
+    monkeypatch.setattr(fixtures.cleanup_ops, "state_load",
+                        lambda: list(ledger))
+    monkeypatch.setattr(fixtures.cleanup_ops, "state_write",
+                        lambda entries: writes.append(list(entries)))
+
+    def fake_ssh(ip, node, cmd, quiet=False):
+        if "kill -0" in cmd:
+            return "ALIVE"
+        if "grep -cF" in cmd:
+            return "1"
+        return ""
+
+    monkeypatch.setattr(fixtures.cleanup_ops, "ssh_check_output", fake_ssh)
+    monkeypatch.setattr(fixtures.cleanup_ops.time, "sleep", lambda s: None)
+    fixtures.cleanup_ops.reap_state_entries(
+        fixtures.make_ctx(), cfg_name="put")
+    assert writes == [[ledger[1]]]               # 只处理 put，get 行保留
