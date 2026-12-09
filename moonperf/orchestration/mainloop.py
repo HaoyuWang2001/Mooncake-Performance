@@ -59,6 +59,7 @@ def _assemble(ctx):
     ctx["collector"] = Collector()
     ctx["reporter"] = Reporter()
     ctx["check_stop"] = lifecycle.check_stop
+    ctx["stop_exception"] = lifecycle.StopRequested   # C 的模板按此类型原样放行停机
     # 【接缝】on_window_end → Collector.collect（通道以参数注入）、
     # on_measure_start / on_workload_end → 诊断会话边界：随开跑前操作设计落定。
 

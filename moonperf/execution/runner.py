@@ -3,13 +3,16 @@
 三条轴由绑定类声明（见 cells.py）：scenario / engine / deploy。
 轴对象必须无状态——8 个绑定类共享同一批实例。
 
-【模板内部顺序待订正】当前顺序沿用今日 runner（basic 的 pre-run remove-keys
-仅 basic 适用，取消该步骤的时机随模板订正一并处理）。
+四段：计划（场景给逻辑拓扑 → 引擎给物理实现）→ 资源（工作单元/文件）→
+场景执行（清库/数据准备/起跑/窗口/停止的次序全在场景轴内）→ 收尾
+（config-end 清库 → 条件原始日志回拉 → workload 收尾钩子）。
+
+失败契约：任何非停机异常 → 进程级幂等清理后包装为 ``ScenarioFailed``
+（stage 随行，B 只记一行 [FAIL]）；停止异常（ctx["stop_exception"]）原样穿透。
 """
 import os
-import time
 
-from moonperf.execution.outcome import RunOutcome
+from moonperf.execution.outcome import RunOutcome, ScenarioFailed
 
 
 class Runner:
@@ -19,41 +22,70 @@ class Runner:
 
     def __init__(self):
         self._plan = None
+        self._stage = "init"
 
     def run(self, ctx, workload):
-        plan = self.engine.adapt(self.scenario.plan(workload))
-        self._plan = plan
-        self.deploy.create_workers(ctx, plan)
-        self.deploy.upload_files(ctx, plan, self.engine.files(plan))
-        self.deploy.remove_keys(ctx, workload, "pre-run")   # basic 才有——待订正
-        for entry in plan["entries"]:
-            self.deploy.start(ctx, workload, self.engine.command(entry))
-        self._wait(ctx, workload, plan)
-        self.deploy.collect_profiling(ctx, workload)
-        return self._outcome(ctx, workload, plan)
+        plan = None
+        try:
+            # 1) 计划：场景给逻辑拓扑，引擎给物理实现
+            self._stage = "plan"
+            plan = self.engine.realize(self.scenario.plan(workload))
+            self._plan = plan
+            # 2) 资源：工作单元与文件
+            self._stage = "resources"
+            self.deploy.create_workers(ctx, plan)
+            self.deploy.upload_files(ctx, plan, self.engine.files(plan))
+            # 3) 场景执行：清库/数据准备/起跑/窗口/停止全在场景次序内
+            self._stage = "execute"
+            result = self.scenario.execute(
+                ctx, workload, plan, self.engine, self.deploy)
+            # 4) 收尾：config-end 清库 → 条件原始日志回拉 → 收尾钩子
+            self._stage = "config-end"
+            self.deploy.remove_keys(ctx, workload, "config-end")
+            if (ctx["flags"].get("pull_raw_logs")
+                    or ctx["flags"].get("png")):
+                self._stage = "pull-raw"
+                self.deploy.pull_files(
+                    ctx, plan, "*.log",
+                    os.path.join(ctx["ts_dir"], "logs",
+                                 workload["workload"]["name"]))
+            hook = ctx.get("on_workload_end")
+            if hook is not None:
+                hook(ctx, workload, plan, result)
+            return self._outcome(ctx, workload, plan, result)
+        except ScenarioFailed:
+            raise
+        except Exception as exc:                      # noqa: BLE001
+            stop_exc = ctx.get("stop_exception")
+            if stop_exc is not None and isinstance(exc, stop_exc):
+                raise                                 # 停机：收资源归 destroy / B 收场
+            try:
+                self.deploy.cleanup_workers(ctx, plan)
+            except Exception:                          # noqa: BLE001
+                pass
+            raise ScenarioFailed(
+                workload, self._stage, exc,
+                log_dir=os.path.join(ctx["ts_dir"], "logs",
+                                     workload["workload"]["name"])) from exc
 
     def destroy(self, ctx):
-        """释放本 workload 的全部资源；幂等、不抛。"""
-        self.deploy.cleanup_workers(ctx, self._plan)
+        """释放本 workload 的进程级资源；幂等、不抛。"""
+        try:
+            self.deploy.cleanup_workers(ctx, self._plan)
+        except Exception:                              # noqa: BLE001
+            pass
         self._plan = None
 
-    def _wait(self, ctx, workload, plan):
-        """【待订正】等 measured 窗口结束；每轮检查停止。"""
-        cfg = workload["workload"]["cfg"]
-        warmup = float((cfg.get("warmup") or {}).get("duration") or 0)
-        duration = float(cfg.get("duration") or 0)
-        deadline = time.monotonic() + warmup + duration
-        while time.monotonic() < deadline:
-            ctx["check_stop"]()
-            time.sleep(1.0)
-
-    def _outcome(self, ctx, workload, plan):
+    def _outcome(self, ctx, workload, plan, result):
         name = workload["workload"]["name"]
+        result = result or {}
         return RunOutcome(
             name=name,
             workload=workload,
             log_dir=os.path.join(ctx["ts_dir"], "logs", name),
-            sweep_target=(plan or {}).get("sweep_target"),
-            report_kwargs=(plan or {}).get("report_kwargs") or {},
+            sweep_target=(result.get("sweep_target")
+                          or (plan or {}).get("sweep_target")),
+            report_kwargs=(result.get("report_kwargs")
+                           or (plan or {}).get("report_kwargs") or {}),
             has_artifacts=not ctx["dry_run"],
         )
