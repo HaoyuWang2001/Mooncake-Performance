@@ -63,6 +63,8 @@ def plan(cfg, node_count=1):
         "reader_threads": int(reader_cfg.get("num_threads", 1)),
         "writer_port_base": w_base,
         "reader_port_base": r_base,
+        "cfg": cfg,
+        "node_count": node_count,
     }
 
 
