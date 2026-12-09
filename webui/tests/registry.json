@@ -8072,6 +8072,22 @@
     "test_ssh_ship_payloads_delegates_to_scripts"
    ],
    "e2e": []
+  },
+  {
+   "id": "E-487",
+   "module": "benchmark",
+   "desc": "C 层引擎轴第一批：realize 物理拓扑（批处理/受管）、kvtest 适配分派、文件清单、场景计划的引擎输入",
+   "req": "",
+   "unit": [
+    "test_python_realize_marks_batch_processes",
+    "test_python_realize_marks_managed_processes",
+    "test_kvtest_realize_uses_single_role_adapter",
+    "test_kvtest_realize_pipeline_uses_adapt",
+    "test_files_lists",
+    "test_basic_plan_carries_engine_inputs",
+    "test_pipeline_plan_carries_cfg"
+   ],
+   "e2e": []
   }
  ]
 }

@@ -6,13 +6,17 @@ from moonperf.deployments.k8s import lifecycle as k8s_lifecycle_module
 from moonperf.deployments.k8s import workers as k8s_workers_module
 from moonperf.deployments.ssh import deployment as ssh_deployment_module
 from moonperf.deployments.ssh import scripts as ssh_scripts_module
+from moonperf.engines.kvtest import plan as kvtest_plan_module
 from moonperf.execution import cleanup as cleanup_ops
 from moonperf.execution import deploy as deploy_module
+from moonperf.execution import engine as engine_module
 from moonperf.execution import remove_keys as remove_keys_module
 from moonperf.execution.deploy import Deploy, K8sDeploy, SshDeploy
 from moonperf.execution.engine import Engine
 from moonperf.execution.runner import Runner
 from moonperf.execution.scenario import Scenario
+from moonperf.scenarios.basic import scenario as basic_scenario_module
+from moonperf.scenarios.pipeline import scenario as pipeline_scenario_module
 
 
 class FakeStop(RuntimeError):

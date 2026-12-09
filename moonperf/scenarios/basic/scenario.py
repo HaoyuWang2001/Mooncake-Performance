@@ -22,10 +22,27 @@ def plan(cfg, node_count=1):
                     exc))
     if not combos:
         raise base.ScenarioError("params resolved to an empty run matrix")
+    # 资源拓扑（引擎适配用）：与 pipeline 计划同形。client 块不属于唯一
+    # split 拓扑（kvtest 可能携带），构造时剔除。
+    from moonperf.scenarios.pipeline import scenario as _pipeline
+    cfg_for_base = dict(cfg)
+    cfg_for_base.pop("client", None)
+    resource_plan = _pipeline.plan(cfg_for_base, node_count)
+    # 单角色判定：仅当配置声明了 operation 时才解析（python 批处理不需要；
+    # 需要实例形态的引擎在 realize 时使用）。
+    role = None
+    if (cfg.get("operation")
+            or (cfg.get("writer") or {}).get("operation")
+            or (cfg.get("reader") or {}).get("operation")):
+        role = single_role(cfg)
     return {
         "sizes": sizes,
         "combos": combos,
         "runs": [(c, t, ds) for ds in sizes for (c, t) in combos],
+        "role": role,
+        "cfg": cfg,
+        "node_count": node_count,
+        "base": resource_plan,
     }
 
 
