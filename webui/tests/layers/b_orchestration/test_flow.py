@@ -190,6 +190,9 @@ def test_finalize_sequence_order(env, monkeypatch):
             events.append("remove_keys:" + scope)
             return True
 
+        def cleanup_run_workers(self, ctx):
+            events.append("cleanup_run_workers")
+
     monkeypatch.setattr(fixtures.finalize, "deploy_for",
                         lambda name: FakeDeploy())
     monkeypatch.setattr(fixtures.lifecycle, "cleanup_on_exit",
@@ -198,7 +201,8 @@ def test_finalize_sequence_order(env, monkeypatch):
     result = fixtures.finalize.finalize(ctx, [outcome], [], outcome)
 
     assert events == ["write_run_report", "remove_keys:full",
-                      "cleanup_on_exit", "cleanup_intermediates"]
+                      "cleanup_run_workers", "cleanup_on_exit",
+                      "cleanup_intermediates"]
     assert result["ok"] == ["w1"] and result["failed"] == []
 
 

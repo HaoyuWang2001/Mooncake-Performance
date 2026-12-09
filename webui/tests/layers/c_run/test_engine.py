@@ -33,7 +33,8 @@ def test_kvtest_realize_uses_single_role_adapter(monkeypatch):
     plan = {"role": "writer", "cfg": {}, "base": {"writers": []}}
     out = fixtures.engine_module.Kvtest().realize(plan)
     assert calls == [("writer", {"writers": []})]
-    assert out == {"ok": "writer"}
+    assert out["ok"] == "writer"
+    assert out["role"] == "writer"
 
 
 def test_kvtest_realize_pipeline_uses_adapt(monkeypatch):
@@ -44,7 +45,8 @@ def test_kvtest_realize_pipeline_uses_adapt(monkeypatch):
     out = fixtures.engine_module.Kvtest().realize(
         {"cfg": {}, "node_count": 3, "writers": [], "readers": []})
     assert calls == [3]
-    assert out == {"ok": "adapt"}
+    assert out["ok"] == "adapt"
+    assert out["node_count"] == 3
 
 
 def test_files_lists():

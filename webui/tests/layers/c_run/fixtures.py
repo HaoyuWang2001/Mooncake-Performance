@@ -156,6 +156,27 @@ class RecordingCDeploy(Deploy):
             return self.http_results.pop(0) if self.http_results else True
         return self.http_ok
 
+    # ---- 模板/场景调用到的 workload 级动作（仅记录）----
+    def create_workers(self, ctx, plan):
+        self.events.append("create_workers")
+
+    def upload_files(self, ctx, plan, files):
+        self.events.append("upload_files")
+        self.calls.append(("upload_files", list(files)))
+
+    def remove_keys(self, ctx, workload, scope, target=None):
+        self.events.append("remove_keys:" + scope)
+        self.calls.append(("remove_keys", scope, target))
+        return True
+
+    def pull_files(self, ctx, plan, pattern, to, *, worker=None):
+        self.events.append("pull_files")
+        self.calls.append(("pull_files", pattern, to, worker))
+        return []
+
+    def cleanup_workers(self, ctx, plan):
+        self.events.append("cleanup_workers")
+
 
 class FakeRunner(Runner):
     """把三轴替换为记录式假实现的绑定 Runner。"""

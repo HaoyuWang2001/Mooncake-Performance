@@ -21,15 +21,15 @@ def finalize(ctx, outcomes, failed, last_success):
     #    write_run_report 内，B 不单独提交画图任务）
     ctx["reporter"].write_run_report(ctx, final)
 
-    # c) sweep-end：最后成功者坐标上的三动作（方案甲：其工作单元仍活，
-    #    full 清 key 对全 8 格生效）
+    # c) sweep-end：最后成功者坐标上的全量清库（方案甲：其工作单元仍活）。
+    #    条件回拉由 remove_keys 依 target["pull_to"] 完成（C 侧原语）。
+    deploy = deploy_for(ctx["deploy"])
     if last_success is not None and last_success.sweep_target:
-        deploy = deploy_for(ctx["deploy"])
-        ran = deploy.remove_keys(ctx, last_success.workload, "full",
-                                 target=last_success.sweep_target)
-        if ran:
-            pass  # 【接缝】条件回拉 final.remove-keys.log（待 C 回拉原语与 ran 语义）
-        # 【接缝】run 级 pod/Deployment/ConfigMap 删除（待 C run 级面）
+        deploy.remove_keys(ctx, last_success.workload, "full",
+                           target=last_success.sweep_target)
+
+    # c2) run 级工作单元删除：清库完成后统一删（方案甲）
+    deploy.cleanup_run_workers(ctx)
 
     # d) 拆除部署环境（keep-debug：推迟到 STOP）
     if not ctx.get("k8s_keep_debug"):

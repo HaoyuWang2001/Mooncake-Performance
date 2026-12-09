@@ -8108,6 +8108,21 @@
     "test_kvtest_gen_data_noop"
    ],
    "e2e": []
+  },
+  {
+   "id": "E-489",
+   "module": "benchmark",
+   "desc": "C 层场景执行：8 格全序列 golden（清库时机/批处理与受管窗口/协议调用）、窗口钩子",
+   "req": "",
+   "unit": [
+    "test_golden_python_ssh_basic",
+    "test_golden_python_ssh_pipeline",
+    "test_golden_kvtest_ssh_basic",
+    "test_golden_kvtest_ssh_pipeline",
+    "test_golden_eight_cells_run_to_outcome",
+    "test_window_hooks_fire"
+   ],
+   "e2e": []
   }
  ]
 }
