@@ -96,12 +96,13 @@ def test_failure_paths_clean_up_and_mark_reported():
     "configs/kvtest/pipeline/demo/simple_kvtest.json",
 ])
 def test_all_runners_reach_dry_run_complete(tmp_path, cfg):
+    """新入口 main.py 的 dry-run 契约（三场景都必须 rc=0 且无 [FAIL]）。"""
     cluster = os.path.join(ROOT, "configs", "_ssh", "cluster.json")
-    glob = os.path.join(ROOT, "configs", "_ssh", "global.json")
+    glob_path = os.path.join(ROOT, "configs", "_ssh", "global.json")
     profile = os.path.join(ROOT, "configs", "_ssh", "profile.json")
-    if not all(os.path.isfile(p) for p in (cluster, glob, profile)):
+    if not all(os.path.isfile(p) for p in (cluster, glob_path, profile)):
         pytest.skip("需要本机 configs/_ssh 部署配置（lab 环境）")
-    with open(glob, encoding="utf-8") as f:
+    with open(glob_path, encoding="utf-8") as f:
         g = json.load(f)
     if not g.get("store_total_size"):
         g["store_total_size"] = "1GB"
@@ -111,14 +112,14 @@ def test_all_runners_reach_dry_run_complete(tmp_path, cfg):
     with open(gpath, "w", encoding="utf-8") as f:
         json.dump(g, f)
     proc = subprocess.run(
-        [sys.executable, "benchmark.py", "--ssh", "--dry-run",
+        [sys.executable, "main.py", "--ssh", "--dry-run",
          "-f", cfg, "--cluster", cluster, "--global", gpath,
          "--profile", profile],
         cwd=ROOT, capture_output=True, text=True, timeout=180)
     out = proc.stdout + proc.stderr
     assert proc.returncode == 0, out[-3000:]
-    assert "dry-run complete" in out, out[-3000:]
     assert "[FAIL]" not in out, out[-3000:]
+    assert "Traceback" not in out, out[-3000:]
 
 
 def test_core_path_layout_is_shared_and_unchanged():

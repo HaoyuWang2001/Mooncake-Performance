@@ -8218,6 +8218,16 @@
     "test_reporter_rebuild_delegates"
    ],
    "e2e": []
+  },
+  {
+   "id": "E-494",
+   "module": "benchmark",
+   "desc": "收口：C dry-run HTTP 探测跳过（不触达节点）+ 新入口 main.py 的 dry-run 契约（三场景）+ 旧测试兼容层与 WebUI 入口收编",
+   "req": "",
+   "unit": [
+    "test_http_dry_run_skips_probe"
+   ],
+   "e2e": []
   }
  ]
 }

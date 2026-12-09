@@ -17,6 +17,16 @@ from ..paths import CONF_ROOTS, ROOT
 ROUTES = []
 
 
+def _deep_merge(base, overlay):
+    """递归深合并（dict 键合、其它类型整体替换）。F 层本地实现。"""
+    for key, value in overlay.items():
+        if isinstance(value, dict) and isinstance(base.get(key), dict):
+            _deep_merge(base[key], value)
+        else:
+            base[key] = value
+    return base
+
+
 # ------------------------------------------------------------- 校验（复用编排器）
 
 def _inheritance_chain(path):
@@ -59,10 +69,10 @@ def validate_config_content(path, content):
         frag = os.path.join(level, "_configs.json")
         if os.path.isfile(frag):
             try:
-                bm._deep_merge(merged, json.load(open(frag, "r", encoding="utf-8")))
+                _deep_merge(merged, json.load(open(frag, "r", encoding="utf-8")))
             except ValueError:
                 pass
-    bm._deep_merge(merged, cfg)
+    _deep_merge(merged, cfg)
     engine = merged.get("engine")
     try:
         engine = bm.engine_base.resolve_engine(None, engine)
@@ -244,7 +254,7 @@ def api_config_chain(handler, query):
             item.update({"exists": True, "content": content,
                          "bytes": len(content.encode("utf-8"))})
             if isinstance(doc, dict):
-                bm._deep_merge(merged, doc)
+                _deep_merge(merged, doc)
         levels.append(item)
     try:
         with open(full, "r", encoding="utf-8", errors="replace") as f:
@@ -259,7 +269,7 @@ def api_config_chain(handler, query):
         try:
             doc = json.loads(self_content)
             if isinstance(doc, dict):
-                bm._deep_merge(merged, doc)
+                _deep_merge(merged, doc)
         except ValueError:
             pass
         if merged:

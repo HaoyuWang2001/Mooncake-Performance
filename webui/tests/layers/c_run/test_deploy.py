@@ -186,3 +186,9 @@ def test_reap_filters_cfg_and_marks(monkeypatch):
     fixtures.cleanup_ops.reap_state_entries(
         fixtures.make_ctx(), cfg_name="put")
     assert writes == [[ledger[1]]]               # 只处理 put，get 行保留
+
+
+def test_http_dry_run_skips_probe(port):
+    assert fixtures.SshDeploy().http(
+        fixtures.make_ctx(dry_run=True), "n1", 9101, "/start") is True
+    assert port.calls == []                   # dry-run 不触达节点

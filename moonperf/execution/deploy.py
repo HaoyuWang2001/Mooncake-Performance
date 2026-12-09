@@ -99,7 +99,10 @@ class Deploy:
 
         orchestrator 不能假设可直达 pod IP / fabric 网络；legacy 同款做法是
         在传输通道内部 curl 127.0.0.1。返回 True 仅当 HTTP 200。
+        dry-run：不触达节点，按成功处理（只打印计划）。
         """
+        if ctx.get("dry_run"):
+            return True
         cmd = ("curl -s --noproxy '*' --connect-timeout 2 --max-time {} "
                "-X {} -o /dev/null -w '%{{http_code}}' "
                "http://127.0.0.1:{}{}").format(timeout, method, port, path)

@@ -23,7 +23,7 @@ from datetime import datetime
 from . import conflicts
 from .paths import ROOT, RUNS_DIR
 
-BENCH = os.path.join(ROOT, "benchmark.py")
+BENCH = os.path.join(ROOT, "main.py")
 IS_WIN = os.name == "nt"
 STOP_GRACE = float(os.environ.get("MCWEB_STOP_GRACE", "60"))
 # 启动恢复：找不到 pid 但日志在该窗口内仍在增长 → 不判死（交给重连/停止）

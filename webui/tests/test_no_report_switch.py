@@ -41,10 +41,10 @@ def test_flags_default_off():
 
 
 def test_png_requires_pull_raw_logs(capsys):
-    with pytest.raises(SystemExit) as exc:
+    from moonperf.config import ConfigError
+    with pytest.raises(ConfigError) as exc:
         _parse(["--png"])
-    assert exc.value.code == 2
-    assert "开启 png 必须开启 pull-raw-logs" in capsys.readouterr().err
+    assert "开启 png 必须开启 pull-raw-logs" in str(exc.value)
     args = _parse(["--png", "--pull-raw-logs"])
     assert args.png is True and args.pull_raw_logs is True
 

@@ -144,3 +144,44 @@ def pytest_collection_modifyitems(config, items):
         keep.append(item)
     items[:] = keep
 
+
+# ---------------------------------------------------------------------------
+# 旧单体测试的兼容层（集中于此；随测试迁移到新面或退役逐项删除）。
+# L1b 删除了 benchmark 的 re-export（A 唯一入口裁定），存量测试仍以
+# ``bm.<name>`` 访问这些叶子；此处把调用接到 A 的包内实现。
+# ---------------------------------------------------------------------------
+import sys as _sys  # noqa: E402
+
+_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(
+    os.path.abspath(__file__))))
+if _ROOT not in _sys.path:
+    _sys.path.insert(0, _ROOT)
+
+import benchmark as _bm  # noqa: E402
+
+from moonperf.config import _cli as _a_cli  # noqa: E402
+from moonperf.config import _workload as _a_workload  # noqa: E402
+
+
+def _compat_load(cfg_path, configs_root=None, engine=None):
+    if not configs_root:
+        return _a_workload._load(cfg_path, engine=engine)
+    previous = os.environ.get("MC_CONFIGS_INHERIT_ROOT")
+    os.environ["MC_CONFIGS_INHERIT_ROOT"] = configs_root
+    try:
+        return _a_workload._load(cfg_path, engine=engine)
+    finally:
+        if previous is None:
+            os.environ.pop("MC_CONFIGS_INHERIT_ROOT", None)
+        else:
+            os.environ["MC_CONFIGS_INHERIT_ROOT"] = previous
+
+
+for _name, _value in {
+    "load_scenario_config": _compat_load,
+    "collect_config_files": _a_workload._collect,
+    "parse_arguments": _a_cli._parse,
+    "_deep_merge": _a_workload._deep_merge,
+}.items():
+    if not hasattr(_bm, _name):
+        setattr(_bm, _name, _value)
