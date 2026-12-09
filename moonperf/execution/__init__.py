@@ -1,13 +1,15 @@
 """C 层 · 运行：Runner 抽象父类 + 三条轴 + 8 个绑定类。
 
-公共面：``Runner``、``runner_for(workload)``、``deploy_for(name)``。
+公共面：``Runner``、``runner_for(workload)``、``deploy_for(name)``、
+``RunOutcome``、``ScenarioFailed``（B 消费的命名契约）。
 """
 from moonperf.execution.cells import runner_for
 from moonperf.execution.deploy import Deploy, K8sDeploy, SshDeploy
+from moonperf.execution.outcome import RunOutcome, ScenarioFailed
 from moonperf.execution.runner import Runner
 
 __all__ = ["Runner", "Deploy", "K8sDeploy", "SshDeploy",
-           "runner_for", "deploy_for"]
+           "runner_for", "deploy_for", "RunOutcome", "ScenarioFailed"]
 
 _DEPLOYS = {"ssh": SshDeploy, "k8s": K8sDeploy}
 

@@ -7878,7 +7878,8 @@
     "test_c_run_surface_map",
     "test_d_collect_surface_map",
     "test_e_report_surface_map",
-    "test_f_webui_surface_map"
+    "test_f_webui_surface_map",
+    "test_b_orchestration_surface_map_new_face"
    ],
    "e2e": []
   },
@@ -7988,6 +7989,30 @@
     "test_all_repo_scenario_configs_load",
     "test_repo_config_path_matches_identity",
     "test_repo_fragments_are_rejected_directly"
+   ],
+   "e2e": []
+  },
+  {
+   "id": "E-483",
+   "module": "benchmark",
+   "desc": "B 层编排主循环：四路径（成功/失败/停止/bug）与失败契约单通道、冻结视图后处理、收尾序列",
+   "req": "",
+   "unit": [
+    "test_runoutcome_defaults",
+    "test_scenario_failed_carries_context",
+    "test_scenario_failed_is_runtime_error",
+    "test_success_path_submits_frozen_view",
+    "test_frozen_view_is_snapshot_not_live_ctx",
+    "test_failure_path_early_report_without_submit",
+    "test_failure_path_still_destroys_runner",
+    "test_stop_requested_settles_and_reraises",
+    "test_bug_exception_propagates_uncaught",
+    "test_dry_run_returns_without_finalize",
+    "test_post_process_reduce_then_report",
+    "test_finalize_sequence_order",
+    "test_finalize_background_failure_appended_to_failed",
+    "test_finalize_clean_up_reaps_before_cluster_cleanup",
+    "test_finalize_keep_debug_skips_teardown_and_holds"
    ],
    "e2e": []
   }

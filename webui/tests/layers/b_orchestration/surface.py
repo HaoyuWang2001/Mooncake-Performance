@@ -1,12 +1,18 @@
-"""B 层（编排）接口适配：runner 入口。
+"""B 层（编排）接口适配：legacy runner 入口 + 新编排面。
 
-B 的行为契约主体是现有金字塔（cells 契约 + runner contract/stages +
-mock/k8s e2e）；本 surface 只供 ``layers/b_orchestration`` 的端口级契约
-（RecordingDeployment + dry-run 调用序列）使用。
+今日 B 的实现同时存在于 ``benchmark.py``（现役编排，逐批退役）与
+``moonperf/orchestration/``（新主链）；物理迁移时只改本文件的 import。
 """
 import benchmark
+
+from moonperf.execution import RunOutcome, ScenarioFailed, runner_for
+from moonperf.orchestration import run
 
 _scenario_runner = benchmark._scenario_runner
 run_basic_scenario = benchmark.run_basic_scenario
 run_pipeline_scenario = benchmark.run_pipeline_scenario
 run_kvtest_scenario = benchmark.run_kvtest_scenario
+
+__all__ = ["run", "runner_for", "RunOutcome", "ScenarioFailed",
+           "_scenario_runner", "run_basic_scenario",
+           "run_pipeline_scenario", "run_kvtest_scenario"]

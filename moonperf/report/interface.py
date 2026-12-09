@@ -7,9 +7,12 @@
 
 class Reporter:
     def write_workload_report(self, ctx, workload, log_dir,
-                              cluster_snapshot, store_nodes):
+                              cluster_snapshot, store_nodes, *, early=False):
         """为一个 workload 出 <cfg>.csv 与 report.html / data.js / meta.json；
-        返回 CSV 行（供整次运行的 detail CSV 汇总）。"""
+        返回 CSV 行（供整次运行的 detail CSV 汇总）。
+
+        early=True：失败/停机的部分报表——已拉回多少数据出多少（early_stop）。
+        """
         ...
 
     def write_run_report(self, ctx, outcomes):

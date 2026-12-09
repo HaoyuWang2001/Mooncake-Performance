@@ -9,6 +9,8 @@
 import os
 import time
 
+from moonperf.execution.outcome import RunOutcome
+
 
 class Runner:
     scenario = None
@@ -47,11 +49,11 @@ class Runner:
 
     def _outcome(self, ctx, workload, plan):
         name = workload["workload"]["name"]
-        return {
-            "name": name,
-            "workload": workload,
-            "log_dir": os.path.join(ctx["ts_dir"], "logs", name),
-            "sweep_target": (plan or {}).get("sweep_target"),
-            "report_kwargs": (plan or {}).get("report_kwargs") or {},
-            "has_artifacts": not ctx["dry_run"],
-        }
+        return RunOutcome(
+            name=name,
+            workload=workload,
+            log_dir=os.path.join(ctx["ts_dir"], "logs", name),
+            sweep_target=(plan or {}).get("sweep_target"),
+            report_kwargs=(plan or {}).get("report_kwargs") or {},
+            has_artifacts=not ctx["dry_run"],
+        )
