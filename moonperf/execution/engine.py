@@ -1,10 +1,24 @@
-"""C 层 · 引擎轴：逻辑计划 → 物理进程拓扑、节点侧文件，以及控制协议。
+"""C 层 · 引擎轴：逻辑计划 → 物理进程拓扑、节点侧文件与控制协议。
 
-不出现场景名或部署实现的概念——计划数据与通道一律经参数获得。
-本文件第一批实现 realize / files；launch / start / wait / stop / gen_data
-（协议与长命令传输）随后续批次填充。
+计划坐标契约（场景产出、引擎消费；C3 生产）：
+  plan["name"] / "runner" / "remote_log_dir" / "cfg" / "workers"
+  plan["processes"]（realize 产物，每项）：
+    {"kind": "batch", "clients", "threads", "size"}
+    {"kind": "managed", "role", "node", "port", "log", "op",
+     "client_id", "threads", "timeout", "kc_arg"}
+  plan["instances"]（kvtest 单角色/多角色实例）：额外携带
+    "cfg_file" / "payload"（base64 实例配置）
+  plan["pids"]：managed 拉起后记录 [{"node", "pid", "label", "marker"}]
+  plan["needs_prefill"]：reader 族操作需 prepare-store。
+
+不出现场景名或部署实现的概念——通道一律经 deploy 参数获得。
 """
+import time
+
+from utils import log
+
 from moonperf.engines.kvtest import plan as kvtest_plan
+from moonperf.execution.longrun import Heartbeat
 
 
 class Engine:
@@ -17,13 +31,11 @@ class Engine:
         ...
 
     def gen_data(self, ctx, plan, deploy):
-        """数据准备的存在性与机制；时机由场景决定。
-        自含数据的引擎为空操作。"""
+        """数据准备的存在性与机制；时机由场景决定。"""
         ...
 
-    def launch(self, ctx, plan, deploy):
-        """按控制协议拉起进程。批处理形态 = 一条阻塞到窗口结束的命令；
-        受管形态 = 逐实例拉起（含门控/就绪等待）。"""
+    def launch(self, ctx, plan, deploy, *, role=None):
+        """按控制协议拉起已 realize 的进程；role 限定角色（None=全部）。"""
         ...
 
     def start(self, ctx, plan, deploy):
@@ -31,8 +43,7 @@ class Engine:
         ...
 
     def wait(self, ctx, plan, deploy):
-        """测量窗口的统一等待：心跳 + 停止检查 + 期望时长。
-        批处理形态在 launch 内已完成，为空操作。"""
+        """测量窗口的统一等待：心跳 + 停止检查 + 期望时长。"""
         ...
 
     def stop(self, ctx, plan, deploy):
@@ -41,11 +52,9 @@ class Engine:
 
 
 class Python(Engine):
-    """python 客户端引擎：一次窗口的拉起形态由计划形状决定。"""
+    """python 客户端引擎：单角色 combo 为批处理命令；多角色为受管进程。"""
 
     def realize(self, plan):
-        """逻辑计划即物理拓扑：单角色 combo 各成一个批处理命令；
-        多角色实例各成一个受管进程。"""
         plan = dict(plan or {})
         processes = []
         for c, t, ds in plan.get("runs") or []:
@@ -63,13 +72,124 @@ class Python(Engine):
                 "mooncake_benchmark_client.py", "bench_etcd.py",
                 "logstats.py", "quantiles.py", "tracestats.py"]
 
+    # ---- 数据准备 ---------------------------------------------------------
+    def gen_data(self, ctx, plan, deploy):
+        """生成 value.bin，并按需预填充 store（时机由场景控制）。"""
+        cfg = plan.get("cfg") or {}
+        workers = plan.get("workers") or []
+        if not workers:
+            return
+        worker = workers[0]
+        runner = plan.get("runner") or ""
+        log_dir = plan.get("remote_log_dir") or ""
+        name = plan.get("name") or ""
+        for size in plan.get("sizes") or []:
+            log_path = "{}/{}.generate-data.log".format(log_dir, name)
+            deploy.exec(
+                ctx, worker,
+                "bash {} generate-data {} --data-size {}".format(
+                    runner, log_path, size))
+        if plan.get("needs_prefill"):
+            log_path = "{}/{}.prepare-store.log".format(log_dir, name)
+            deploy.exec(ctx, worker,
+                        "bash {} prepare-store {}".format(runner, log_path))
+
+    # ---- 拉起 -------------------------------------------------------------
+    def launch(self, ctx, plan, deploy, *, role=None):
+        for proc in plan.get("processes") or []:
+            if role is not None and proc.get("role") != role:
+                continue
+            if proc.get("kind") == "batch":
+                self._launch_batch(ctx, plan, deploy, proc)
+            else:
+                self._launch_managed(ctx, plan, deploy, proc)
+
+    def _launch_batch(self, ctx, plan, deploy, proc):
+        cfg = plan.get("cfg") or {}
+        runner = plan.get("runner") or ""
+        log_dir = plan.get("remote_log_dir") or ""
+        name = plan.get("name") or ""
+        warmup = "false" if (ctx.get("flags") or {}).get("no_warmup") \
+            else "true"
+        log_path = "{}/{}.benchmark_c{}_t{}_{}.log".format(
+            log_dir, name, proc["clients"], proc["threads"], proc["size"])
+        command = ("bash {} benchmark {} --num-clients {} --num-threads {} "
+                   "--warmup {}".format(runner, log_path, proc["clients"],
+                                        proc["threads"], warmup))
+        qps = cfg.get("target_qps")
+        if qps:
+            try:
+                per = float(qps) / max(1, int(proc["clients"]))
+                command += " --target-qps {}".format(per)
+            except (TypeError, ValueError):
+                pass
+        duration = float(cfg.get("duration") or 0)
+        expected = duration + (5 if warmup == "true" else 0) + 10 \
+            if duration > 0 else None
+        workers = plan.get("workers") or []
+        deploy.exec_long(
+            ctx, workers[0], command,
+            label="benchmark c{} t{} ({})".format(
+                proc["clients"], proc["threads"], proc["size"]),
+            expected_s=expected, pids_file=log_path + ".pids",
+            cfg_name=name, marker=plan.get("pid_marker"),
+            heartbeat=_heartbeat(ctx, plan, expected))
+
+    def _launch_managed(self, ctx, plan, deploy, proc):
+        runner = plan.get("runner") or ""
+        log_path = proc.get("log") or ""
+        nohup = log_path.replace(".log", ".nohup")
+        warmup = "false" if (ctx.get("flags") or {}).get("no_warmup") \
+            else "true"
+        if proc.get("role") == "reader":
+            command = ("nohup bash {} pipeline {} --client-id {} "
+                       "--num-threads {} --role reader --listen-port {} "
+                       "--warmup false --timeout {} --operation {} > {} "
+                       "2>&1 & echo $!").format(
+                           runner, log_path, proc.get("client_id"),
+                           proc.get("threads") or 1, proc.get("port"),
+                           proc.get("timeout") or 600,
+                           proc.get("op") or "get", nohup)
+        else:
+            command = ("nohup bash {} pipeline {} --client-id {} "
+                       "--role writer --listen-port {} --warmup {} "
+                       "--operation {}{} > {} 2>&1 & echo $!").format(
+                           runner, log_path, proc.get("client_id"),
+                           proc.get("port"), warmup,
+                           proc.get("op") or "put",
+                           proc.get("kc_arg") or "", nohup)
+        pid = str(deploy.exec(ctx, proc["node"], command) or "").strip()
+        if pid:
+            plan.setdefault("pids", []).append({
+                "node": proc["node"], "pid": pid,
+                "label": "{} {}".format(proc.get("role"), proc.get("client_id")),
+                "marker": plan.get("pid_marker")})
+
+    # ---- 栅栏 / 等待 / 停止 ----------------------------------------------
+    def start(self, ctx, plan, deploy):
+        writers = [p for p in plan.get("processes") or []
+                   if p.get("role") == "writer"]
+        for proc in writers:
+            if not deploy.http(ctx, proc["node"], proc["port"], "/start"):
+                raise RuntimeError(
+                    "pipeline trigger failed for {} ({})".format(
+                        proc.get("client_id"), proc["node"]))
+
+    def wait(self, ctx, plan, deploy):
+        for item in plan.get("pids") or []:
+            _wait_pid(ctx, deploy, item, plan)
+
+    def stop(self, ctx, plan, deploy):
+        for proc in plan.get("processes") or []:
+            if proc.get("role") != "reader":
+                continue
+            deploy.http(ctx, proc["node"], proc["port"], "/shutdown")
+
 
 class Kvtest(Engine):
     """mooncake_kvtest 二进制引擎：受管形态（逐实例进程 + 控制协议）。"""
 
     def realize(self, plan):
-        """在场景资源拓扑上做适配：单角色 → single_role_plan；
-        多角色 → split/separate 适配。"""
         plan = dict(plan or {})
         cfg = plan.get("cfg") or {}
         role = plan.get("role")
@@ -87,3 +207,138 @@ class Kvtest(Engine):
         if binary:
             files.append(binary)
         return files
+
+    def gen_data(self, ctx, plan, deploy):
+        """二进制自含数据：空操作。"""
+        return None
+
+    # ---- 拉起 -------------------------------------------------------------
+    def launch(self, ctx, plan, deploy, *, role=None):
+        runner = plan.get("runner") or ""
+        binary = plan.get("binary") or ""
+        for entry in _kvtest_entries(plan, role):
+            payload = entry.get("payload")
+            if payload and entry.get("cfg_file"):
+                deploy.exec(ctx, entry["node"],
+                            "mkdir -p $(dirname {f}) && echo {p} | "
+                            "base64 -d > {f}".format(
+                                f=entry["cfg_file"], p=payload))
+            nohup = (entry.get("log") or "").replace(".log", ".nohup")
+            command = ("nohup bash {} {} {} {} > {} 2>&1 & echo $!").format(
+                runner, entry.get("log") or "", entry.get("cfg_file") or "",
+                binary, nohup)
+            pid = str(deploy.exec(ctx, entry["node"], command) or "").strip()
+            if pid:
+                plan.setdefault("pids", []).append({
+                    "node": entry["node"], "pid": pid,
+                    "label": "kvtest i{}".format(entry.get("iid")),
+                    "marker": plan.get("pid_marker")})
+
+    def start(self, ctx, plan, deploy):
+        """健康门 → /start 栅栏。"""
+        entries = _kvtest_entries(plan, None)
+        _health_gate(ctx, deploy, entries,
+                     float(plan.get("health_timeout_s") or 120))
+        for entry in entries:
+            if not deploy.http(ctx, entry["node"], entry["port"], "/start"):
+                raise RuntimeError("kvtest /start failed for i{} ({})".format(
+                    entry.get("iid"), entry["node"]))
+
+    def wait(self, ctx, plan, deploy):
+        """测量窗口 = warmup + duration（二进制由 /stop 显式结束）。"""
+        cfg = plan.get("cfg") or {}
+        warmup = float((cfg.get("warmup") or {}).get("duration") or 0)
+        duration = float(cfg.get("duration") or 0)
+        window = warmup + duration
+        if window <= 0:
+            return
+        hb = _heartbeat(ctx, plan, window)
+        log("[kvtest] measurement window: {:g}s".format(window))
+        started = time.time()
+        while time.time() - started < window:
+            ctx["check_stop"]()
+            if hb is not None:
+                hb.tick()
+            time.sleep(min(1.0, max(0.05, window - (time.time() - started))))
+
+    def stop(self, ctx, plan, deploy):
+        """- /stop 全体 → 等退出。"""
+        entries = _kvtest_entries(plan, None)
+        for entry in entries:
+            deploy.http(ctx, entry["node"], entry["port"], "/stop")
+        for item in plan.get("pids") or []:
+            _wait_pid(ctx, deploy, item, plan)
+
+
+# ---- 共享原语 --------------------------------------------------------------
+
+def _heartbeat(ctx, plan, total_s):
+    interval = int(((ctx.get("globals") or {})
+                    .get("heartbeat_interval_s") or 0))
+    if interval <= 0 or not total_s:
+        return None
+    return Heartbeat(plan.get("name") or "run", total_s, interval)
+
+
+def _wait_pid(ctx, deploy, item, plan, timeout_s=None):
+    """轮询远端进程退出（marker 防 pid 复用误判）。"""
+    node = item["node"]
+    pid = item["pid"]
+    marker = item.get("marker")
+    if marker:
+        poll = ("kill -0 {pid} 2>/dev/null && "
+                "tr '\\0' ' ' < /proc/{pid}/cmdline 2>/dev/null | "
+                "grep -qF {m} && echo ALIVE || echo DEAD").format(
+                    pid=pid, m=_marker_probe(marker))
+    else:
+        poll = "kill -0 {pid} 2>/dev/null && echo ALIVE || echo DEAD".format(
+            pid=pid)
+    deadline = time.time() + float(
+        timeout_s if timeout_s is not None
+        else (plan.get("client_timeout_s") or 600))
+    while time.time() < deadline:
+        ctx["check_stop"]()
+        alive = str(deploy.exec(ctx, node, poll) or "").strip()
+        if alive != "ALIVE":
+            return True
+        time.sleep(1)
+    log("[WARN] {} still running after timeout".format(item.get("label")))
+    return False
+
+
+def _marker_probe(marker):
+    return marker[:len(marker) // 2] + '""' + marker[len(marker) // 2:]
+
+
+def _kvtest_entries(plan, role):
+    entries = plan.get("instances")
+    if entries is None:
+        entries = list(plan.get("writers") or []) \
+            + list(plan.get("readers") or [])
+    if role is not None:
+        entries = [e for e in entries if e.get("role") == role]
+    return list(entries)
+
+
+def _health_gate(ctx, deploy, entries, timeout_s):
+    if not entries:
+        return
+    pending = list(entries)
+    started = time.time()
+    log("[kvtest] health gate: {} instance(s) (timeout {}s)".format(
+        len(pending), int(timeout_s)))
+    while pending:
+        ctx["check_stop"]()
+        pending = [e for e in pending
+                   if not deploy.http(ctx, e["node"], e["port"], "/health",
+                                      method="GET")]
+        if not pending:
+            return
+        if time.time() - started > timeout_s:
+            raise RuntimeError(
+                "kvtest health gate timed out after {}s: {}/{} not healthy: "
+                "{}".format(int(timeout_s), len(pending), len(entries),
+                            ", ".join("i{} on {}".format(e.get("iid"),
+                                                         e["node"])
+                                      for e in pending[:8])))
+        time.sleep(2)

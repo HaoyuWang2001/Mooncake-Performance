@@ -42,6 +42,16 @@ class Deploy:
     def exec(self, ctx, worker, command, **kwargs):
         return self._port(ctx).exec(worker, command, dry_run=ctx["dry_run"])
 
+    def exec_long(self, ctx, worker, command, *, label, expected_s=None,
+                  pids_file=None, cfg_name=None, marker=None,
+                  heartbeat=None):
+        """阻塞到结束的长命令：进度行 + 心跳 + 停止 + pids 台账。"""
+        from moonperf.execution import longrun
+        return longrun.run_long(
+            ctx, worker, command, label, expected_s=expected_s,
+            pids_file=pids_file, cfg_name=cfg_name, marker=marker,
+            heartbeat=heartbeat)
+
     def http(self, ctx, worker, port, path, *, timeout=5, method="POST"):
         """在目标节点/pod 内 loopback curl 受管进程的 HTTP 端点。
 
