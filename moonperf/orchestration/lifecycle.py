@@ -87,20 +87,24 @@ def hold_for_debug(ctx):
 
 
 def cleanup_on_exit(ctx):
-    """正常结束：拆除部署环境（k8s 删命名空间与工作区；ssh 无）。【待 C 回填】"""
-    ...
+    """正常结束：拆除部署环境（k8s 删命名空间与工作区；ssh 无）。"""
+    from moonperf.execution import deploy_for
+    deploy_for(ctx["deploy"]).cleanup_on_exit(ctx)
 
 
 def cleanup_on_stop(ctx):
-    """被停止：杀本次启动的远端进程、删 k8s 命名空间。【待 C 回填】"""
-    ...
+    """被停止：杀本次启动的远端进程、删 k8s 命名空间。"""
+    from moonperf.execution import deploy_for
+    deploy_for(ctx["deploy"]).cleanup_on_stop(ctx)
 
 
 def cleanup_cluster(ctx):
-    """--clean-up：删除集群每个节点上的整个测试目录。【待 C 回填】"""
-    ...
+    """--clean-up：删除集群每个节点上的整个测试目录。"""
+    from moonperf.execution import deploy_for
+    deploy_for(ctx["deploy"]).cleanup_cluster(ctx)
 
 
 def reap_leftovers(ctx):
-    """杀 .state 台账里记录的残留进程。【接缝】机械归 C run 级面。"""
-    ...
+    """杀 .state 台账里记录的残留进程（含 k8s 残留命名空间回收）。"""
+    from moonperf.execution import deploy_for
+    deploy_for(ctx["deploy"]).cleanup_leftovers(ctx)

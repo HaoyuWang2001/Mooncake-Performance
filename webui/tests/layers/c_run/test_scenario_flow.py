@@ -1,0 +1,124 @@
+#!/usr/bin/env python3
+"""E-489：场景执行收口——8 格全序列 golden（真实三轴 + 记录式部署）、
+钩子、清库时机、受管窗口。"""
+import pytest
+
+from layers.c_run import fixtures, surface
+
+pytestmark = pytest.mark.layer
+
+BASIC_CFG = {
+    "data_size": ["1MB"],
+    "params": [{"num_clients": 1, "num_threads": 2}],
+    "operation": "put",
+    "writer": {"count_per_node": 1, "port_base": 9101},
+    "reader": {"count_per_node": 1, "port_base": 9201, "num_threads": 1},
+    "duration": 0,
+}
+
+PIPE_CFG = {
+    "data_size": ["1MB"],
+    "base_qps": 100,
+    "qps_multiple": 1,
+    "writer": {"count_per_node": 1, "port_base": 9101},
+    "reader": {"count_per_node": 1, "port_base": 9201, "num_threads": 1},
+    "duration": 0,
+}
+
+
+@pytest.fixture(autouse=True)
+def _no_sleep(monkeypatch):
+    monkeypatch.setattr(fixtures.engine_module.time, "sleep", lambda s: None)
+
+
+def _ctx():
+    return fixtures.make_ctx(
+        ts="T", ts_dir="/tmp/res",
+        globals={"remote_dir": "/r", "remote_results_dir": "/r/res"})
+
+
+def _run(engine, scenario, deploy, cfg):
+    workload = {"engine": engine, "scenario": scenario, "deploy": deploy,
+                "workload": {"name": "w1", "path": "", "cfg": cfg}}
+    runner = surface.runner_for(workload)
+    rec = fixtures.RecordingCDeploy(exec_result="123")
+    runner.deploy = rec
+    ctx = _ctx()
+    ctx["deploy"] = deploy
+    outcome = runner.run(ctx, workload)
+    return rec, outcome, ctx
+
+
+def _http_paths(rec):
+    return [c[3] for c in rec.calls if c[0] == "http"]
+
+
+def _cmds(rec):
+    return [c[2] for c in rec.calls if c[0] in ("exec", "exec_long")]
+
+
+def test_golden_python_ssh_basic():
+    rec, outcome, _ctx = _run("python", "basic", "ssh", BASIC_CFG)
+    assert rec.events[0] == "create_workers"
+    assert "upload_files" in rec.events
+    assert rec.events.count("remove_keys:pre-run") == 1
+    assert rec.events.count("remove_keys:config-end") == 1
+    cmds = _cmds(rec)
+    assert any("generate-data" in c for c in cmds)
+    assert any("--num-clients 1" in c for c in cmds)
+    assert any("--num-threads 2" in c for c in cmds)
+    assert outcome.sweep_target["worker"] == "n1"
+
+
+def test_golden_python_ssh_pipeline():
+    rec, outcome, _ctx = _run("python", "pipeline", "ssh", PIPE_CFG)
+    assert rec.events.count("remove_keys:pre-run") == 1
+    cmds = _cmds(rec)
+    assert any("--role reader" in c for c in cmds)
+    assert any("--role writer" in c for c in cmds)
+    paths = _http_paths(rec)
+    assert "/start" in paths and "/shutdown" in paths
+    assert outcome.sweep_target["worker"] == "n1"
+
+
+def test_golden_kvtest_ssh_basic():
+    rec, outcome, _ctx = _run("kvtest", "basic", "ssh", BASIC_CFG)
+    assert rec.events.count("remove_keys:pre-run") == 1
+    cmds = _cmds(rec)
+    assert any("nohup" in c for c in cmds)
+    paths = _http_paths(rec)
+    assert "/health" in paths and "/start" in paths and "/stop" in paths
+
+
+def test_golden_kvtest_ssh_pipeline():
+    rec, outcome, _ctx = _run("kvtest", "pipeline", "ssh", PIPE_CFG)
+    cmds = _cmds(rec)
+    assert any("nohup" in c for c in cmds)
+    paths = _http_paths(rec)
+    assert "/health" in paths and "/start" in paths and "/stop" in paths
+
+
+def test_golden_eight_cells_run_to_outcome():
+    for engine in ("python", "kvtest"):
+        for scenario in ("basic", "pipeline"):
+            for deploy in ("ssh", "k8s"):
+                cfg = BASIC_CFG if scenario == "basic" else PIPE_CFG
+                rec, outcome, _ctx = _run(engine, scenario, deploy, cfg)
+                assert outcome.name == "w1"
+                assert outcome.has_artifacts is True
+                assert "remove_keys:config-end" in rec.events
+                assert outcome.sweep_target is not None
+
+
+def test_window_hooks_fire():
+    events = []
+    workload = {"engine": "python", "scenario": "basic", "deploy": "ssh",
+                "workload": {"name": "w1", "path": "", "cfg": BASIC_CFG}}
+    runner = surface.runner_for(workload)
+    rec = fixtures.RecordingCDeploy(exec_result="123")
+    runner.deploy = rec
+    ctx = _ctx()
+    ctx["on_window_end"] = lambda w: events.append(("end", w["size"]))
+    ctx["on_measure_start"] = lambda w: events.append(("start", w["size"]))
+    runner.run(ctx, workload)
+    assert events == [("start", "1MB"), ("end", "1MB")]

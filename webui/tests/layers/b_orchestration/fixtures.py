@@ -98,6 +98,8 @@ def make_ctx(**over):
         "cluster_snapshot": {"nodes": {}},
         "store_nodes": ["n1"],
         "matrix": None,
+        "cluster": {"_deploy": "ssh", "nodes": {}},
+        "globals": {},
     }
     ctx.update(over)
     return ctx

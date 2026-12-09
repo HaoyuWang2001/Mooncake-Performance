@@ -195,9 +195,20 @@ class Kvtest(Engine):
         role = plan.get("role")
         if role:
             base = plan.get("base") or plan
-            return kvtest_plan.single_role_plan(cfg, base, role)
-        return kvtest_plan.adapt_plan(
-            cfg, plan, int(plan.get("node_count", 1)))
+            result = kvtest_plan.single_role_plan(cfg, base, role)
+        else:
+            result = kvtest_plan.adapt_plan(
+                cfg, plan, int(plan.get("node_count", 1)))
+        merged = dict(plan)
+        merged.update(result)
+        merged["processes"] = [
+            dict(w, kind="managed", role="writer")
+            for w in merged.get("writers") or []
+        ] + [
+            dict(r, kind="managed", role="reader")
+            for r in merged.get("readers") or []
+        ]
+        return merged
 
     def files(self, plan):
         cfg = (plan or {}).get("cfg") or {}
@@ -311,7 +322,9 @@ def _marker_probe(marker):
 
 
 def _kvtest_entries(plan, role):
-    entries = plan.get("instances")
+    entries = plan.get("processes")
+    if entries is None:
+        entries = plan.get("instances")
     if entries is None:
         entries = list(plan.get("writers") or []) \
             + list(plan.get("readers") or [])

@@ -41,7 +41,8 @@ class Runner:
                 ctx, workload, plan, self.engine, self.deploy)
             # 4) 收尾：config-end 清库 → 条件原始日志回拉 → 收尾钩子
             self._stage = "config-end"
-            self.deploy.remove_keys(ctx, workload, "config-end")
+            self.deploy.remove_keys(ctx, workload, "config-end",
+                                    target=self._remove_target(plan))
             if (ctx["flags"].get("pull_raw_logs")
                     or ctx["flags"].get("png")):
                 self._stage = "pull-raw"
@@ -75,6 +76,15 @@ class Runner:
         except Exception:                              # noqa: BLE001
             pass
         self._plan = None
+
+    @staticmethod
+    def _remove_target(plan):
+        """清库坐标的通用派生（计划契约键；场景负责生产）。"""
+        workers = (plan or {}).get("workers") or []
+        return {"worker": workers[0] if workers else None,
+                "runner": (plan or {}).get("runner"),
+                "log_dir": (plan or {}).get("remote_log_dir"),
+                "log_name": (plan or {}).get("name")}
 
     def _outcome(self, ctx, workload, plan, result):
         name = workload["workload"]["name"]
