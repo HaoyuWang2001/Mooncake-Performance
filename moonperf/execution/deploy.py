@@ -4,14 +4,21 @@
 - 既有 Deployment 端口（deployments/{ssh,k8s}）承载 run 级生命周期与
   分发/执行/回拉（过渡实现，工作单元的物化逻辑随 C3 收口）；
 - remove-keys 门控（remove_keys.py）、残留 reap 与 run 级工作单元删除
-  （cleanup.py）在本层新实现。
+  （cleanup.py）在本层新实现；容量探测（capacity.py）与会合树清理
+  （本文件的 etcd 原语）也在此层。
 
 约束：不出现引擎实现或场景逻辑——计划数据一律来自参数。
 """
+import json
+import os
+import shlex
+import sys
+
 from utils import log
 
+from moonperf.core import paths as core_paths
 from moonperf.deployments.base import deployment_for
-from moonperf.execution import cleanup, remove_keys
+from moonperf.execution import capacity, cleanup, remove_keys
 
 
 def _plan_name(plan):
@@ -22,7 +29,42 @@ class Deploy:
     name = ""
 
     def _port(self, ctx):
-        return deployment_for(ctx["cluster"])
+        cluster = ctx["cluster"]
+        port = cluster.get("_deployment")
+        if port is None:
+            port = deployment_for(cluster)
+            cluster["_deployment"] = port
+        return port
+
+    # ---- run 级准备（B 的 prerun 调用）----
+    def activate(self, ctx):
+        """集群活化：控制器/命名空间设置/节点丰富；k8s 信息入 globals。"""
+        cluster = ctx["cluster"]
+        port = deployment_for(cluster)
+        cluster["_deployment"] = port
+        info = port.activate(cluster) or {}
+        settings = info.get("settings") or {}
+        if settings:
+            ctx["globals"]["_pod_workspace"] = settings["pod_workspace"]
+
+    def probe_store_capacity(self, ctx):
+        """探测 master 指标并解析有效容量（WARN-only）；写 globals。"""
+        capacity.discover_store_capacity(ctx["cluster"], ctx["globals"])
+        capacity.log_store_capacity(ctx["globals"])
+
+    def wipe_rendezvous_tree(self, ctx):
+        """清掉上次崩溃运行遗留的整棵会合树（WARN-only）。"""
+        endpoints = (ctx.get("globals") or {}).get("etcd_endpoints") or ""
+        endpoints = endpoints.strip() if isinstance(endpoints, str) else ""
+        if not endpoints:
+            return
+        try:
+            n = _etcd_delete_prefix(ctx["cluster"], endpoints, "mcbench/")
+            if n:
+                log("[k8s-pipeline] etcd: wiped {} stale mcbench/ keys".format(
+                    n))
+        except Exception as exc:                   # noqa: BLE001
+            log("[WARN] etcd stale-key wipe failed: {}".format(exc))
 
     # ---- workload 级机械动作 ----
     def create_workers(self, ctx, plan):
@@ -127,3 +169,64 @@ class K8sDeploy(Deploy):
     def cleanup_workers(self, ctx, plan):
         """k8s 进程随 pod 生命周期；工作单元统一在 run 级删除（方案甲）。"""
         return None
+
+
+# ---- etcd 会合树原语（run 级；orchestrator 侧，不触达场景/引擎）----------
+def _bench_etcd():
+    """scripts/bench_etcd.py（stdlib 网关客户端；同 benchmark.py 的引入方式）。"""
+    scripts = os.path.join(core_paths.ROOT, "scripts")
+    if scripts not in sys.path:
+        sys.path.insert(0, scripts)
+    import bench_etcd
+    return bench_etcd
+
+
+def _etcd_http_urls(cluster, endpoints):
+    """网关基址：k8s 模式先经控制器解析 Service DNS（并缓存）。"""
+    et = _bench_etcd()
+    if cluster is not None and cluster.get("_controller") is not None:
+        cache = cluster.setdefault("_etcd_resolved", {})
+        if endpoints not in cache:
+            try:
+                cache[endpoints] = remove_keys._resolve_addr(endpoints)
+            except Exception as exc:               # noqa: BLE001
+                log("[WARN] etcd endpoint resolution via controller: {}".format(
+                    exc))
+                cache[endpoints] = endpoints
+        endpoints = cache[endpoints] or endpoints
+    return et.endpoint_urls(endpoints)
+
+
+def _controller_etcd_post(cluster, endpoints, path, payload, timeout):
+    """经控制器向 etcd 网关 POST（k8s 模式编排器不可直达集群内 etcd）。"""
+    from utils import controller_exec
+    c = cluster["_controller"]
+    body = json.dumps(payload)
+    last = None
+    for url in _etcd_http_urls(cluster, endpoints):
+        cmd = ("curl -s --max-time {t} -X POST "
+               "-H 'Content-Type: application/json' -d {d} {u}").format(
+                   t=int(max(1, timeout)), d=shlex.quote(body),
+                   u=shlex.quote(url + path))
+        out, rc = controller_exec(c, cmd)
+        if rc == 0 and out.strip():
+            try:
+                return json.loads(out)
+            except ValueError:
+                last = "bad json: {}".format(out.strip()[:120])
+        else:
+            last = (out or "").strip()[:120]
+    raise RuntimeError("etcd gateway {} failed via controller: {}".format(
+        path, last))
+
+
+def _etcd_delete_prefix(cluster, endpoints, prefix, timeout=5):
+    """前缀删除：k8s 经控制器；ssh 直连。返回删除键数。"""
+    et = _bench_etcd()
+    if cluster is not None and cluster.get("_controller") is not None:
+        payload = {"key": et._b64(prefix),
+                   "range_end": et._b64(et._prefix_end(prefix))}
+        out = _controller_etcd_post(cluster, endpoints, "/v3/kv/deleterange",
+                                    payload, timeout)
+        return int(out.get("deleted", 0) or 0)
+    return et.kv_delete_prefix(endpoints, prefix, timeout)

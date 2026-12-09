@@ -7,6 +7,7 @@ from moonperf.deployments.k8s import workers as k8s_workers_module
 from moonperf.deployments.ssh import deployment as ssh_deployment_module
 from moonperf.deployments.ssh import scripts as ssh_scripts_module
 from moonperf.engines.kvtest import plan as kvtest_plan_module
+from moonperf.execution import capacity as capacity_module
 from moonperf.execution import cleanup as cleanup_ops
 from moonperf.execution import deploy as deploy_module
 from moonperf.execution import engine as engine_module
@@ -30,6 +31,12 @@ class FakePort:
         self.events = []
         self.calls = []
         self.exec_result = ""
+        self.activate_info = {}
+
+    def activate(self, cluster):
+        self.events.append("activate")
+        self.calls.append(("activate", cluster))
+        return dict(self.activate_info)
 
     def prepare_run(self, cluster, *, ts, dry_run=False):
         self.events.append("prepare_run")

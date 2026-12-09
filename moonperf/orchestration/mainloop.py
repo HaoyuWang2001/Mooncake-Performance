@@ -11,6 +11,7 @@ import os
 from utils import log
 
 from moonperf.collection.interface import Collector
+from moonperf.core.snapshot import cluster_snapshot
 from moonperf.execution import ScenarioFailed, runner_for
 from moonperf.orchestration import (background, finalize, lifecycle,
                                     postprocess, prerun)
@@ -55,19 +56,23 @@ def run(run_specs):
 
 
 def _assemble(ctx):
-    """B 的装配点：D/E 实例入 ctx。钩子接线【名单待 prerun 设计】。"""
+    """B 的装配点：D/E 实例入 ctx。钩子名单终稿（签名由 C 消费）：
+      on_measure_start(window)  测量窗口起   → 诊断会话 stage 开始
+      on_window_end(window)     窗口结束      → 诊断会话 stage 边界
+      on_workload_end(...)      workload 终   → 诊断会话收尾 + 离群点台账
+      rendezvous(what, size)    会合屏障      → etcd 会合实现
+    实现随 D 层填充批接线；未接线时 C 侧按缺省跳过。"""
     ctx["collector"] = Collector()
     ctx["reporter"] = Reporter()
     ctx["check_stop"] = lifecycle.check_stop
     ctx["stop_exception"] = lifecycle.StopRequested   # C 的模板按此类型原样放行停机
-    # 【接缝】on_window_end → Collector.collect（通道以参数注入）、
-    # on_measure_start / on_workload_end → 诊断会话边界：随开跑前操作设计落定。
 
 
 def _handle_failure(ctx, exc):
     """失败后果全在此（B）；早报表自身失败不得顶替原始异常。"""
     log("[FAIL] scenario {}: {} (stage: {})".format(
         exc.name, exc.cause, exc.stage))
+    ctx["cluster_snapshot"] = cluster_snapshot(ctx["cluster"])
     try:
         log_dir = exc.log_dir or os.path.join(ctx["ts_dir"], "logs", exc.name)
         ctx["reporter"].write_workload_report(
@@ -96,7 +101,7 @@ def _frozen_view(ctx):
     return {
         "flags": dict(ctx["flags"]), "ts": ctx["ts"], "ts_dir": ctx["ts_dir"],
         "deploy": ctx["deploy"], "dry_run": ctx["dry_run"],
-        "cluster_snapshot": ctx["cluster_snapshot"],
+        "cluster_snapshot": cluster_snapshot(ctx["cluster"]),
         "store_nodes": list(ctx["store_nodes"] or []),
         "matrix": ctx.get("matrix"),
         "collector": ctx["collector"], "reporter": ctx["reporter"],

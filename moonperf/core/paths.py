@@ -4,7 +4,13 @@ Pure layout: no engine/scenario/deployment names.  Remote paths are always
 POSIX while local paths follow the host OS; mixing them was a real bug
 (Windows orchestrator inserted a backslash into a bash path).
 """
+import os
 import posixpath
+
+ROOT = os.path.dirname(os.path.dirname(os.path.dirname(
+    os.path.abspath(__file__))))
+CONFIGS_DIR = os.path.join(ROOT, "configs")
+RESULTS_DIR = os.path.join(ROOT, "outputs")
 
 
 def remote_layout(globals_cfg, ts):

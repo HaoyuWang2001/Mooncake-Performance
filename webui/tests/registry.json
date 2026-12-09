@@ -8123,6 +8123,39 @@
     "test_window_hooks_fire"
    ],
    "e2e": []
+  },
+  {
+   "id": "E-490",
+   "module": "benchmark",
+   "desc": "开跑前操作：序列（活化/旋钮/会合树清理/容量/清理/身份/本地/部署准备）、冻结契约、停止单一来源、快照刷新、矩阵活化",
+   "req": "",
+   "unit": [
+    "test_pre_run_sequence",
+    "test_pre_run_does_not_pollute_run_specs",
+    "test_pre_run_dry_run_skips_reap_and_local",
+    "test_pre_run_standalone_cleanup_returns_after_reap",
+    "test_pre_run_unique_ts_dir",
+    "test_pre_run_result_dir_must_stay_under_results",
+    "test_pre_run_result_dir_must_not_exist",
+    "test_pre_run_result_dir_flattens_ts",
+    "test_master_type_validation",
+    "test_matrix_activation",
+    "test_matrix_all_monitors_off_disables",
+    "test_setup_stop_reads_flags",
+    "test_check_stop_honours_stop_file",
+    "test_frozen_view_refreshes_snapshot",
+    "test_failure_report_uses_fresh_snapshot",
+    "test_activate_caches_port_and_records",
+    "test_activate_reuses_cached_port",
+    "test_activate_writes_pod_workspace",
+    "test_probe_store_capacity_delegates",
+    "test_wipe_rendezvous_tree_without_endpoints",
+    "test_wipe_rendezvous_tree_calls_delete",
+    "test_wipe_rendezvous_tree_swallows_errors",
+    "test_store_capacity_min_rule",
+    "test_store_capacity_single_sources"
+   ],
+   "e2e": []
   }
  ]
 }

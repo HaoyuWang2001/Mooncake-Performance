@@ -1,12 +1,15 @@
 """B · 停机生命周期：信号注册、停止状态、运行级清理操作（B 的职责）。
 
-运行级清理的机械实现（拆 ns/工作区、杀台账进程、删整目录）归 C 的
-run 级面，待运行层设计落定后回填；本文件保留策略与等待循环。
+停止状态的单一来源是 ``utils``：内存事件（信号 / WebUI STOP 触发）或
+stop 文件（WebUI 写入）。本模块只做信号接线、检查点与运行级清理的策略，
+机械实现（拆 ns/工作区、杀台账进程、删整目录）归 C 的 run 级面。
 """
 import atexit
+import os
 import signal
 import time
 
+import utils
 from utils import log
 
 
@@ -14,34 +17,55 @@ class StopRequested(RuntimeError):
     """请求停止（Ctrl+C / SIGTERM / WebUI STOP）。"""
 
 
-_STOPPED = False
 _CLEANUP_CTX = None
 _ATEXIT_REGISTERED = False
+_STOP_SIGNALS = 0
 
 
 def register_signal_handlers():
-    """注册 SIGINT / SIGTERM：收到信号后置停止标记。"""
+    """注册 SIGINT / SIGTERM / SIGBREAK：第一次请求停止，第二次强退。"""
 
     def _handler(signum, frame):
+        global _STOP_SIGNALS
+        _STOP_SIGNALS += 1
+        if _STOP_SIGNALS >= 2:
+            log("[STOP] second signal -> force exit (cleanup skipped)")
+            os._exit(130)
+        log("[STOP] signal {}: entering cleanup "
+            "(press again to force)".format(signum))
         request_stop()
 
-    for name in ("SIGINT", "SIGTERM"):
+    for name in ("SIGINT", "SIGTERM", "SIGBREAK"):
         sig = getattr(signal, name, None)
-        if sig is not None:
+        if sig is None:
+            continue
+        try:
             signal.signal(sig, _handler)
+        except (OSError, ValueError):
+            pass
+
+
+def setup_stop(flags):
+    """开跑前停止设施：stop 文件（WebUI STOP）与 verbose 开关。"""
+    flags = flags or {}
+    path = flags.get("stop_file") or os.environ.get("BENCH_STOP_FILE")
+    if path:
+        utils.set_stop_file(path)
+    utils.set_verbose(
+        bool(flags.get("verbose"))
+        or os.environ.get("MC_BENCH_VERBOSE", "") == "1")
 
 
 def request_stop():
-    global _STOPPED
-    _STOPPED = True
+    utils.request_stop()
 
 
 def stop_requested():
-    return _STOPPED
+    return utils.stop_requested()
 
 
 def check_stop():
-    if _STOPPED:
+    if utils.stop_requested():
         raise StopRequested("stop requested")
 
 

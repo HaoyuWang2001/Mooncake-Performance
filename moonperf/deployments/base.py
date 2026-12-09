@@ -19,6 +19,14 @@ class Deployment(object):
 
     name = ""
 
+    def activate(self, cluster):
+        """开跑前活化：在 cluster 上挂运行期对象，返回激活信息 dict。
+
+        部署特有差异（控制器 / 命名空间设置 / 节点丰富）收在适配器里；
+        调用方只读返回的通用信息，不判断部署类型。
+        """
+        raise NotImplementedError
+
     def prepare_run(self, cluster, *, ts, dry_run=False):
         """run 级准备（命名空间/prerun 等）；无生命周期差异的部署为空操作。"""
         raise NotImplementedError

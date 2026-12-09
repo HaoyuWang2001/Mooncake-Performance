@@ -18,6 +18,17 @@ class K8sDeployment(Deployment):
         self.cluster = cluster
 
     # ---- 生命周期 ------------------------------------------------------
+    def activate(self, cluster):
+        """控制器 + 命名空间设置 + 节点丰富（fail fast），打印身份信息。"""
+        from . import lifecycle as k8s_lifecycle
+        controller = k8s_lifecycle.build_controller(cluster)
+        cluster["_controller"] = controller
+        settings = k8s_lifecycle.k8s_settings(cluster)
+        k8s_lifecycle.enrich_k8s_nodes(cluster)
+        k8s_lifecycle.log_controller_info(controller)
+        return {"controller": controller, "settings": settings,
+                "template": k8s_lifecycle._pod_template_path(cluster)}
+
     def prepare_run(self, cluster, *, ts, dry_run=False):
         bm = _bm()
         bm.k8s_workspace_dirs(cluster, dry_run=dry_run)

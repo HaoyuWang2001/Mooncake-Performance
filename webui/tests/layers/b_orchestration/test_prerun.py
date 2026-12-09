@@ -1,0 +1,195 @@
+#!/usr/bin/env python3
+"""E-490：开跑前操作——序列、冻结契约、停止设施、快照、矩阵、身份推导。"""
+import pytest
+
+from layers.b_orchestration import fixtures
+
+pytestmark = pytest.mark.layer
+
+
+class FakeCDeploy:
+    """记录式 C 面：run 级准备动作只记次序。"""
+
+    def __init__(self, events):
+        self.events = events
+
+    def activate(self, ctx):
+        self.events.append("activate")
+        ctx["cluster"]["_activated"] = True
+
+    def wipe_rendezvous_tree(self, ctx):
+        self.events.append("wipe")
+
+    def probe_store_capacity(self, ctx):
+        self.events.append("probe")
+
+    def cleanup_leftovers(self, ctx):
+        self.events.append("cleanup_leftovers")
+
+    def prepare_environment(self, ctx):
+        self.events.append("prepare_run")
+
+
+@pytest.fixture
+def prerun_env(monkeypatch, tmp_path):
+    events = []
+    deploy = FakeCDeploy(events)
+    monkeypatch.setattr(fixtures.prerun, "deploy_for", lambda name: deploy)
+    monkeypatch.setattr(fixtures.prerun, "apply_parallel_knobs",
+                        lambda g: events.append("knobs"))
+    monkeypatch.setattr(fixtures.prerun.lifecycle, "setup_stop",
+                        lambda flags: events.append("stop"))
+    monkeypatch.setattr(fixtures.prerun.lifecycle, "check_stop", lambda: None)
+    monkeypatch.setattr(fixtures.prerun, "set_detail_log",
+                        lambda path: events.append(("detail", path)))
+    monkeypatch.setattr(fixtures.prerun, "close_detail_log", lambda: None)
+    monkeypatch.setattr(fixtures.prerun.core_paths, "RESULTS_DIR",
+                        str(tmp_path))
+    monkeypatch.setattr(fixtures.prerun.time, "strftime",
+                        lambda fmt: "20260101-0000")
+    return events
+
+
+def test_pre_run_sequence(prerun_env, tmp_path):
+    ctx = fixtures.prerun.pre_run(fixtures.make_run_specs())
+    seq = [e for e in prerun_env if isinstance(e, str)]
+    assert seq == ["stop", "activate", "knobs", "wipe", "probe",
+                   "cleanup_leftovers", "prepare_run"]
+    assert ("detail", str(tmp_path / "20260101-0000" / "benchmark.log")) \
+        in prerun_env
+    assert ctx["ts"] == "20260101-0000"
+    assert ctx["ts_dir"] == str(tmp_path / "20260101-0000")
+    assert ctx["store_nodes"] == ["n1"]
+    assert ctx["cluster"]["_activated"] is True
+    assert ctx["cluster"]["_deploy"] == "ssh"
+
+
+def test_pre_run_does_not_pollute_run_specs(prerun_env):
+    specs = fixtures.make_run_specs()
+    ctx = fixtures.prerun.pre_run(specs)
+    assert "_activated" not in specs["channels"]["cluster"]
+    assert "_deployment" not in specs["channels"]["cluster"]
+    assert ctx["cluster"] is not specs["channels"]["cluster"]
+    assert ctx["globals"] is not specs["channels"]["global"]
+
+
+def test_pre_run_dry_run_skips_reap_and_local(prerun_env):
+    ctx = fixtures.prerun.pre_run(fixtures.make_run_specs(dry_run=True))
+    assert "cleanup_leftovers" not in prerun_env
+    assert not any(isinstance(e, tuple) for e in prerun_env)
+    assert "prepare_run" in prerun_env       # 部署准备带 dry_run 照常执行
+    assert ctx["ts"] is not None
+
+
+def test_pre_run_standalone_cleanup_returns_after_reap(prerun_env):
+    ctx = fixtures.prerun.pre_run(fixtures.make_run_specs(specs=[]))
+    assert prerun_env[-1] == "cleanup_leftovers"
+    assert ctx["ts"] is None and ctx["ts_dir"] is None
+
+
+def test_pre_run_unique_ts_dir(prerun_env, tmp_path):
+    (tmp_path / "20260101-0000").mkdir()
+    ctx = fixtures.prerun.pre_run(fixtures.make_run_specs())
+    assert ctx["ts"] == "20260101-0000-1"
+
+
+def test_pre_run_result_dir_must_stay_under_results(prerun_env):
+    with pytest.raises(fixtures.prerun.ConfigError):
+        fixtures.prerun.pre_run(
+            fixtures.make_run_specs(result_dir="/tmp/outside-results"))
+
+
+def test_pre_run_result_dir_must_not_exist(prerun_env, tmp_path):
+    target = tmp_path / "run-x"
+    target.mkdir()
+    with pytest.raises(fixtures.prerun.ConfigError):
+        fixtures.prerun.pre_run(
+            fixtures.make_run_specs(result_dir=str(target)))
+
+
+def test_pre_run_result_dir_flattens_ts(prerun_env, tmp_path):
+    target = tmp_path / "parent" / "rank"
+    ctx = fixtures.prerun.pre_run(
+        fixtures.make_run_specs(result_dir=str(target)))
+    assert ctx["ts"] == "parent-rank"
+    assert ctx["ts_dir"] == str(target)
+
+
+def test_master_type_validation(prerun_env):
+    specs = fixtures.make_run_specs()
+    specs["channels"]["global"].pop("master_type")
+    with pytest.raises(fixtures.prerun.ConfigError):
+        fixtures.prerun.pre_run(specs)
+
+
+def test_matrix_activation(prerun_env, monkeypatch):
+    class FakeProf:
+        def load_matrix(self, path):
+            return {"trigger": "whole_run",
+                    "tools": {"mem": {"enabled": True}}}
+
+    monkeypatch.setattr(fixtures.prerun, "_prof_core", lambda: FakeProf())
+    ctx = fixtures.prerun.pre_run(
+        fixtures.make_run_specs(profile="configs/_ssh/profile.json"))
+    assert ctx["matrix"]["trigger"] == "whole_run"
+
+
+def test_matrix_all_monitors_off_disables(prerun_env, monkeypatch):
+    class FakeProf:
+        def load_matrix(self, path):
+            return {"trigger": "whole_run",
+                    "tools": {"mem": {"enabled": True}}}
+
+    monkeypatch.setattr(fixtures.prerun, "_prof_core", lambda: FakeProf())
+    ctx = fixtures.prerun.pre_run(fixtures.make_run_specs(
+        profile="configs/_ssh/profile.json", monitor_mem="off"))
+    assert ctx["matrix"] is None
+
+
+# ---- 停止设施：单一来源 + stop 文件 ----------------------------------------
+
+def test_setup_stop_reads_flags(tmp_path, monkeypatch):
+    calls = {}
+    monkeypatch.setattr(fixtures.utils_module, "set_stop_file",
+                        lambda p: calls.__setitem__("file", p))
+    monkeypatch.setattr(fixtures.utils_module, "set_verbose",
+                        lambda v: calls.__setitem__("verbose", v))
+    fixtures.lifecycle.setup_stop(
+        {"stop_file": str(tmp_path / "s.flag"), "verbose": True})
+    assert calls == {"file": str(tmp_path / "s.flag"), "verbose": True}
+
+
+def test_check_stop_honours_stop_file(tmp_path):
+    stop = tmp_path / "stop.flag"
+    fixtures.utils_module.set_stop_file(str(stop))
+    try:
+        fixtures.lifecycle.check_stop()        # 文件未出现：通过
+        stop.write_text("1", encoding="utf-8")
+        with pytest.raises(fixtures.StopRequested):
+            fixtures.lifecycle.check_stop()
+    finally:
+        fixtures.utils_module.clear_stop()
+
+
+# ---- 快照刷新：冻结视图与失败早报表 ----------------------------------------
+
+def test_frozen_view_refreshes_snapshot():
+    ctx = fixtures.make_ctx(
+        collector=fixtures.RecordingCollector(),
+        reporter=fixtures.RecordingReporter())
+    ctx["cluster"]["nodes"]["n2"] = {"ip": "10.0.0.2"}
+    view = fixtures.mainloop._frozen_view(ctx)
+    assert "n2" in view["cluster_snapshot"]["nodes"]
+    ctx["cluster"]["nodes"]["n3"] = {"ip": "10.0.0.3"}
+    assert "n3" not in view["cluster_snapshot"]["nodes"]   # 提交即冻结
+
+
+def test_failure_report_uses_fresh_snapshot(monkeypatch):
+    monkeypatch.setattr(fixtures.lifecycle, "reap_leftovers", lambda ctx: None)
+    ctx = fixtures.make_ctx()
+    ctx["reporter"] = fixtures.RecordingReporter()
+    ctx["cluster"]["nodes"]["pod-new"] = {"ip": "10.9.9.9"}
+    exc = fixtures.ScenarioFailed(
+        fixtures.make_workload("w1"), "run", ValueError("x"))
+    fixtures.mainloop._handle_failure(ctx, exc)
+    assert "pod-new" in ctx["reporter"].snapshots[-1]["nodes"]

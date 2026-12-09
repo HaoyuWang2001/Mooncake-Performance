@@ -5,6 +5,8 @@
 """
 import os
 
+import utils as utils_module
+
 from moonperf.collection.interface import Collector
 from moonperf.execution import RunOutcome, ScenarioFailed
 from moonperf.orchestration import (background, finalize, lifecycle,
@@ -57,10 +59,12 @@ class RecordingReporter(Reporter):
     def __init__(self, events=None):
         self.events = events if events is not None else []
         self.calls = []
+        self.snapshots = []
 
     def write_workload_report(self, ctx, workload, log_dir,
                               cluster_snapshot, store_nodes, *, early=False):
         self.calls.append(("write_workload_report", log_dir, early))
+        self.snapshots.append(cluster_snapshot)
         self.events.append("write_workload_report")
         return [{"cfg": workload["workload"]["name"], "instance": "TOTAL"}]
 
@@ -103,3 +107,27 @@ def make_ctx(**over):
     }
     ctx.update(over)
     return ctx
+
+
+def make_run_specs(specs=None, **flags_over):
+    """A 层冻结契约的最小样本：flags + 三通道原文 + 每 workload spec。"""
+    flags = {
+        "deploy": "ssh", "dry_run": False, "stop_file": None,
+        "verbose": False, "profile": None,
+        "cluster": "configs/_ssh/cluster.json",
+        "global_cfg": "configs/_ssh/global.json",
+        "result_dir": None, "monitor_mem": None, "monitor_urma": None,
+    }
+    flags.update(flags_over)
+    channels = {
+        "cluster": {"_deploy": "ssh",
+                    "nodes": {"n1": {"ip": "10.0.0.1"}}},
+        "global": {"master_type": "http", "master_addr": "1.2.3.4:9003",
+                   "remote_dir": "/r", "remote_results_dir": "/r/res",
+                   "mooncake_store_nodes": ["n1"]},
+        "profile": None,
+    }
+    if specs is None:
+        specs = [make_workload("w1")]
+    return {"flags": flags, "channels": channels,
+            "deploy": flags["deploy"], "specs": specs}

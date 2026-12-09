@@ -13,6 +13,9 @@ class SSHDeployment(Deployment):
     def __init__(self, cluster):
         self.cluster = cluster
 
+    def activate(self, cluster):
+        return {}                       # 直连节点：无控制器/工作区可活化
+
     def prepare_run(self, cluster, *, ts, dry_run=False):
         return None                     # 直连节点：无命名空间/工作区
 

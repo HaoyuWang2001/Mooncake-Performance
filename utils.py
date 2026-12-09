@@ -256,6 +256,32 @@ def stop_requested():
     return bool(path and os.path.exists(path))
 
 
+# --- bounded-parallelism knobs (global.json "parallel") ---------------------
+# Applied once at startup; module globals so the many min(FANOUT_WORKERS, n)
+# call sites stay untouched. fanout covers exec / HTTP fan-out / config push /
+# launch / exit-wait; pull covers controller SFTP pulls (the remote daemon
+# caps concurrent channels at ~10, stay at/below).
+FANOUT_WORKERS = 16
+PULL_WORKERS = 10
+
+
+def apply_parallel_knobs(globals_cfg):
+    """Startup: global.json parallel.fanout_workers / parallel.pull_workers
+    override the module defaults."""
+    global FANOUT_WORKERS, PULL_WORKERS
+    block = (globals_cfg or {}).get("parallel") or {}
+    try:
+        FANOUT_WORKERS = max(1, int(
+            block.get("fanout_workers", FANOUT_WORKERS)))
+    except (TypeError, ValueError):
+        pass
+    try:
+        PULL_WORKERS = max(1, int(
+            block.get("pull_workers", PULL_WORKERS)))
+    except (TypeError, ValueError):
+        pass
+
+
 def is_k8s_node(node):
     return node.get("kind") == "k8s-pod"
 
