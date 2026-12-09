@@ -47,6 +47,14 @@ def test_b_orchestration_surface_map():
         _assert_from(fn, "benchmark.py")
 
 
+def test_b_orchestration_surface_map_new_face():
+    """新主链的物理位置（迁移清单）：新编排面 + C 导出的命名契约。"""
+    _assert_from(b_orchestration.run, "moonperf/orchestration/mainloop.py")
+    _assert_from(b_orchestration.ScenarioFailed, "moonperf/execution/outcome.py")
+    _assert_from(b_orchestration.RunOutcome, "moonperf/execution/outcome.py")
+    _assert_from(b_orchestration.runner_for, "moonperf/execution/cells.py")
+
+
 def test_c_run_surface_map():
     for obj in (c_run.deployment_for, c_run.Deployment, c_run.DeploymentError):
         _assert_from(obj, "moonperf/deployments/base.py")

@@ -1,50 +1,102 @@
-"""B · 主链 run(run_specs)。
+"""B · 主链 run(run_specs)：逐 workload 编排（B 唯一的循环，循环体零格子分叉）。
 
-跑：开跑前操作 → 逐 workload（建 runner → run → destroy）→ 收尾。
-停：任意检查点抛 StopRequested；B 先完成停机收场再向上冒出。
-dry-run：C 读 ctx["dry_run"] 只打印不执行；D/E 不被调用（无产物）；
-         B 里只在收尾前出现一次。
-【逐 workload 的内部流程与后处理流程待订正。】
+四条路径：
+  成功  → destroy → 提交后台报表（冻结视图）→ 刷新 last_success
+  失败  → ScenarioFailed → 一行 [FAIL] + 早报表 + reap + keep-debug → 记账
+  停止  → StopRequested 穿透循环 → 停机收场（汇合后台 + cleanup_on_stop）→ 冒出
+  bug   → 其他异常穿透（不吞、不伪装成失败）
 """
+import os
+
+from utils import log
+
 from moonperf.collection.interface import Collector
-from moonperf.execution import runner_for
-from moonperf.orchestration import background, finalize, lifecycle
-from moonperf.orchestration import postprocess, prerun
+from moonperf.execution import ScenarioFailed, runner_for
+from moonperf.orchestration import (background, finalize, lifecycle,
+                                    postprocess, prerun)
 from moonperf.report.interface import Reporter
 
 
 def run(run_specs):
-    ctx = prerun.pre_run(run_specs)
+    ctx = prerun.pre_run(run_specs)              # 【占位：开跑前操作待设计】
+    _assemble(ctx)
+    lifecycle.register_cleanup(ctx)
+
+    outcomes, failed, last_success = [], [], None
+    try:
+        for workload in run_specs["specs"]:      # 顺序即语义：B 不排序不合并
+            lifecycle.check_stop()               # workload 边界 = 最安全停止点
+            name = workload["workload"]["name"]
+            runner = runner_for(workload)        # 8 格查表：B 不看三元组
+            try:
+                outcome = runner.run(ctx, workload)
+            except ScenarioFailed as exc:        # 失败契约单通道
+                _handle_failure(ctx, exc)
+                failed.append(name)
+                continue                         # 单点失败不中断 sweep
+            finally:
+                runner.destroy(ctx)              # 成功失败都收：进程级幂等（不删 pod）
+            if outcome.has_artifacts:
+                background.submit(name, postprocess.post_process,
+                                  _frozen_view(ctx), workload, outcome)
+            outcomes.append(outcome)
+            last_success = outcome               # 仅成功者刷新（失败路径已 continue）
+
+        if ctx["dry_run"]:                       # B 中两处 dry 之一；D/E 全程未被触碰
+            lifecycle.unregister_cleanup()
+            return {"mode": "dry-run", "ts": ctx["ts"], "ts_dir": None,
+                    "ok": [o.name for o in outcomes], "failed": failed}
+        result = finalize.finalize(ctx, outcomes, failed, last_success)
+    except lifecycle.StopRequested:
+        _settle_on_stop(ctx, failed)             # 停机收场（含 cleanup_on_stop）
+        raise
+    lifecycle.unregister_cleanup()               # 正常收场已毕，撤 atexit 兜底
+    return result
+
+
+def _assemble(ctx):
+    """B 的装配点：D/E 实例入 ctx。钩子接线【名单待 prerun 设计】。"""
     ctx["collector"] = Collector()
     ctx["reporter"] = Reporter()
     ctx["check_stop"] = lifecycle.check_stop
-    lifecycle.register_cleanup(ctx)
+    # 【接缝】on_window_end → Collector.collect（通道以参数注入）、
+    # on_measure_start / on_workload_end → 诊断会话边界：随开跑前操作设计落定。
 
-    outcomes, failed = [], []
+
+def _handle_failure(ctx, exc):
+    """失败后果全在此（B）；早报表自身失败不得顶替原始异常。"""
+    log("[FAIL] scenario {}: {} (stage: {})".format(
+        exc.name, exc.cause, exc.stage))
     try:
-        for workload in run_specs["specs"]:
-            lifecycle.check_stop()
-            runner = runner_for(workload)
-            try:
-                outcome = runner.run(ctx, workload)
-            except Exception:  # noqa: BLE001  单个 workload 失败不中断 sweep
-                failed.append(workload["workload"]["name"])
-                continue
-            finally:
-                runner.destroy(ctx)
-            if outcome["has_artifacts"]:
-                background.submit(outcome["name"],
-                                  postprocess.post_process,
-                                  ctx, workload, outcome)
-            outcomes.append(outcome)
-    except lifecycle.StopRequested:
-        lifecycle.cleanup_on_stop(ctx)
-        raise
+        log_dir = exc.log_dir or os.path.join(ctx["ts_dir"], "logs", exc.name)
+        ctx["reporter"].write_workload_report(
+            ctx, exc.workload, log_dir,
+            ctx["cluster_snapshot"], ctx["store_nodes"], early=True)
+    except Exception as report_exc:              # noqa: BLE001
+        log("[WARN] early report {}: {}".format(exc.name, report_exc))
+    if ctx["deploy"] == "k8s":
+        ctx["k8s_keep_debug"] = True             # 失败留 ns 供排障（STOP / 下次运行收）
+    lifecycle.reap_leftovers(ctx)                # 【接缝】杀 .state 台账残留（C run 级）
 
-    if ctx["dry_run"]:
-        return {"mode": "dry-run", "ts": ctx["ts"], "ts_dir": None,
-                "ok": [o["name"] for o in outcomes], "failed": failed}
 
-    result = finalize.finalize(ctx, outcomes, failed)
+def _settle_on_stop(ctx, failed):
+    """停机收场：汇合已提交的后台任务；随后 C 清理本次启动的残留。"""
+    for name, ok, _res, err in background.join():
+        if not ok:
+            failed.append(name)
+            log("[FAIL] scenario {}: {}".format(name, err))
+    # 【接缝】在途 workload 的拉日志 + 早报表：随 C 运行层设计落定
+    lifecycle.cleanup_on_stop(ctx)
     lifecycle.unregister_cleanup()
-    return result
+
+
+def _frozen_view(ctx):
+    """后台报表任务的冻结视图：提交时刻快照，不含活 cluster。"""
+    return {
+        "flags": dict(ctx["flags"]), "ts": ctx["ts"], "ts_dir": ctx["ts_dir"],
+        "deploy": ctx["deploy"], "dry_run": ctx["dry_run"],
+        "cluster_snapshot": ctx["cluster_snapshot"],
+        "store_nodes": list(ctx["store_nodes"] or []),
+        "matrix": ctx.get("matrix"),
+        "collector": ctx["collector"], "reporter": ctx["reporter"],
+    }

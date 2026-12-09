@@ -1,9 +1,13 @@
 """B · 停机生命周期：信号注册、停止状态、运行级清理操作（B 的职责）。
 
-运行级清理的机械实现待在开跑前操作设计中确定（当前为空实现）。
+运行级清理的机械实现（拆 ns/工作区、杀台账进程、删整目录）归 C 的
+run 级面，待运行层设计落定后回填；本文件保留策略与等待循环。
 """
 import atexit
 import signal
+import time
+
+from utils import log
 
 
 class StopRequested(RuntimeError):
@@ -57,23 +61,46 @@ def unregister_cleanup():
 
 def _atexit_cleanup():
     ctx = _CLEANUP_CTX
-    if ctx is not None:
-        try:
-            cleanup_on_exit(ctx)
-        except Exception:
-            pass
+    if ctx is None:
+        return
+    if ctx.get("k8s_keep_debug"):
+        # 供排障保留：STOP 显式拆除；否则下次运行 cleanup_leftovers 回收
+        return
+    try:
+        cleanup_on_exit(ctx)
+    except Exception:
+        pass
+
+
+def hold_for_debug(ctx):
+    """keep-debug：阻塞等待 STOP/Ctrl+C（每 300s 一行提示）后抛 StopRequested；
+    收场（cleanup_on_stop）交给停机路径。崩溃退出时刻意不拆（下次运行回收）。"""
+    log("[k8s][DEBUG] holding run for troubleshooting; "
+        "press STOP (WebUI) or Ctrl+C to tear down")
+    last = time.time()
+    while not stop_requested():
+        time.sleep(1.0)
+        if time.time() - last >= 300:
+            last = time.time()
+            log("[k8s][DEBUG] still holding (STOP to tear down)")
+    raise StopRequested("stop requested")
 
 
 def cleanup_on_exit(ctx):
-    """正常结束：拆除部署环境。【待设计】"""
+    """正常结束：拆除部署环境（k8s 删命名空间与工作区；ssh 无）。【待 C 回填】"""
     ...
 
 
 def cleanup_on_stop(ctx):
-    """被停止：为已完成的 workload 出报表，并清理本次启动的残留。【待设计】"""
+    """被停止：杀本次启动的远端进程、删 k8s 命名空间。【待 C 回填】"""
     ...
 
 
 def cleanup_cluster(ctx):
-    """--clean-up：删除集群每个节点上的整个测试目录。【待设计】"""
+    """--clean-up：删除集群每个节点上的整个测试目录。【待 C 回填】"""
+    ...
+
+
+def reap_leftovers(ctx):
+    """杀 .state 台账里记录的残留进程。【接缝】机械归 C run 级面。"""
     ...
