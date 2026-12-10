@@ -76,3 +76,9 @@ def test_etcd_http_urls_uses_service_resolution(monkeypatch):
     assert rendezvous._deploy._etcd_http_urls(
         cluster, "etcd://svc.ns:17779") == ["http://10.0.0.9:17779"]
     assert calls and calls[0][0] == "etcd://svc.ns:17779"
+
+
+def test_kvtest_needs_no_rendezvous():
+    from moonperf.execution import engine as engine_mod
+    assert engine_mod.Kvtest.needs_rendezvous is False
+    assert engine_mod.Python.needs_rendezvous is True

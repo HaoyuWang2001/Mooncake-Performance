@@ -8243,7 +8243,8 @@
     "test_barrier_timeout_raises",
     "test_scenario_hook_takes_priority",
     "test_scenario_falls_back_to_barrier",
-    "test_etcd_http_urls_uses_service_resolution"
+    "test_etcd_http_urls_uses_service_resolution",
+    "test_kvtest_needs_no_rendezvous"
    ],
    "e2e": []
   },

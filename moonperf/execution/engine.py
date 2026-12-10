@@ -69,6 +69,8 @@ class Engine:
 class Python(Engine):
     """python 客户端引擎：单角色 combo 为批处理命令；多角色为受管进程。"""
 
+    needs_rendezvous = True
+
     def realize(self, plan):
         plan = dict(plan or {})
         processes = []
@@ -219,7 +221,13 @@ class Python(Engine):
 
 
 class Kvtest(Engine):
-    """mooncake_kvtest 二进制引擎：受管形态（逐实例进程 + 控制协议）。"""
+    """mooncake_kvtest 二进制引擎：受管形态（逐实例进程 + 控制协议）。
+
+    实例间通过配置里的 nodes[] 直接建链（start_paused + /start），不参与
+    orchestrator 侧的 etcd 会合。
+    """
+
+    needs_rendezvous = False
 
     def prepare(self, ctx, plan, deploy):
         from moonperf.engines.kvtest import instances
