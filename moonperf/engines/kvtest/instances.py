@@ -163,6 +163,8 @@ def prepare_instances(ctx, plan, binder):
                       "host": host_of(cluster, p.get("node"))}
                      for p in processes]
     _ensure_plan_fields(cfg, plan)
+    plan["binary"] = (cfg.get("kvtest") or {}).get(
+        "binary", "mooncake_kvtest")
     targets = store_targets(globals_cfg, cluster_session)
     writer_count = sum(1 for p in processes if p.get("role") == "writer")
     ds_bytes = parse_size_bytes(ds) if ds else 0
