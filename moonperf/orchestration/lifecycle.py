@@ -110,25 +110,35 @@ def hold_for_debug(ctx):
     raise StopRequested("stop requested")
 
 
+def _during_cleanup(fn):
+    """收尾期间关闭停止门：远端 teardown 命令必须跑完（stop 文件已存在）。"""
+    from utils import set_cleanup_mode
+    set_cleanup_mode(True)
+    try:
+        fn()
+    finally:
+        set_cleanup_mode(False)
+
+
 def cleanup_on_exit(ctx):
     """正常结束：拆除部署环境（k8s 删命名空间与工作区；ssh 无）。"""
     from moonperf.execution import deploy_for
-    deploy_for(ctx["deploy"]).cleanup_on_exit(ctx)
+    _during_cleanup(lambda: deploy_for(ctx["deploy"]).cleanup_on_exit(ctx))
 
 
 def cleanup_on_stop(ctx):
     """被停止：杀本次启动的远端进程、删 k8s 命名空间。"""
     from moonperf.execution import deploy_for
-    deploy_for(ctx["deploy"]).cleanup_on_stop(ctx)
+    _during_cleanup(lambda: deploy_for(ctx["deploy"]).cleanup_on_stop(ctx))
 
 
 def cleanup_cluster(ctx):
     """--clean-up：删除集群每个节点上的整个测试目录。"""
     from moonperf.execution import deploy_for
-    deploy_for(ctx["deploy"]).cleanup_cluster(ctx)
+    _during_cleanup(lambda: deploy_for(ctx["deploy"]).cleanup_cluster(ctx))
 
 
 def reap_leftovers(ctx):
     """杀 .state 台账里记录的残留进程（含 k8s 残留命名空间回收）。"""
     from moonperf.execution import deploy_for
-    deploy_for(ctx["deploy"]).cleanup_leftovers(ctx)
+    _during_cleanup(lambda: deploy_for(ctx["deploy"]).cleanup_leftovers(ctx))

@@ -8295,6 +8295,17 @@
     "test_k8s_bind_rejects_missing_pods"
    ],
    "e2e": []
+  },
+  {
+   "id": "E-499",
+   "module": "benchmark",
+   "desc": "停止收尾门控：cleanup 期间绕过 stop 门（远端 teardown 必须跑完），结束后恢复",
+   "req": "",
+   "unit": [
+    "test_cleanup_mode_disables_stop_gate",
+    "test_cleanup_on_stop_bypasses_stop_gate"
+   ],
+   "e2e": []
   }
  ]
 }

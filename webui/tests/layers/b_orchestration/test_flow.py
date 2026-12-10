@@ -261,3 +261,39 @@ def test_finalize_keep_debug_skips_teardown_and_holds(env, monkeypatch):
         fixtures.finalize.finalize(ctx, [], [], None)
     assert "cleanup_on_exit" not in events
     assert "hold" in events
+
+
+def _set_stop_file(monkeypatch, tmp_path):
+    import threading
+    stop = tmp_path / "STOP"
+    stop.write_text("1", encoding="utf-8")
+    monkeypatch.setattr(fixtures.utils_module, "_STOP_FILE", str(stop))
+    monkeypatch.setattr(fixtures.utils_module, "_STOP_EVENT",
+                        threading.Event())
+
+
+def test_cleanup_mode_disables_stop_gate(tmp_path, monkeypatch):
+    _set_stop_file(monkeypatch, tmp_path)
+    assert fixtures.utils_module.stop_requested() is True
+    fixtures.utils_module.set_cleanup_mode(True)
+    try:
+        assert fixtures.utils_module.stop_requested() is False
+    finally:
+        fixtures.utils_module.set_cleanup_mode(False)
+    assert fixtures.utils_module.stop_requested() is True
+
+
+def test_cleanup_on_stop_bypasses_stop_gate(tmp_path, monkeypatch):
+    import moonperf.execution as execution
+    _set_stop_file(monkeypatch, tmp_path)
+    seen = {}
+
+    class D:
+        def cleanup_on_stop(self, ctx):
+            seen["stop"] = fixtures.utils_module.stop_requested()
+
+    monkeypatch.setattr(execution, "deploy_for", lambda name: D())
+    fixtures.lifecycle.cleanup_on_stop({"deploy": "ssh"})
+    assert seen["stop"] is False
+    # 收尾结束恢复门控
+    assert fixtures.utils_module.stop_requested() is True
