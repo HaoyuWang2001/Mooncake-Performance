@@ -31,12 +31,13 @@ def test_kvtest_map_builds_single_pass_command():
     ctx = _ctx()
     ctx["_kvtest_start_epochs"] = {"8KB": 100.0}
     out = map_mod._kvtest_map(ctx, d, ENTRY, "/r/scripts", PLAN,
-                              {"master_type": "http"})
+                              {"master_type": "http"}, digest_k=24)
     cmd = [c[2] for c in d.calls if c[0] == "exec"][0]
     assert "--kvtest-map-instance" in cmd
     assert "--kvtest-samples " + ENTRY["out_dir"] + "/latency_samples.csv" in cmd
     assert "--summary " + ENTRY["out_dir"] + "/summary.json" in cmd
     assert "--start-epoch 100.0" in cmd and "--warmup-s 3.0" in cmd
+    assert "--digest-k 24" in cmd
     assert out == [ENTRY["log_base"] + ".stats.json",
                    ENTRY["log_base"] + ".csvstats.json"]
 
