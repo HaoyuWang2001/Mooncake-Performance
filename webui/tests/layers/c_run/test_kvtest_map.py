@@ -76,3 +76,12 @@ def test_kvtest_partial_builds_job(monkeypatch):
 
 def test_kvtest_partial_dry_run_noop():
     assert map_mod._kvtest_partial(_ctx(dry_run=True), PLAN, [ENTRY]) is None
+
+
+def test_client_role_uses_union_op_library():
+    """basic 的 client 单进程：put(upsert)/get(get_buffer) 均可收集。"""
+    import logstats as ls
+    assert ls.kvtest_role_ops("writer") == ls.KVTEST_WRITE_OPS
+    assert ls.kvtest_role_ops("reader") == ls.KVTEST_READ_OPS
+    client_ops = ls.kvtest_role_ops("client")
+    assert "get_buffer" in client_ops and "upsert" in client_ops

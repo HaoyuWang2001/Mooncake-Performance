@@ -257,8 +257,10 @@ def check_client_objects(art):
         readers += sum(1 for v in cobjs.values() if v.get("role") == "reader")
     assert total == n_inst, (total, n_inst)
     meta = d.get("meta") or {}
-    is_pipeline = ((meta.get("scenario") or meta.get("mode")) in
-                   ("pipeline", "kvtest")) or meta.get("engine") == "kvtest"
+    # 形态由场景轴决定（legacy mode="kvtest" 即 pipeline）；engine=kvtest 的
+    # basic 单角色没有 reader 视图，不能按引擎判形态。
+    is_pipeline = (meta.get("scenario") or meta.get("mode")) in (
+        "pipeline", "kvtest")
     if is_pipeline:
         assert readers >= 1, "无 reader 角色实例对象（默认 reader 视图看不到实例）"
 

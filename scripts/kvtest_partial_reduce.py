@@ -54,7 +54,7 @@ def _instances(stats_products, csv_products, metas):
         cs = cs or {}
         role = (m.get("role") or "").strip().lower()
         ops = st.get("ops") or {}
-        lib = ls.KVTEST_WRITE_OPS if role == "writer" else ls.KVTEST_READ_OPS
+        lib = ls.kvtest_role_ops(role)
         op = m.get("op") or next((o for o in ops if o in lib), None)
         opd = ops.get(op) or {}
         cs_ops = cs.get("ops") or {}

@@ -295,9 +295,14 @@ def _instance_log(plan, proc, ds):
     base = "{}/{}.benchmark_c1_t{}_{}".format(
         plan.get("remote_log_dir") or "", plan.get("name") or "",
         int(plan.get("reader_threads") or 1), ds)
-    if proc.get("role") == "reader":
+    role = proc.get("role")
+    if role == "reader":
         return "{}.reader_{}_r{}_p{}.log".format(
             base, proc.get("node"), proc.get("index"), proc.get("port"))
+    if role == "client":
+        return "{}.client_{}_i{}_p{}.log".format(
+            base, proc.get("node"), proc.get("iid", proc.get("index")),
+            proc.get("port"))
     return "{}.writer_{}_w{}.log".format(
         base, proc.get("node"), proc.get("gid") or proc.get("iid"))
 

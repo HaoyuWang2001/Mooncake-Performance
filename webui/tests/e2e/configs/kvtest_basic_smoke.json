@@ -1,0 +1,29 @@
+{
+  "scenario": "basic",
+  "engine": "kvtest",
+  "work_mode": "get",
+  "protocol": "tcp",
+  "key_prefix": "mc_k8s_e2e_basic",
+  "key_count": 1000,
+  "operation": "get_buffer",
+  "duration": 30,
+  "warmup": {
+    "duration": 3
+  },
+  "batch_size": 1,
+  "data_size": [
+    "8KB"
+  ],
+  "target_qps": 20,
+  "reader": {
+    "operation": "get_buffer",
+    "num_threads": 1,
+    "count_per_node": 1,
+    "port_base": 9201
+  },
+  "kvtest": {
+    "binary": "/home/Mooncake/outputs/bin/mooncake_kvtest",
+    "verify_level": "size",
+    "local_port_base": 12345
+  }
+}

@@ -791,6 +791,17 @@ KVTEST_READ_OPS = frozenset(
     ("get", "get_buffer", "batch_get_buffer", "exist"))
 
 
+def kvtest_role_ops(role):
+    """Role -> op library. basic 的 client 单进程按产物决定（put/get 均可）。"""
+    if role == "writer":
+        return KVTEST_WRITE_OPS
+    if role == "reader":
+        return KVTEST_READ_OPS
+    return KVTEST_WRITE_OPS | KVTEST_READ_OPS
+
+
+
+
 def kvtest_instance_ops_stats(path, ops, warmup_sec=None, digest_k=None,
                               start_epoch=None):
     """Streaming per-op FORMAL stats for one kvtest request-sample CSV.
@@ -1025,7 +1036,7 @@ def kvtest_map_instance(samples, summary_path, role, node=None, pod=None,
         raise RuntimeError("kvtest map: summary unreadable: "
                            + str(summary_path))
     role = (role or "").strip().lower()
-    role_ops = KVTEST_WRITE_OPS if role == "writer" else KVTEST_READ_OPS
+    role_ops = kvtest_role_ops(role)
     warm = float(warmup_s or 0)
     cutoff = ((float(start_epoch) + warm)
               if (start_epoch and warm > 0) else None)

@@ -33,9 +33,9 @@
   "dual": 42
  },
  "scripts/logstats.py": {
-  "kvtest": 46,
+  "kvtest": 50,
   "pipeline": 6,
-  "basic": 4,
+  "basic": 5,
   "k8s": 0,
   "pod": 19,
   "ssh": 0,

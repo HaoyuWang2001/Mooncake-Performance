@@ -79,12 +79,12 @@
    "engine": "kvtest",
    "scenario": "basic",
    "deploy": "k8s",
-   "substrate": "contract-only",
-   "supported": false,
-   "config": null,
+   "substrate": "k8s-lab",
+   "supported": true,
+   "config": "webui/tests/e2e/configs/kvtest_basic_smoke.json",
    "csv_header": "basic",
    "unified_artifacts": true,
-   "reason": "kvtest basic runner 尚未实现（Q16：P6 用新架构补齐）"
+   "reason": ""
   },
   {
    "id": "kvtest-basic-ssh",

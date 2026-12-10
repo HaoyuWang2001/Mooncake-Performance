@@ -268,7 +268,72 @@ class Kvtest(Engine):
         return files
 
     def gen_data(self, ctx, plan, deploy):
-        """二进制自含数据：空操作。"""
+        """pipeline：二进制自含数据（空操作）；basic reader：编排器 prefill。
+
+        basic.cpp 的 get 族预热读取"编排器 prefill"写好的键：/start 前先用
+        二进制的一次性 prefill 模式（前台）写满 key 区间。写侧（put 族）由
+        被测进程自己建键，无需预填充。
+        """
+        if plan.get("role") != "reader":
+            return None
+        import base64
+        import json as _json
+
+        from moonperf.engines.kvtest import config as kvtest_config
+        from moonperf.engines.kvtest import instances as kvtest_instances
+
+        cfg = plan.get("cfg") or {}
+        globals_cfg = ctx.get("globals") or {}
+        cluster_session = ctx.get("cluster_session") or {}
+        targets = kvtest_instances.store_targets(globals_cfg,
+                                                 cluster_session)
+        entries = _kvtest_entries(plan, None)
+        if not entries:
+            return None
+        node = entries[0].get("node")
+        scripts_dir = plan.get("remote_dir") or posixpath.dirname(
+            plan.get("runner") or "")
+        runner = posixpath.join(scripts_dir, "run_kvtest.sh")
+        binary = plan.get("binary") or ""
+        remote_log_dir = plan.get("remote_log_dir") or ""
+        name = plan.get("name") or ""
+        key_count = int(plan.get("key_count")
+                        or cfg.get("key_count", 1000) or 1000)
+        port = int((cfg.get("kvtest") or {}).get("local_port_base", 12345)
+                   or 12345)
+        for ds in [str(s) for s in (plan.get("sizes") or [])] or [""]:
+            out_dir = "{}/{}.prefill.{}".format(remote_log_dir, name, ds)
+            cfg_file = out_dir + ".json"
+            log_file = out_dir + ".log"
+            stage = kvtest_config.build_basic_stage_config(
+                cfg, globals_cfg, ds, "prefill", key_count, out_dir, port,
+                targets)
+            if ctx.get("dry_run"):
+                log("[dry-run] kvtest prefill {}: {} keys on {}".format(
+                    ds, key_count, node))
+                continue
+            payload = base64.b64encode(
+                _json.dumps(stage).encode("utf-8")).decode("ascii")
+            deploy.exec(ctx, node,
+                        "mkdir -p {d} && printf '%s' {p} | base64 -d > {f}"
+                        .format(d=_q(out_dir), p=_q(payload),
+                                f=_q(cfg_file)))
+            log("[kvtest] prefill {}: {} keys on {}".format(
+                ds, key_count, node))
+            deploy.exec(ctx, node,
+                        "bash {r} {l} {c} {b}".format(
+                            r=_q(runner), l=_q(log_file), c=_q(cfg_file),
+                            b=_q(binary)))
+            rc = str(deploy.exec(
+                ctx, node, "cat {}.exitrc 2>/dev/null".format(
+                    _q(log_file))) or "").strip()
+            if rc not in ("0", ""):
+                tail = str(deploy.exec(
+                    ctx, node, "tail -20 {} 2>/dev/null".format(
+                        _q(log_file))) or "")
+                raise RuntimeError(
+                    "kvtest prefill {} failed (rc={}):\n{}".format(
+                        ds, rc, tail))
         return None
 
     # ---- 拉起 -------------------------------------------------------------
