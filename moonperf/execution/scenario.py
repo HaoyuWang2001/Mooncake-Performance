@@ -234,9 +234,11 @@ class Pipeline(Scenario):
                         item.get("iid", item.get("gid", item.get("index", 0))))
             plan_for_window = dict(plan, processes=window, pids=[])
             engine.launch(ctx, plan_for_window, deploy, role="reader")
-            _rendezvous(ctx, plan_for_window, "readers", ds)
+            if getattr(engine, "needs_rendezvous", True):
+                _rendezvous(ctx, plan_for_window, "readers", ds)
             engine.launch(ctx, plan_for_window, deploy, role="writer")
-            _rendezvous(ctx, plan_for_window, "writers", ds)
+            if getattr(engine, "needs_rendezvous", True):
+                _rendezvous(ctx, plan_for_window, "writers", ds)
             engine.start(ctx, plan_for_window, deploy)
             _hook(ctx, "on_measure_start", {"size": ds})
             engine.wait(ctx, plan_for_window, deploy)
