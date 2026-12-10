@@ -63,3 +63,16 @@ def test_scenario_falls_back_to_barrier(monkeypatch):
                         lambda ctx, prefix, n, **k: calls.append((prefix, n)))
     scenario._rendezvous(_ctx(), {"readers": [1, 2, 3]}, "readers", "1MB")
     assert calls == [("readers", 3)]
+
+
+def test_etcd_http_urls_uses_service_resolution(monkeypatch):
+    """k8s 模式必须经 kubectl 落 ClusterIP（orchestrator 解析不了 svc DNS）。"""
+    calls = []
+    monkeypatch.setattr(
+        rendezvous._deploy._deploy_session, "resolve_k8s_addr",
+        lambda value, cluster: calls.append((value, cluster)) or
+        "etcd://10.0.0.9:17779")
+    cluster = {"_controller": {"ip": "1.1.1.1"}}
+    assert rendezvous._deploy._etcd_http_urls(
+        cluster, "etcd://svc.ns:17779") == ["http://10.0.0.9:17779"]
+    assert calls and calls[0][0] == "etcd://svc.ns:17779"
