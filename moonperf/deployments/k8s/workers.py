@@ -309,3 +309,42 @@ def _log_deployment_events(controller, ns, deploy):
                 deploy, "\n".join(lines[-25:])))
     except Exception:                              # noqa: BLE001
         pass
+
+
+def deployment_pods(cluster, run_label, role, dry_run=False):
+    """按 label 列出某个角色 Deployment 的 pod 名（名字排序）。"""
+    if dry_run:
+        return []
+    c = cluster["_controller"]
+    ns = k8s_settings(cluster)["namespace"]
+    out, rc = controller_run(
+        c, ["-n", ns, "get", "pods", "-l",
+            "run={},role={}".format(run_label, role),
+            "-o", "jsonpath={.items[*].metadata.name}"], check=False)
+    if rc != 0:
+        raise RuntimeError(
+            "cannot list pods (run={}, role={}): {}".format(
+                run_label, role, out.strip()[:200]))
+    return sorted(p for p in out.split() if p)
+
+
+def register_pod(cluster, pod, role, run_label, dry_run=False):
+    """把 Deployment 的 pod 注册为运行时节点（ip/fabric/host_ip 现场取值）。"""
+    k8s = k8s_settings(cluster)
+    c = cluster["_controller"]
+    ns = k8s["namespace"]
+    if dry_run:
+        ip, k8s_node = "10.0.0.0", ""
+    else:
+        ip, k8s_node = wait_pod_ready(cluster, pod)
+    host_ip = "" if dry_run else _k8s_pod_host_ip(c, ns, pod)
+    cluster.setdefault("nodes", {})[pod] = {
+        "kind": "k8s-pod", "_pod": pod, "_ns": ns,
+        "_ctx": c.get("_ctx", ""), "_controller": c,
+        "_controller_workspace": k8s["controller_workspace"],
+        "_run_label": run_label, "_role": role,
+        "ip": ip, "fabric_ip": ip, "host_ip": host_ip}
+    if not dry_run:
+        log("[k8s] pod {} ready (role={}, ns={}, ip={}, node={})".format(
+            pod, role, ns, ip, k8s_node or "?"))
+    return pod

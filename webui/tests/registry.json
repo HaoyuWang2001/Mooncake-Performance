@@ -8281,6 +8281,18 @@
     "test_finalize_strict_when_rows_but_no_digest"
    ],
    "e2e": []
+  },
+  {
+   "id": "E-498",
+   "module": "benchmark",
+   "desc": "k8s 工作单元绑定：worker_specs 由进程拓扑派生、物化后 pod 名回填计划坐标",
+   "req": "",
+   "unit": [
+    "test_k8s_derive_worker_specs_from_processes",
+    "test_k8s_binds_pods_to_process_nodes",
+    "test_k8s_bind_rejects_missing_pods"
+   ],
+   "e2e": []
   }
  ]
 }
