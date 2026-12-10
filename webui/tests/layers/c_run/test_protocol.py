@@ -154,3 +154,18 @@ def test_python_wait_treats_zombie_as_dead():
     fixtures.engine_module.Python().wait(_ctx(), plan, d)
     cmd = d.calls[0][2]
     assert "/proc/42/stat" in cmd and '"Z"' in cmd
+
+
+def test_kvtest_launch_uses_run_kvtest_script():
+    """场景 runner 是 python 客户端脚本；kvtest 必须用自己的启动脚本。"""
+    d = fixtures.RecordingCDeploy(exec_result="777")
+    plan = {"runner": "/r/scripts/run_benchmark_pipeline.sh",
+            "remote_dir": "/r/scripts", "binary": "mooncake_kvtest",
+            "instances": [{"iid": 0, "role": "writer", "node": "n1",
+                           "port": 9301, "log": "/r/logs/i0.log",
+                           "cfg_file": "/r/cfg/i0.json", "payload": "e30=",
+                           "size": "1MB"}]}
+    fixtures.engine_module.Kvtest().launch(_ctx(), plan, d)
+    cmds = [c[2] for c in d.calls]
+    assert any("bash /r/scripts/run_kvtest.sh /r/logs/i0.log "
+               "/r/cfg/i0.json mooncake_kvtest" in c for c in cmds)

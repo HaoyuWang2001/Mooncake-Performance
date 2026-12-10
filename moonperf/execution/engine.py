@@ -13,6 +13,7 @@
 
 不出现场景名或部署实现的概念——通道一律经 deploy 参数获得。
 """
+import posixpath
 import time
 
 from utils import log
@@ -272,7 +273,10 @@ class Kvtest(Engine):
 
     # ---- 拉起 -------------------------------------------------------------
     def launch(self, ctx, plan, deploy, *, role=None):
-        runner = plan.get("runner") or ""
+        # kvtest 有自己的启动脚本（场景 runner 是 python 客户端的脚本）
+        scripts_dir = plan.get("remote_dir") or posixpath.dirname(
+            plan.get("runner") or "")
+        runner = posixpath.join(scripts_dir, "run_kvtest.sh")
         binary = plan.get("binary") or ""
         for entry in _kvtest_entries(plan, role):
             payload = entry.get("payload")

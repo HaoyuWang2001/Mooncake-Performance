@@ -8107,7 +8107,8 @@
     "test_kvtest_stop_and_wait",
     "test_kvtest_gen_data_noop",
     "test_python_gen_data_runs_on_every_worker",
-    "test_python_wait_treats_zombie_as_dead"
+    "test_python_wait_treats_zombie_as_dead",
+    "test_kvtest_launch_uses_run_kvtest_script"
    ],
    "e2e": []
   },
