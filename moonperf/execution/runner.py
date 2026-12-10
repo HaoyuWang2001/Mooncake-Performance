@@ -38,6 +38,12 @@ class Runner:
             # 2) 资源：工作单元与文件
             self._stage = "resources"
             self.deploy.create_workers(ctx, plan)
+            # 报表主节点：配置显式 client_node 优先（直连），否则取物化后的
+            # 首个工作单元（k8s 即 client pod；legacy _primary_node 同款）
+            cfg = workload["workload"]["cfg"]
+            workers = plan.get("workers") or []
+            cfg["_primary_node"] = cfg.get("client_node") or (
+                workers[0] if workers else None)
             self.deploy.upload_files(ctx, plan, self.engine.files(plan))
             # 3) 场景执行：清库/数据准备/起跑/窗口/停止全在场景次序内
             self._stage = "execute"
