@@ -185,3 +185,75 @@ def test_write_scenario_csv_pipeline_requires_reduced(tmp_path):
     with pytest.raises(RuntimeError, match="reduced.json"):
         _impl.write_scenario_csv(
             str(tmp_path), cfg, "20260101-0000", "/cfg/w1.json", {}, [])
+
+
+def _write_reduced(tmp_path, meta, sizes, instances):
+    unit = tmp_path / "report" / "8KB"
+    unit.mkdir(parents=True, exist_ok=True)
+    (unit / "reduced.json").write_text(json.dumps({
+        "meta": meta, "sizes": sizes, "instances": instances}),
+        encoding="utf-8")
+
+
+_PCTS = {k: 1.0 for k in ("p50_ms", "p90_ms", "p95_ms", "p99_ms",
+                          "p999_ms", "p9999_ms")}
+
+
+def test_write_scenario_csv_kvtest_basic_client_row(tmp_path):
+    """kvtest basic：client 行 → BASIC 表头（key_count 来自配置）。"""
+    inst = {"iid": 0, "role": "client", "op": "get_buffer",
+            "node": "10.0.0.1", "total": 600, "success": 600,
+            "failure": 0, "wall_s": 30.0, "bytes": 600 * 8192,
+            "avg_ms": 1.4, "min_ms": 0.8, "max_ms": 4.4,
+            "pcts": dict(_PCTS), "thresholds": {}, "notify": {}, "queue": {}}
+    _write_reduced(tmp_path, {"config": "w1", "scenario": "basic",
+                              "engine": "kvtest", "deploy": "k8s"},
+                   {"8KB": {"summary": {"bytes": 600 * 8192,
+                                        "wall_s": 30.0,
+                                        "throughput_mb_s": 0.16}}},
+                   [inst])
+    cfg = {"scenario": "basic", "engine": "kvtest",
+           "operation": "get_buffer", "protocol": "tcp",
+           "data_size": ["8KB"], "duration": 30, "warmup": {"duration": 3},
+           "key_count": 1000, "target_qps": 20,
+           "reader": {"count_per_node": 1, "port_base": 9201,
+                      "num_threads": 1, "operation": "get_buffer"},
+           "kvtest": {}}
+    rows = _impl.write_scenario_csv(str(tmp_path), cfg, "T", "/cfg/w1.json",
+                                    None, [], result_dir=str(tmp_path))
+    assert len(rows) == 1
+    assert rows[0]["key_count"] == 1000
+    assert rows[0]["operation"] == "get_buffer"
+    assert rows[0]["total"] == 600 and rows[0]["total_bytes"] == 600 * 8192
+    head = open(str(tmp_path / "w1.csv"), encoding="utf-8").readline()
+    assert head.strip().split(",") == _impl.BASIC_CSV_HEADER
+
+
+def test_write_scenario_csv_kvtest_pipeline_rows_stay_kvtest(tmp_path):
+    """pipeline 行不得携带 key_count（KVTEST 表头回归，e2e 事故）。"""
+    def inst(iid, role, op):
+        return {"iid": iid, "role": role, "op": op, "node": "10.0.0.1",
+                "total": 10, "success": 10, "failure": 0, "wall_s": 10.0,
+                "bytes": 10 * 8192, "avg_ms": 1.0, "min_ms": 0.5,
+                "max_ms": 2.0, "pcts": dict(_PCTS), "thresholds": {},
+                "notify": {}, "queue": {}}
+    _write_reduced(tmp_path, {"config": "w1", "scenario": "pipeline",
+                              "engine": "kvtest", "deploy": "k8s"},
+                   {"8KB": {"role_summaries": {"writer": dict(_PCTS),
+                                               "reader": dict(_PCTS)}}},
+                   [inst(0, "writer", "upsert"),
+                    inst(1, "reader", "get_buffer")])
+    cfg = {"scenario": "pipeline", "engine": "kvtest", "protocol": "tcp",
+           "data_size": ["8KB"], "duration": 10, "base_qps": 20,
+           "writer": {"count_per_node": 1, "port_base": 9101,
+                      "operation": "put"},
+           "reader": {"count_per_node": 1, "port_base": 9201,
+                      "num_threads": 1, "operation": "get_buffer"},
+           "kvtest": {"key_pool_size": 128}}
+    rows = _impl.write_scenario_csv(str(tmp_path), cfg, "T", "/cfg/w1.json",
+                                    None, [], result_dir=str(tmp_path))
+    assert {r["role"] for r in rows} == {"writer", "reader"}
+    for r in rows:
+        assert "key_count" not in r
+    head = open(str(tmp_path / "w1.csv"), encoding="utf-8").readline()
+    assert head.strip().split(",") == _impl.KVTEST_CSV_HEADER

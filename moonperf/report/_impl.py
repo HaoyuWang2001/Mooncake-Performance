@@ -1345,7 +1345,7 @@ def write_scenario_csv(local_log_dir, cfg, ts, cfg_path, cluster=None,
             else:
                 effective_pool = ((cfg.get("_key_space") or {}).get(str(ds))
                                   or cfg.get("key_count", ""))
-            return {
+            row = {
                 "config_name": name,
                 "scenario": cfg["scenario"],
                 "work_mode": cfg.get("work_mode", cfg.get("mode", "")),
@@ -1385,6 +1385,7 @@ def write_scenario_csv(local_log_dir, cfg, ts, cfg_path, cluster=None,
             }
             if role == "client":          # BASIC 表头才消费 key_count
                 row["key_count"] = cfg.get("key_count", "")
+            return row
 
         def fill_metrics(row, inst):
             total = int(inst.get("total") or 0)
