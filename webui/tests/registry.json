@@ -8308,6 +8308,49 @@
     "test_cleanup_on_stop_bypasses_stop_gate"
    ],
    "e2e": []
+  },
+  {
+   "id": "E-500",
+   "module": "kvtest",
+   "desc": "kvtest 实例载荷：key pool（auto/0/正数）、store targets、QPS 拆分、每进程 artifact 坐标与 base64 payload",
+   "req": "",
+   "unit": [
+    "test_store_targets_http_and_etcd",
+    "test_key_budget_and_pool",
+    "test_key_budget_requires_store",
+    "test_split_qps_and_instance_dir",
+    "test_prepare_instances_builds_payload"
+   ],
+   "e2e": []
+  },
+  {
+   "id": "E-501",
+   "module": "benchmark",
+   "desc": "NUMA 绑定：策略/CPU 列表/分片/numactl 前缀、容器跳过、进程序号轮转",
+   "req": "",
+   "unit": [
+    "test_policy_and_cpu_lists",
+    "test_binding_spec_shard_and_exclude",
+    "test_launch_prefix_modes",
+    "test_explicit_k8s_node",
+    "test_binder_round_robin_nodes",
+    "test_binder_container_skips",
+    "test_binder_disabled_and_dry"
+   ],
+   "e2e": []
+  },
+  {
+   "id": "E-502",
+   "module": "kvtest",
+   "desc": "kvtest 收集链：pod single-pass map 命令、逐实例产物回拉、本地 partial reduce",
+   "req": "",
+   "unit": [
+    "test_kvtest_map_builds_single_pass_command",
+    "test_pull_products_kvtest_per_instance_dirs",
+    "test_kvtest_partial_builds_job",
+    "test_kvtest_partial_dry_run_noop"
+   ],
+   "e2e": []
   }
  ]
 }

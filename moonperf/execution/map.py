@@ -53,8 +53,13 @@ def map_and_pull(ctx, plan, deploy, entries):
     digest_k = _digest_k(globals_cfg)
     produced = []
     for entry in entries:
-        produced += _python_map(ctx, deploy, entry, py, scripts, digest_k)
-    _pull_products(ctx, plan, deploy)
+        if entry.get("kind") == "kvtest":
+            produced += _kvtest_map(ctx, deploy, entry, scripts, plan,
+                                    globals_cfg)
+        else:
+            produced += _python_map(ctx, deploy, entry, py, scripts, digest_k)
+    _pull_products(ctx, plan, deploy, entries)
+    _kvtest_partial(ctx, plan, entries)
     return produced
 
 
@@ -96,7 +101,7 @@ def _python_map(ctx, deploy, entry, py, scripts, digest_k):
     return [stats_file, csv_file]
 
 
-def _pull_products(ctx, plan, deploy):
+def _pull_products(ctx, plan, deploy, entries):
     """拉回紧凑产物（原始日志由条件回拉负责）。"""
     log_dir = (plan or {}).get("remote_log_dir") or ""
     if not log_dir:
@@ -104,3 +109,153 @@ def _pull_products(ctx, plan, deploy):
     local = os.path.join(ctx["ts_dir"], "logs", plan.get("name") or "")
     for pattern in ("*.stats.json", "*.csvstats.json", "*.trace.json"):
         deploy.pull_files(ctx, plan, posixpath.join(log_dir, pattern), local)
+    # kvtest：每进程独立目录，按实例目录逐个回拉
+    for entry in entries or []:
+        if entry.get("kind") != "kvtest" or not entry.get("inst_dir"):
+            continue
+        for pattern in ("*.stats.json", "*.csvstats.json", "*.trace.json"):
+            deploy.pull_files(ctx, plan,
+                              posixpath.join(entry["inst_dir"], pattern),
+                              local)
+
+
+def _kvtest_map(ctx, deploy, entry, scripts, plan, globals_cfg):
+    """kvtest 单进程：pod 内 single-pass map（samples+summary）+ trace 产物。"""
+    log_base = entry.get("log_base") or entry["log"]
+    out_dir = entry.get("out_dir") or ""
+    inst_dir = entry.get("inst_dir") or ""
+    role = entry.get("role") or ""
+    iid = entry.get("iid")
+    size = entry.get("size") or ""
+    stats_file = log_base + ".stats.json"
+    csv_file = log_base + ".csvstats.json"
+    source_name = "{}.{}.samples.csv".format(
+        os.path.basename(log_base), role)
+    start = (ctx.get("_kvtest_start_epochs") or {}).get(str(size)) or 0
+    warmup = float(((plan.get("cfg") or {}).get("warmup") or {})
+                   .get("duration", 0) or 0)
+    node = ((ctx.get("cluster") or {}).get("nodes") or {}).get(
+        entry.get("worker")) or {}
+    pod = node.get("_pod") or ""
+    py = "python3"
+    if not pod:
+        py = deploy_session.resolve_venv(ctx["cluster"], globals_cfg) or "python3"
+    if ctx.get("dry_run"):
+        log_detail("[map] (dry-run) kvtest i{} on {}".format(
+            iid, entry.get("worker")))
+        return []
+    cmd = ("{py} {sc} --kvtest-map-instance --kvtest-samples {sa} "
+           "--summary {su} --role {role} --size {ds} --iid {iid} "
+           "--instance-dir {d} --start-epoch {start} --warmup-s {warm} "
+           "--out-stats {os} --out-csvstats {oc} --node {node} --pod {pod} "
+           "--remote-path {rp} --source-name {sn}").format(
+               py=shlex.quote(py),
+               sc=shlex.quote(posixpath.join(scripts, "logstats.py")),
+               sa=shlex.quote(posixpath.join(out_dir, "latency_samples.csv")),
+               su=shlex.quote(posixpath.join(out_dir, "summary.json")),
+               role=shlex.quote(role), ds=shlex.quote(size), iid=iid,
+               d=shlex.quote(inst_dir), start=float(start), warm=warmup,
+               os=shlex.quote(stats_file), oc=shlex.quote(csv_file),
+               node=shlex.quote(entry.get("worker") or ""), pod=shlex.quote(pod),
+               rp=shlex.quote(stats_file + ".gz"), sn=shlex.quote(source_name))
+    try:
+        deploy.exec(ctx, entry["worker"], cmd)
+    except Exception as exc:                       # noqa: BLE001
+        log("[WARN] [map] kvtest logstats failed on {}: {}".format(
+            entry.get("worker"), exc))
+        return []
+    produced = [stats_file, csv_file]
+    traces = _kvtest_trace(ctx, deploy, entry, scripts, py, warmup)
+    produced += traces
+    log_detail("[map] kvtest i{} {} -> stats+csvstats{}".format(
+        iid, role, " + trace" if traces else ""))
+    return produced
+
+
+def _kvtest_trace(ctx, deploy, entry, scripts, py, warmup):
+    """pod 内 tracestats：glog 分段合并成一个 trace 产物（失败为空）。"""
+    log_base = entry.get("log_base") or entry["log"]
+    glog_dir = log_base + ".glog.d"
+    try:
+        out = deploy.exec(
+            ctx, entry["worker"],
+            "find {d} -maxdepth 1 -type f -name '*.INFO.*' 2>/dev/null "
+            "| sort".format(d=shlex.quote(glog_dir)))
+    except Exception:                              # noqa: BLE001
+        return []
+    files = [ln.strip() for ln in str(out or "").splitlines() if ln.strip()]
+    if not files:
+        return []
+    trace_file = log_base + ".trace.json"
+    cmd = "{py} {sc} {logs}".format(
+        py=shlex.quote(py),
+        sc=shlex.quote(posixpath.join(scripts, "tracestats.py")),
+        logs=" ".join("--log {}".format(shlex.quote(f)) for f in files))
+    cmd += " --out {}".format(shlex.quote(trace_file))
+    cmd += " --node {} --role {} --size {}".format(
+        shlex.quote(entry.get("worker") or ""),
+        shlex.quote(entry.get("role") or ""),
+        shlex.quote(entry.get("size") or ""))
+    if warmup:
+        cmd += " --warmup-s {}".format(float(warmup))
+    try:
+        deploy.exec(ctx, entry["worker"], cmd)
+    except Exception as exc:                       # noqa: BLE001
+        log_detail("[map] kvtest trace failed i{}: {}".format(
+            entry.get("iid"), exc))
+        return []
+    return [trace_file]
+
+
+def _kvtest_partial(ctx, plan, entries):
+    """本地 partial reduce：stats/csvstats(/trace) -> report/<ds>/partial.json.gz。"""
+    rows = [e for e in (entries or []) if e.get("kind") == "kvtest"]
+    if not rows or ctx.get("dry_run"):
+        return
+    cfg = plan.get("cfg") or {}
+    local = os.path.join(ctx["ts_dir"], "logs", plan.get("name") or "")
+    by_size = {}
+    for entry in rows:
+        by_size.setdefault(str(entry.get("size") or ""), []).append(entry)
+    reducer = _script("partial_reduce", "kvtest_partial_reduce.py")
+    flags = ctx.get("flags") or {}
+    for size, group in by_size.items():
+        red_dir = os.path.join(local, "report", size)
+        os.makedirs(red_dir, exist_ok=True)
+        instances = []
+        for entry in group:
+            base = os.path.basename(entry.get("log_base") or entry["log"])
+            instances.append({
+                "iid": int(entry.get("iid") or 0),
+                "node": entry.get("worker") or "",
+                "pod": ((((ctx.get("cluster") or {}).get("nodes") or {})
+                         .get(entry.get("worker")) or {}).get("_pod") or ""),
+                "role": entry.get("role") or "",
+                "size": size,
+                "stats": base + ".stats.json",
+                "csvstats": base + ".csvstats.json",
+                "trace": base + ".trace.json",
+            })
+        meta = {
+            "config": plan.get("name") or "",
+            "mode": cfg.get("scenario") or "pipeline",
+            "scenario": cfg.get("scenario") or "pipeline",
+            "engine": "kvtest",
+            "deploy": ctx.get("deploy") or "",
+            "launch_mode": "single",
+            "qps_target": plan.get("total_qps") or 0,
+            "protocol": cfg.get("protocol") or "",
+            "cluster_cfg": os.path.basename(flags.get("cluster") or ""),
+            "global_cfg": os.path.basename(flags.get("global_cfg") or ""),
+            "profile_cfg": os.path.basename(flags.get("profile") or ""),
+            "early_stop": False, "unit": size, "unit_size": size,
+            "warmup_s": float((cfg.get("warmup") or {})
+                              .get("duration", 0) or 0),
+        }
+        job = {"dir": local, "out": os.path.join(red_dir, "partial.json.gz"),
+               "ds": size, "meta": meta, "instances": instances}
+        try:
+            reducer.run(job)
+        except Exception as exc:                   # noqa: BLE001
+            log("[WARN] [map] kvtest partial reduce failed ({}): {}".format(
+                size, exc))

@@ -38,7 +38,10 @@ def _no_sleep(monkeypatch):
 def _ctx():
     return fixtures.make_ctx(
         ts="T", ts_dir="/tmp/res",
-        globals={"remote_dir": "/r", "remote_results_dir": "/r/res"})
+        globals={"remote_dir": "/r", "remote_results_dir": "/r/res",
+                 "numa_bind": False, "store_total_size": "1GB",
+                 "master_type": "http"},
+        cluster_session={"SETUP_MASTER_ADDR": "10.0.0.1:9000"})
 
 
 def _run(engine, scenario, deploy, cfg):

@@ -44,6 +44,9 @@ class Runner:
             workers = plan.get("workers") or []
             cfg["_primary_node"] = cfg.get("client_node") or (
                 workers[0] if workers else None)
+            # 工作单元绑定后的物理准备（实例载荷 / 启动前缀 / NUMA）
+            self._stage = "prepare"
+            self.engine.prepare(ctx, plan, self.deploy)
             self.deploy.upload_files(ctx, plan, self.engine.files(plan))
             # 3) 场景执行：清库/数据准备/起跑/窗口/停止全在场景次序内
             self._stage = "execute"

@@ -13,7 +13,8 @@ def test_template_call_sequence():
     outcome = runner.run(fixtures.make_ctx(), fixtures.make_workload("w1"))
     assert events == [
         "scenario.plan", "engine.realize", "scenario.prepare",
-        "deploy.create_workers", "engine.files", "deploy.upload_files",
+        "deploy.create_workers", "engine.prepare", "engine.files",
+        "deploy.upload_files",
         "scenario.execute", "deploy.remove_keys:config-end",
     ]
     assert outcome.name == "w1"
