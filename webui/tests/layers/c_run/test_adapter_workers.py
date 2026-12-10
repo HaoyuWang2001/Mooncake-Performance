@@ -75,3 +75,51 @@ def test_ssh_ship_payloads_delegates_to_scripts(monkeypatch):
     fixtures.ssh_deployment_module.SSHDeployment(cluster).ship_payloads(
         cluster, plan, [], ts="T", cfg_name="put", dry_run=True)
     assert seen == [(plan, True)]
+
+
+def test_k8s_derive_worker_specs_from_processes():
+    fn = fixtures.k8s_deployment_module._derive_worker_specs
+    assert fn({"processes": [{"kind": "batch"}]}) == [{"kind": "pod"}]
+    specs = fn({"processes": [
+        {"role": "writer"}, {"role": "writer"}, {"role": "reader"}]})
+    assert specs == [
+        {"kind": "deployment", "role": "writer", "replicas": 2},
+        {"kind": "deployment", "role": "reader", "replicas": 1}]
+
+
+def test_k8s_binds_pods_to_process_nodes(monkeypatch):
+    events = []
+    monkeypatch.setattr(
+        fixtures.k8s_workers_module, "deployment_pods",
+        lambda cluster, run_label, role, dry_run=False: [
+            "T-put-%s-000" % role, "T-put-%s-001" % role]
+        if role == "writer" else ["T-put-%s-000" % role])
+    monkeypatch.setattr(
+        fixtures.k8s_workers_module, "register_pod",
+        lambda cluster, pod, role, run_label, dry_run=False:
+            events.append((pod, role)))
+    cluster = _k8s_cluster()
+    plan = {"processes": [
+        {"role": "writer", "node": None}, {"role": "writer", "node": None},
+        {"role": "reader", "node": None}]}
+    fn = fixtures.k8s_deployment_module._bind_worker_pods
+    fn(cluster, plan, "T", "put", [
+        {"kind": "deployment", "role": "writer", "replicas": 2},
+        {"kind": "deployment", "role": "reader", "replicas": 1}], False)
+    assert [p["node"] for p in plan["processes"]] == [
+        "T-put-writer-000", "T-put-writer-001", "T-put-reader-000"]
+    assert plan["workers"] == [
+        "T-put-reader-000", "T-put-writer-000", "T-put-writer-001"]
+    assert len(events) == 3
+
+
+def test_k8s_bind_rejects_missing_pods(monkeypatch):
+    monkeypatch.setattr(
+        fixtures.k8s_workers_module, "deployment_pods",
+        lambda *a, **k: [])
+    cluster = _k8s_cluster()
+    plan = {"processes": [{"role": "writer", "node": None}]}
+    fn = fixtures.k8s_deployment_module._bind_worker_pods
+    with pytest.raises(surface.DeploymentError, match="0/1 pods"):
+        fn(cluster, plan, "T", "put",
+           [{"kind": "deployment", "role": "writer", "replicas": 1}], False)

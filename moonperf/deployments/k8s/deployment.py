@@ -11,6 +11,57 @@ def _bm():
     return benchmark
 
 
+def _derive_worker_specs(plan):
+    """进程拓扑 -> worker_specs（无角色 = 单 pod；有角色 = 每角色一个 Deployment）。"""
+    processes = (plan or {}).get("processes") or []
+    roles = []
+    for proc in processes:
+        role = proc.get("role")
+        if role and role not in roles:
+            roles.append(role)
+    if not roles:
+        return [{"kind": "pod"}]
+    return [{"kind": "deployment", "role": role,
+             "replicas": sum(1 for p in processes if p.get("role") == role)}
+            for role in roles]
+
+
+def _bind_worker_pods(cluster, plan, ts, cfg_name, specs, dry_run):
+    """物化后把 pod 名回填进计划；pod 同时注册为运行时节点。"""
+    from . import workers
+    from .lifecycle import k8s_run_label
+    run_label = k8s_run_label(ts, cfg_name)
+    processes = [p for p in ((plan or {}).get("processes") or [])
+                 if p.get("role")]
+    if not processes:                       # 单角色：一个 client pod
+        pods = sorted(
+            name for name, node in (cluster.get("nodes") or {}).items()
+            if node.get("kind") == "k8s-pod"
+            and node.get("_run_label") == run_label)
+        if pods:
+            plan["workers"] = pods
+        return
+    for spec in specs:
+        if spec.get("kind") != "deployment":
+            continue
+        role = spec.get("role") or ""
+        entries = [p for p in processes if p.get("role") == role]
+        if dry_run:
+            pods = ["{}-{}-{:03d}".format(run_label, role, i)
+                    for i in range(len(entries))]
+        else:
+            pods = workers.deployment_pods(cluster, run_label, role)
+            if len(pods) < len(entries):
+                raise DeploymentError(
+                    "role {} has {}/{} pods (run={})".format(
+                        role, len(pods), len(entries), run_label))
+        for entry, pod in zip(entries, pods):
+            entry["node"] = pod
+            workers.register_pod(cluster, pod, role, run_label, dry_run)
+    plan["workers"] = sorted(
+        {p.get("node") for p in processes if p.get("node")})
+
+
 class K8sDeployment(Deployment):
     name = "k8s"
 
@@ -58,13 +109,21 @@ class K8sDeployment(Deployment):
                       if not str(n).startswith("_"))
 
     def ensure_workers(self, cluster, plan, *, ts, cfg_name, dry_run=False):
-        """物化 ConfigMap + 计划声明的 worker_specs（pod / per-role Deployment）。"""
+        """物化 ConfigMap + worker_specs（pod / per-role Deployment）+ 绑定。
+
+        worker_specs 由计划拓扑派生（单角色=pod；多角色=每人一个 Deployment），
+        物化后把 pod 名回填到计划的进程坐标（引擎不再关心 pod 命名）。
+        """
         from . import workers
         workers.ensure_configmap(
             cluster, ts, cfg_name,
             plan.get("scenario_params") or {},
             plan.get("cluster_session") or {}, dry_run)
-        for spec in plan.get("worker_specs") or []:
+        specs = plan.get("worker_specs")
+        if specs is None:
+            specs = _derive_worker_specs(plan)
+            plan["worker_specs"] = specs
+        for spec in specs:
             kind = spec.get("kind")
             if kind == "pod":
                 workers.ensure_pod(cluster, ts, cfg_name, dry_run)
@@ -75,6 +134,7 @@ class K8sDeployment(Deployment):
             else:
                 raise DeploymentError(
                     "unknown worker_specs kind {!r}".format(kind))
+        _bind_worker_pods(cluster, plan, ts, cfg_name, specs, dry_run)
 
     def ship_payloads(self, cluster, plan, files, *, ts, cfg_name,
                       dry_run=False):
