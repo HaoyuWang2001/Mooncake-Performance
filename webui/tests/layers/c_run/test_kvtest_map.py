@@ -70,6 +70,7 @@ def test_kvtest_partial_builds_job(monkeypatch):
     assert job["meta"]["deploy"] == "ssh"
     inst = job["instances"][0]
     assert inst["stats"] == "kvab.i1_p9101.kvtest_8KB.stats.json"
+    assert inst["trace"] is None          # 本地没有 trace 产物时按缺省
     assert inst["role"] == "writer" and inst["iid"] == 1
 
 

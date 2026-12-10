@@ -237,7 +237,9 @@ def _kvtest_partial(ctx, plan, entries):
                 "size": size,
                 "stats": base + ".stats.json",
                 "csvstats": base + ".csvstats.json",
-                "trace": base + ".trace.json",
+                "trace": (base + ".trace.json"
+                          if os.path.isfile(os.path.join(
+                              local, base + ".trace.json")) else None),
             })
         meta = {
             "config": plan.get("name") or "",
