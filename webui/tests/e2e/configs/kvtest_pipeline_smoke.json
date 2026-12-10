@@ -4,7 +4,7 @@
   "work_mode": "rank",
   "protocol": "tcp",
   "key_prefix": "mc_k8s_e2e",
-  "duration": 15,
+  "duration": 30,
   "warmup": {
     "duration": 3
   },

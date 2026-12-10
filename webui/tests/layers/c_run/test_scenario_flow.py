@@ -15,7 +15,7 @@ BASIC_CFG = {
     "operation": "put",
     "writer": {"count_per_node": 1, "port_base": 9101},
     "reader": {"count_per_node": 1, "port_base": 9201, "num_threads": 1},
-    "duration": 0,
+    "duration": 1,
 }
 
 PIPE_CFG = {
@@ -129,3 +129,41 @@ def test_window_hooks_fire():
     ctx["on_measure_start"] = lambda w: events.append(("start", w["size"]))
     runner.run(ctx, workload)
     assert events == [("start", "1MB"), ("end", "1MB")]
+
+
+def test_basic_plan_params_relaxation():
+    """实例形态（operation 声明）params 可缺省；批处理形态仍强制显式。"""
+    from moonperf.scenarios.basic import scenario as basic
+    p = basic.plan({"operation": "get_buffer", "data_size": ["8KB"],
+                    "reader": {"count_per_node": 2, "num_threads": 4,
+                               "port_base": 9201}})
+    assert p["combos"] == [(2, 4)] and p["role"] == "reader"
+    with pytest.raises(Exception, match="empty run matrix"):
+        basic.plan({"data_size": ["8KB"]})
+    p = basic.plan({"data_size": ["1MB"],
+                    "params": [{"num_clients": 2, "num_threads": 3}]})
+    assert p["combos"] == [(2, 3)] and p["role"] is None
+
+
+def test_golden_kvtest_basic_reader_prefills_before_start():
+    """basic reader：/start 前先跑一次性 prefill（get 族数据由编排器准备）。"""
+    cfg = dict(BASIC_CFG, operation="get_buffer", duration=0.2,
+               warmup={"duration": 0},
+               reader={"count_per_node": 1, "port_base": 9201,
+                       "num_threads": 1, "operation": "get_buffer"})
+    workload = {"engine": "kvtest", "scenario": "basic", "deploy": "ssh",
+                "workload": {"name": "w1", "path": "", "cfg": cfg}}
+    runner = surface.runner_for(workload)
+    rec = fixtures.RecordingCDeploy(exec_result="0")
+    runner.deploy = rec
+    ctx = _ctx()
+    ctx["deploy"] = "ssh"
+    outcome = runner.run(ctx, workload)
+    cmds = _cmds(rec)
+    prefill = [c for c in cmds if ".prefill." in c and "run_kvtest.sh" in c]
+    assert len(prefill) == 1
+    assert ".prefill.1MB" in prefill[0]
+    paths = _http_paths(rec)
+    assert "/health" in paths and "/start" in paths and "/stop" in paths
+    assert outcome.sweep_target is not None
+    assert rec.events.count("remove_keys:config-end") == 1

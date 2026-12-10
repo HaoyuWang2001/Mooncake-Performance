@@ -55,6 +55,122 @@ def reader_operation(cfg):
     return ((cfg.get("reader", {}) or {}).get("operation") or "get_buffer")
 
 
+def basic_operation(cfg, role):
+    """basic 单角色操作名（pipeline 风格 -> C++ 原生 metric 名）。"""
+    raw = (cfg.get("operation")
+           or ((cfg.get("writer") if role == "writer"
+                else cfg.get("reader")) or {}).get("operation") or "")
+    op = str(raw).strip()
+    if not op:
+        raise RuntimeError(
+            "kvtest basic requires an operation (top-level 'operation' or "
+            "{}.operation)".format(role))
+    if op in WRITER_OPS:
+        return WRITER_OPS[op]
+    if op in READER_OPS:
+        return READER_OPS[op]
+    return op
+
+
+def _store_block(cfg, globals_cfg, entry, store_targets, lhost_port=None):
+    """每进程 store 客户端块（pipeline/basic/prefill 同源）。"""
+    kv = cfg.get("kvtest", {}) or {}
+    metadata_server, master_addr = store_targets
+    return {
+        "local_hostname": "__FABRIC_IP__:{}".format(
+            lhost_port if lhost_port is not None
+            else entry.get("_lhost_port", 12345)),
+        "metadata_server": metadata_server,
+        "global_segment_size": 0,
+        "local_buffer_size": int(parse_size_bytes(
+            globals_cfg.get("local_buffer_size", 8589934592))),
+        "protocol": cfg["protocol"],
+        "rdma_devices": "__UB_DEVICE__",
+        "master_server_address": master_addr,
+        "tenant_id": globals_cfg.get("tenant_id", "default"),
+        "replica_num": max(1, int(kv.get("replica_num", 1) or 1)),
+    }
+
+
+def build_basic_instance_config(cfg, globals_cfg, entry, role,
+                                ds_label, key_start, key_end,
+                                client_count, store_targets):
+    """Per-client mooncake_kvtest JSON for one kvtest basic (instance) run.
+
+    与 legacy 参考实现（build_kvtest_basic_instance_config）同契约：
+    mode=basic / role=client / 单接口 operation / key 区间（客户端间连续
+    拆分）/ target_qps 按客户端拆分 / start_paused（受管 /start /stop）。
+    """
+    kv = cfg.get("kvtest", {}) or {}
+    duration = float(cfg.get("duration") or 0)
+    if duration <= 0:
+        raise RuntimeError(
+            "kvtest basic requires duration > 0 (the count-mode single pass "
+            "is not supported by the managed runner)")
+    warmup = float((cfg.get("warmup") or {}).get("duration", 0) or 0)
+    total_qps = float(cfg.get("target_qps") or cfg.get("base_qps") or 0)
+    per_client_qps = (total_qps / client_count) if total_qps > 0 else 0.0
+    batch = max(1, int(cfg.get("batch_size", 1) or 1))
+    role_cfg = ((cfg.get("writer") if role == "writer"
+                 else cfg.get("reader")) or {})
+    return {
+        "mode": "basic",
+        "instance_id": entry["iid"],
+        "listen_port": entry["port"],
+        "role": "client",
+        "operation": basic_operation(cfg, role),
+        "key_prefix": cfg.get("key_prefix", "mc_bench"),
+        "key_scenario": cfg.get("key_scenario", ""),
+        "key_count": int(cfg.get("key_count", 1000) or 1000),
+        "key_start": int(key_start),
+        "key_end": int(key_end),
+        "warmup_key_prefix": "mooncake_kvtest_warmup_",
+        "data_sizes": [ds_label],
+        "num_threads": max(1, int(role_cfg.get("num_threads", 1) or 1)),
+        "batch_keys_count": batch,
+        "put_ratio": float(cfg.get("put_ratio", 0.5) or 0.5),
+        "target_qps": per_client_qps,
+        "duration": duration,
+        "warmup_duration": warmup,
+        "start_paused": True,
+        "metrics_interval_ms": 0,
+        "output_dir": entry["_out_dir"],
+        "cpu_affinity": entry.get("_cpu_affinity", ""),
+        "verify_level": kv.get("verify_level", "size"),
+        "verify_sample_bytes": kv.get("verify_sample_bytes", "4KB"),
+        "verify_sample_step_bytes": kv.get("verify_sample_step_bytes",
+                                           "1MB"),
+        "verify_fail_op": bool(kv.get("verify_fail_op", False)),
+        "store": _store_block(cfg, globals_cfg, entry, store_targets),
+    }
+
+
+def build_basic_stage_config(cfg, globals_cfg, ds_label, mode, key_count,
+                             output_dir, port, store_targets):
+    """mode=prefill|cleanup 的一次性配置（无 HTTP 服务，前台执行）。"""
+    if mode not in ("prefill", "cleanup"):
+        raise RuntimeError(
+            "kvtest basic stage mode must be prefill|cleanup (got {!r})"
+            .format(mode))
+    kv = cfg.get("kvtest", {}) or {}
+    return {
+        "mode": mode,
+        "instance_id": 0,
+        "listen_port": int(port),
+        "role": "client",
+        "key_prefix": cfg.get("key_prefix", "mc_bench"),
+        "key_scenario": cfg.get("key_scenario", ""),
+        "key_count": int(key_count),
+        "key_start": 0,
+        "key_end": int(key_count),
+        "data_sizes": [ds_label],
+        "prefill_batch": int(kv.get("prefill_batch", 64) or 64),
+        "output_dir": output_dir,
+        "store": _store_block(cfg, globals_cfg, {}, store_targets,
+                              lhost_port=port),
+    }
+
+
 def build_instance_config(cfg, globals_cfg, plan, entry, role, ds_label,
                           key_pool, all_instances, store_targets,
                           key_namespace=None):
@@ -67,7 +183,6 @@ def build_instance_config(cfg, globals_cfg, plan, entry, role, ds_label,
     """
     kv = cfg.get("kvtest", {}) or {}
     writer_threads = plan["writer_threads"]
-    metadata_server, master_addr = store_targets
     writer_op = WRITER_OPS[writer_operation(cfg)]
     reader_op = READER_OPS[reader_operation(cfg)]
     rpc_port_offset = int(kv.get("notify_rpc_port_offset", 10000) or 10000)
@@ -119,17 +234,5 @@ def build_instance_config(cfg, globals_cfg, plan, entry, role, ds_label,
              "instance_id": i["iid"], "role": i["role"]}
             for i in all_instances
         ],
-        "store": {
-            "local_hostname": "__FABRIC_IP__:{}".format(
-                entry.get("_lhost_port", 12345)),
-            "metadata_server": metadata_server,
-            "global_segment_size": 0,
-            "local_buffer_size": int(parse_size_bytes(
-                globals_cfg.get("local_buffer_size", 8589934592))),
-            "protocol": cfg["protocol"],
-            "rdma_devices": "__UB_DEVICE__",
-            "master_server_address": master_addr,
-            "tenant_id": globals_cfg.get("tenant_id", "default"),
-            "replica_num": max(1, int(kv.get("replica_num", 1) or 1)),
-        },
+        "store": _store_block(cfg, globals_cfg, entry, store_targets),
     }

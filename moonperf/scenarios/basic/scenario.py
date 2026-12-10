@@ -9,8 +9,18 @@ def plan(cfg, node_count=1):
     """Cross product of data_size (outer) x params (inner).
 
     Size is outer so the remote value.bin rebuild happens once per size.
+
+    Instance form (``operation`` declared -> single role, e.g. the kvtest
+    client) has a fixed topology (count_per_node x N nodes, num_threads from
+    the role block): ``params`` is a batch-scan concept and may be omitted.
+    Python batch runs keep requiring an explicit run matrix.
     """
     sizes = base.data_size_list(cfg)
+    role = None
+    if (cfg.get("operation")
+            or (cfg.get("writer") or {}).get("operation")
+            or (cfg.get("reader") or {}).get("operation")):
+        role = single_role(cfg)
     params = cfg.get("params") or []
     combos = []
     for p in params:
@@ -21,20 +31,19 @@ def plan(cfg, node_count=1):
                 "params entries require num_clients/num_threads: {}".format(
                     exc))
     if not combos:
-        raise base.ScenarioError("params resolved to an empty run matrix")
+        if role is None:
+            raise base.ScenarioError(
+                "params resolved to an empty run matrix")
+        role_cfg = (cfg.get("writer") if role == "writer"
+                    else cfg.get("reader")) or {}
+        combos = [(int(role_cfg.get("count_per_node", 1) or 1),
+                   int(role_cfg.get("num_threads", 1) or 1))]
     # 资源拓扑（引擎适配用）：与 pipeline 计划同形。client 块不属于唯一
     # split 拓扑（kvtest 可能携带），构造时剔除。
     from moonperf.scenarios.pipeline import scenario as _pipeline
     cfg_for_base = dict(cfg)
     cfg_for_base.pop("client", None)
     resource_plan = _pipeline.plan(cfg_for_base, node_count)
-    # 单角色判定：仅当配置声明了 operation 时才解析（python 批处理不需要；
-    # 需要实例形态的引擎在 realize 时使用）。
-    role = None
-    if (cfg.get("operation")
-            or (cfg.get("writer") or {}).get("operation")
-            or (cfg.get("reader") or {}).get("operation")):
-        role = single_role(cfg)
     return {
         "sizes": sizes,
         "combos": combos,

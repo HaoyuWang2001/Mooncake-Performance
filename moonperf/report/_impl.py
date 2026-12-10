@@ -1320,7 +1320,12 @@ def write_scenario_csv(local_log_dir, cfg, ts, cfg_path, cluster=None,
                     os.path.relpath(_red, ROOT), exc))
 
         def base_row(role, instance, nodename, ds):
-            op = writer_op if role == "writer" else reader_op
+            if role == "client":
+                op = (cfg.get("operation")
+                      or ((cfg.get("reader") or {}).get("operation"))
+                      or ((cfg.get("writer") or {}).get("operation")) or "")
+            else:
+                op = writer_op if role == "writer" else reader_op
             role_key = "_writer_count" if role == "writer" else "_reader_count"
             if cfg.get(role_key) is not None:
                 client_count = int(cfg[role_key])
@@ -1350,9 +1355,15 @@ def write_scenario_csv(local_log_dir, cfg, ts, cfg_path, cluster=None,
                 "instance": instance,
                 "topology": topo_of(nodename) if nodename else "",
                 "protocol": cfg["protocol"],
-                "num_threads": ((plan.get("writer_threads") or
-                                 (cfg.get("writer", {}) or {}).get("num_threads", 1))
-                                if role == "writer" else plan["reader_threads"]),
+                "num_threads": (
+                    ((plan.get("writer_threads") or
+                      (cfg.get("writer", {}) or {}).get("num_threads", 1))
+                     if plan.get("role") == "writer"
+                     else plan.get("reader_threads") or 1)
+                    if role == "client" else
+                    ((plan.get("writer_threads") or
+                      (cfg.get("writer", {}) or {}).get("num_threads", 1))
+                     if role == "writer" else plan["reader_threads"])),
                 "notify_threads": plan["notify_threads"] if role == "writer" else "",
                 "data_size": ds,
                 # effective pool: auto value recorded at run time, else the
@@ -1369,7 +1380,10 @@ def write_scenario_csv(local_log_dir, cfg, ts, cfg_path, cluster=None,
                                 if cfg.get("store_count_per_node") else ""),
                 "base_qps": cfg.get("base_qps", ""),
                 "qps_multiple": cfg.get("qps_multiple", ""),
-                "target_qps": plan["total_qps"],
+                "target_qps": (cfg.get("target_qps")
+                               if role == "client" else plan["total_qps"]),
+                "key_count": (cfg.get("key_count", "")
+                              if role == "client" else ""),
             }
 
         def fill_metrics(row, inst):
@@ -1480,9 +1494,11 @@ def write_scenario_csv(local_log_dir, cfg, ts, cfg_path, cluster=None,
                         ds, local_log_dir))
             blk = (red.get("sizes") or {}).get(ds) or {}
             summ = blk.get("role_summaries") or {}
+            wanted = (("writer", "reader") if is_pipeline
+                      else ("client",))
             insts = [it for it in (red.get("instances") or [])
-                     if str(it.get("role")) in ("writer", "reader")]
-            writer_rows, reader_rows = [], []
+                     if str(it.get("role")) in wanted]
+            writer_rows, reader_rows, client_rows = [], [], []
             def _iid_of(x):
                 v = x.get("iid")
                 return int(v) if v is not None else -1
@@ -1494,7 +1510,11 @@ def write_scenario_csv(local_log_dir, cfg, ts, cfg_path, cluster=None,
                 row = base_row(role, "i{}".format(iid),
                                str(it.get("node") or ""), ds)
                 fill_metrics(row, it)
-                if role == "writer":
+                if role == "client":
+                    if plan.get("role") == "reader":
+                        fill_queue(row, it)
+                    client_rows.append(row)
+                elif role == "writer":
                     fill_notify(row, it)
                     writer_rows.append(row)
                 else:
@@ -1502,6 +1522,7 @@ def write_scenario_csv(local_log_dir, cfg, ts, cfg_path, cluster=None,
                     row["verify_failures"] = int(
                         it.get("verify_failures") or 0)
                     reader_rows.append(row)
+            rows.extend(client_rows)
             rows.extend(writer_rows)
             if writer_rows:
                 row = total_row("writer", writer_rows, ds, duration,
@@ -1615,7 +1636,8 @@ def write_scenario_csv(local_log_dir, cfg, ts, cfg_path, cluster=None,
             p = {k: r.get(k, "") for k in BASIC_CSV_HEADER}
             p["num_clients"] = 1
             p["num_threads"] = r.get("num_threads", "")
-            p["key_count"] = r.get("key_pool_size", "")
+            p["key_count"] = (r.get("key_count") or
+                              r.get("key_pool_size") or "")
             projected.append(p)
         rows = projected
 

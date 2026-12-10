@@ -143,6 +143,8 @@ def _ensure_plan_fields(cfg, plan):
 
 def prepare_instances(ctx, plan, binder):
     """为 plan 的实例生产载荷/坐标（幂等；launch 只消费）。"""
+    if plan.get("role") in ("writer", "reader"):
+        return _prepare_basic_instances(ctx, plan, binder)
     cfg = plan.get("cfg") or {}
     globals_cfg = ctx.get("globals") or {}
     cluster_session = ctx.get("cluster_session") or {}
@@ -229,3 +231,94 @@ def prepare_instances(ctx, plan, binder):
             if vals:
                 item.update(vals)
                 item.setdefault("role", role)
+
+def _basic_key_range(cfg, iid, count):
+    """basic 单实例 key 区间（客户端间连续拆分，legacy 同款）。"""
+    key_count = int(cfg.get("key_count", 1000) or 1000)
+    if count < 1 or iid < 0 or iid >= count:
+        raise RuntimeError(
+            "kvtest basic instance iid={} outside 0..{}".format(iid, count - 1))
+    if count > key_count:
+        raise RuntimeError(
+            "kvtest basic instances={} exceeds key_count={}".format(
+                count, key_count))
+    return (iid * key_count // count, (iid + 1) * key_count // count)
+
+
+def _prepare_basic_instances(ctx, plan, binder):
+    """basic（单角色受管实例）：mode=basic/role=client 载荷 + key 区间。"""
+    cfg = plan.get("cfg") or {}
+    globals_cfg = ctx.get("globals") or {}
+    cluster_session = ctx.get("cluster_session") or {}
+    cluster = ctx.get("cluster") or {}
+    remote_log_dir = plan.get("remote_log_dir") or ""
+    sizes = [str(s) for s in (plan.get("sizes") or [])]
+    ds = sizes[0] if sizes else ""
+    plan_role = plan["role"]
+    processes = [p for p in (plan.get("processes") or []) if p.get("role")]
+    workers = plan.get("workers") or []
+    for proc in processes:
+        if not proc.get("node") and workers:
+            slot = int(proc.get("slot", 0) or 0)
+            proc["node"] = workers[slot % len(workers)]
+    if not processes:
+        return
+    plan["binary"] = (cfg.get("kvtest") or {}).get(
+        "binary", "mooncake_kvtest")
+    plan["key_count"] = int(cfg.get("key_count", 1000) or 1000)
+    targets = store_targets(globals_cfg, cluster_session)
+    count = len(processes)
+    lhost = {}
+    prepared = {}
+    for proc in processes:
+        role = proc["role"]
+        iid, port = int(proc["iid"]), int(proc["port"])
+        node = (cluster.get("nodes") or {}).get(proc.get("node")) or {}
+        base = kvtest_config.artifact_base(plan.get("name") or "", iid, port,
+                                           ds)
+        inst_dir = instance_dir(remote_log_dir, node, role, iid, port)
+        log_base = "{}/{}".format(inst_dir, base)
+        cnt = lhost.get(proc.get("node"), 0)
+        lhost[proc.get("node")] = cnt + 1
+        proc["_lhost_port"] = int(
+            (cfg.get("kvtest") or {}).get("local_port_base", 12345) or 12345
+        ) + cnt
+        prefix, cpus, numa_node = binder.bind(proc.get("node"))
+        explicit = (numa_mod.explicit_k8s_node(cfg, proc, role)
+                    if node.get("_pod") else None)
+        if explicit is not None:
+            prefix = "env KVTEST_NUMA_NODE={} ".format(explicit)
+            numa_node = explicit
+        key_start, key_end = _basic_key_range(cfg, iid, count)
+        proc.update({
+            "_role": role, "_ds": ds, "_base": base,
+            "_inst_dir": inst_dir, "_log_base": log_base,
+            "_out_dir": "{}/kvtest_out/{}".format(inst_dir, base),
+            "_cpu_affinity": cpus, "_numa_node": numa_node,
+            "launch_prefix": prefix,
+            "log": log_base + ".log",
+            "cfg_file": log_base + ".json",
+            "size": ds,
+            "key_start": key_start, "key_end": key_end,
+            "role": "client",
+        })
+        proc["payload"] = base64.b64encode(json.dumps(
+            kvtest_config.build_basic_instance_config(
+                cfg, globals_cfg, proc, plan_role, ds, key_start, key_end,
+                count, targets)).encode("utf-8")).decode("ascii")
+        log("[kvtest] i{} client on {}: keys=[{},{}) out={}".format(
+            iid, proc.get("node"), key_start, key_end, proc["_out_dir"]))
+        prepared[iid] = {k: v for k, v in proc.items()
+                         if k.startswith("_") or k in (
+                             "payload", "launch_prefix", "log", "cfg_file",
+                             "size", "role", "key_start", "key_end")}
+    # 同一实例在 processes / writers / readers / instances 多份副本中共用坐标
+    for coll in ("processes", "writers", "readers", "instances"):
+        for item in plan.get(coll) or []:
+            iid = item.get("iid")
+            if iid is None:
+                continue
+            vals = prepared.get(int(iid))
+            if vals:
+                item.update(vals)
+

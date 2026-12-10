@@ -8354,6 +8354,21 @@
     "test_kvtest_partial_dry_run_noop"
    ],
    "e2e": []
+  },
+  {
+   "id": "E-503",
+   "module": "kvtest",
+   "desc": "kvtest basic 单角色：mode=basic/role=client 载荷、key 区间连续拆分、get 族编排器 prefill、client 角色 op 库、basic plan 无 params（拓扑派生）",
+   "req": "",
+   "unit": [
+    "test_basic_instances_payload_and_key_split",
+    "test_basic_put_operation_maps_native_and_duration_gate",
+    "test_basic_instances_validate_key_count",
+    "test_client_role_uses_union_op_library",
+    "test_basic_plan_params_relaxation",
+    "test_golden_kvtest_basic_reader_prefills_before_start"
+   ],
+   "e2e": []
   }
  ]
 }
