@@ -179,7 +179,7 @@ def _run_k8s_lab(cell):
     iid = _req("POST", MP + "/api/instances", {
         "name": "e2e-" + cell["id"],
         "selector": {"files": [rel]},
-        "flags": {"mode": "k8s", "monitor_mem": False,
+        "flags": {"deploy": "k8s", "monitor_mem": False,
                   "monitor_urma": False, "image_tag": image_tag}}).get(
                       "instance", {}).get("id")
     assert iid, "实例创建失败"
