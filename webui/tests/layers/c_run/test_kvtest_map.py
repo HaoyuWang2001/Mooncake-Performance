@@ -85,3 +85,22 @@ def test_client_role_uses_union_op_library():
     assert ls.kvtest_role_ops("reader") == ls.KVTEST_READ_OPS
     client_ops = ls.kvtest_role_ops("client")
     assert "get_buffer" in client_ops and "upsert" in client_ops
+
+
+def test_basic_map_does_not_double_cut_warmup():
+    """basic 单角色：二进制样本已去预热，map 传 warmup=0 且起点后移。"""
+    entry = dict(ENTRY, role="client", inst_dir="/r/logs/w1/reader_i0_p9201",
+                 log_base="/r/logs/w1/reader_i0_p9201/kvab.i0_p9201.kvtest_8KB",
+                 out_dir="/r/logs/w1/reader_i0_p9201/kvtest_out/"
+                         "kvab.i0_p9201.kvtest_8KB",
+                 log="/r/logs/w1/reader_i0_p9201/"
+                     "kvab.i0_p9201.kvtest_8KB.log")
+    plan = dict(PLAN, role="reader")
+    d = fixtures.RecordingCDeploy(exec_result="")
+    ctx = _ctx()
+    ctx["_kvtest_start_epochs"] = {"8KB": 100.0}
+    map_mod._kvtest_map(ctx, d, entry, "/r/scripts", plan,
+                        {"master_type": "http"}, digest_k=24)
+    cmd = [c[2] for c in d.calls if c[0] == "exec"][0]
+    assert "--warmup-s 0.0" in cmd
+    assert "--start-epoch 103.0" in cmd

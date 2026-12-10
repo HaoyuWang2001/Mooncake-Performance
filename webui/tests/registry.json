@@ -8366,7 +8366,8 @@
     "test_basic_instances_validate_key_count",
     "test_client_role_uses_union_op_library",
     "test_basic_plan_params_relaxation",
-    "test_golden_kvtest_basic_reader_prefills_before_start"
+    "test_golden_kvtest_basic_reader_prefills_before_start",
+    "test_basic_map_does_not_double_cut_warmup"
    ],
    "e2e": []
   }

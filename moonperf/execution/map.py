@@ -135,6 +135,12 @@ def _kvtest_map(ctx, deploy, entry, scripts, plan, globals_cfg,
     start = (ctx.get("_kvtest_start_epochs") or {}).get(str(size)) or 0
     warmup = float(((plan.get("cfg") or {}).get("warmup") or {})
                    .get("duration", 0) or 0)
+    if plan.get("role"):
+        # basic 单角色：二进制在 warmup 后 Reset，样本 elapsed 已从测量起点计
+        # （预热行不在 CSV 里）——不能再按预热截断，否则会二次扣 3s。
+        if start:
+            start = float(start) + warmup
+        warmup = 0.0
     node = ((ctx.get("cluster") or {}).get("nodes") or {}).get(
         entry.get("worker")) or {}
     pod = node.get("_pod") or ""
