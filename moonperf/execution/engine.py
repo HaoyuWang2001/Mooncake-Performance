@@ -85,20 +85,22 @@ class Python(Engine):
         workers = plan.get("workers") or []
         if not workers:
             return
-        worker = workers[0]
         runner = plan.get("runner") or ""
         log_dir = plan.get("remote_log_dir") or ""
         name = plan.get("name") or ""
+        # 每个工作单元各有独立工作区（k8s pod emptyDir）：数据必须逐单元生成
         for size in plan.get("sizes") or []:
             log_path = "{}/{}.generate-data.log".format(log_dir, name)
-            deploy.exec(
-                ctx, worker,
-                "bash {} generate-data {} --data-size {}".format(
-                    runner, log_path, size))
+            for worker in workers:
+                deploy.exec(
+                    ctx, worker,
+                    "bash {} generate-data {} --data-size {}".format(
+                        runner, log_path, size))
         if plan.get("needs_prefill"):
             log_path = "{}/{}.prepare-store.log".format(log_dir, name)
-            deploy.exec(ctx, worker,
-                        "bash {} prepare-store {}".format(runner, log_path))
+            for worker in workers:
+                deploy.exec(ctx, worker,
+                            "bash {} prepare-store {}".format(runner, log_path))
 
     # ---- 拉起 -------------------------------------------------------------
     def launch(self, ctx, plan, deploy, *, role=None):

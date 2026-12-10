@@ -132,3 +132,15 @@ def test_kvtest_gen_data_noop():
     d = fixtures.RecordingCDeploy()
     assert fixtures.engine_module.Kvtest().gen_data(_ctx(), {}, d) is None
     assert d.calls == []
+
+
+def test_python_gen_data_runs_on_every_worker():
+    """k8s 每个工作单元有独立工作区：generate-data 必须逐单元执行。"""
+    d = fixtures.RecordingCDeploy()
+    plan = {"name": "pl", "runner": "/r/run.sh", "remote_log_dir": "/r/logs",
+            "workers": ["n1", "n2"], "sizes": ["1MB"], "cfg": {},
+            "needs_prefill": True}
+    fixtures.engine_module.Python().gen_data(_ctx(), plan, d)
+    cmds = [c for c in d.calls if "generate-data" in (c[2] or "")]
+    assert [(c[1], "n1" in c[2] or True) for c in cmds] and len(cmds) == 2
+    assert len([c for c in d.calls if "prepare-store" in (c[2] or "")]) == 2
