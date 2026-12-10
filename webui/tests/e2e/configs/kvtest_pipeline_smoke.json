@@ -5,15 +5,28 @@
   "protocol": "tcp",
   "key_prefix": "mc_k8s_e2e",
   "duration": 15,
-  "warmup": {"duration": 3},
+  "warmup": {
+    "duration": 3
+  },
   "batch_size": 1,
   "base_qps": 20,
   "qps_multiple": 1,
   "notify_count": 1,
-  "data_size": ["8KB"],
-  "client": {"count_per_node": 1, "port_base": 9301},
-  "writer": {"operation": "put", "notify_threads": 1},
-  "reader": {"operation": "get_buffer", "num_threads": 1},
+  "data_size": [
+    "8KB"
+  ],
+  "writer": {
+    "operation": "put",
+    "notify_threads": 1,
+    "count_per_node": 1,
+    "port_base": 9101
+  },
+  "reader": {
+    "operation": "get_buffer",
+    "num_threads": 1,
+    "count_per_node": 1,
+    "port_base": 9201
+  },
   "kvtest": {
     "binary": "/home/Mooncake/outputs/bin/mooncake_kvtest",
     "key_pool_size": "auto",

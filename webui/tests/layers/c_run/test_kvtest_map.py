@@ -1,0 +1,76 @@
+#!/usr/bin/env python3
+"""E-502：kvtest 收集链——pod map 命令、逐实例回拉、本地 partial reduce。"""
+import pytest
+
+from layers.c_run import fixtures
+from moonperf.execution import map as map_mod
+
+pytestmark = pytest.mark.layer
+
+ENTRY = {"kind": "kvtest", "worker": "n1", "role": "writer", "iid": 1,
+         "size": "8KB", "inst_dir": "/r/logs/w1/writer_i1_p9101",
+         "log_base": "/r/logs/w1/writer_i1_p9101/kvab.i1_p9101.kvtest_8KB",
+         "out_dir": "/r/logs/w1/writer_i1_p9101/kvtest_out/kvab.i1_p9101.kvtest_8KB",
+         "log": "/r/logs/w1/writer_i1_p9101/kvab.i1_p9101.kvtest_8KB.log"}
+PLAN = {"name": "kv", "remote_dir": "/r/scripts",
+        "remote_log_dir": "/r/logs", "workers": ["n1"],
+        "cfg": {"scenario": "pipeline", "protocol": "tcp",
+                "warmup": {"duration": 3}}}
+
+
+def _ctx(**over):
+    ctx = fixtures.make_ctx(ts="T", ts_dir="/tmp/res", dry_run=False,
+                            globals={"master_type": "http"},
+                            cluster={"nodes": {"n1": {"ip": "10.0.0.1"}}})
+    ctx.update(over)
+    return ctx
+
+
+def test_kvtest_map_builds_single_pass_command():
+    d = fixtures.RecordingCDeploy(exec_result="")
+    ctx = _ctx()
+    ctx["_kvtest_start_epochs"] = {"8KB": 100.0}
+    out = map_mod._kvtest_map(ctx, d, ENTRY, "/r/scripts", PLAN,
+                              {"master_type": "http"})
+    cmd = [c[2] for c in d.calls if c[0] == "exec"][0]
+    assert "--kvtest-map-instance" in cmd
+    assert "--kvtest-samples " + ENTRY["out_dir"] + "/latency_samples.csv" in cmd
+    assert "--summary " + ENTRY["out_dir"] + "/summary.json" in cmd
+    assert "--start-epoch 100.0" in cmd and "--warmup-s 3.0" in cmd
+    assert out == [ENTRY["log_base"] + ".stats.json",
+                   ENTRY["log_base"] + ".csvstats.json"]
+
+
+def test_pull_products_kvtest_per_instance_dirs():
+    d = fixtures.RecordingCDeploy(exec_result="")
+    map_mod._pull_products(_ctx(), PLAN, d, [ENTRY])
+    patterns = [c[1] for c in d.calls if c[0] == "pull_files"]
+    assert ENTRY["inst_dir"] + "/*.stats.json" in patterns
+    assert ENTRY["inst_dir"] + "/*.csvstats.json" in patterns
+    assert "/r/logs/*.stats.json" in patterns        # python 通用模式仍在
+
+
+def test_kvtest_partial_builds_job(monkeypatch):
+    jobs = []
+
+    class Reducer:
+        def run(self, job):
+            jobs.append(job)
+
+    monkeypatch.setattr(map_mod, "_script",
+                        lambda name, filename: Reducer())
+    ctx = _ctx()
+    map_mod._kvtest_partial(ctx, PLAN, [ENTRY])
+    assert len(jobs) == 1
+    job = jobs[0]
+    assert job["ds"] == "8KB"
+    assert job["out"] == "/tmp/res/logs/kv/report/8KB/partial.json.gz"
+    assert job["meta"]["engine"] == "kvtest"
+    assert job["meta"]["deploy"] == "ssh"
+    inst = job["instances"][0]
+    assert inst["stats"] == "kvab.i1_p9101.kvtest_8KB.stats.json"
+    assert inst["role"] == "writer" and inst["iid"] == 1
+
+
+def test_kvtest_partial_dry_run_noop():
+    assert map_mod._kvtest_partial(_ctx(dry_run=True), PLAN, [ENTRY]) is None

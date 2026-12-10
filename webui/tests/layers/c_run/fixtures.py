@@ -111,6 +111,9 @@ class RecordingEngine(Engine):
             raise self.raises
         return self.plan
 
+    def prepare(self, ctx, plan, deploy):
+        self.events.append("engine.prepare")
+
     def files(self, plan):
         self.events.append("engine.files")
         return ["bench.py"]

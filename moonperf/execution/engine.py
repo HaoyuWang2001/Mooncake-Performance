@@ -21,6 +21,11 @@ from moonperf.engines.kvtest import plan as kvtest_plan
 from moonperf.execution.longrun import Heartbeat
 
 
+def _q(value):
+    """POSIX shell 单引号转义（远端命令用）。"""
+    return "'" + str(value or "").replace("'", "'\"'\"'") + "'"
+
+
 def _record_log(ctx, entry):
     """拉起时登记真实日志坐标（C 收尾 map/pull 的唯一来源）。"""
     if entry.get("log"):
@@ -34,6 +39,10 @@ class Engine:
 
     def files(self, plan):
         """节点侧需要的文件清单：脚本 / 实例配置 / 引擎二进制。"""
+        ...
+
+    def prepare(self, ctx, plan, deploy):
+        """工作单元绑定后的物理准备（实例载荷/启动前缀）；默认空操作。"""
         ...
 
     def gen_data(self, ctx, plan, deploy):
@@ -212,6 +221,13 @@ class Python(Engine):
 class Kvtest(Engine):
     """mooncake_kvtest 二进制引擎：受管形态（逐实例进程 + 控制协议）。"""
 
+    def prepare(self, ctx, plan, deploy):
+        from moonperf.engines.kvtest import instances
+        from moonperf.execution import numa
+        binder = numa.Binder(ctx, plan.get("cfg") or {},
+                             ctx.get("globals") or {}, deploy)
+        instances.prepare_instances(ctx, plan, binder)
+
     def realize(self, plan):
         plan = dict(plan or {})
         cfg = plan.get("cfg") or {}
@@ -252,28 +268,42 @@ class Kvtest(Engine):
         binary = plan.get("binary") or ""
         for entry in _kvtest_entries(plan, role):
             payload = entry.get("payload")
-            if payload and entry.get("cfg_file"):
-                deploy.exec(ctx, entry["node"],
-                            "mkdir -p $(dirname {f}) && echo {p} | "
-                            "base64 -d > {f}".format(
-                                f=entry["cfg_file"], p=payload))
+            if not payload or not entry.get("cfg_file"):
+                raise RuntimeError(
+                    "kvtest i{}: instance payload not prepared (engine.prepare "
+                    "must run after worker binding)".format(entry.get("iid")))
+            inst_dir = entry.get("_inst_dir") or ""
+            deploy.exec(
+                ctx, entry["node"],
+                "mkdir -p {d} && printf '%s' {p} | base64 -d > {f}".format(
+                    d=_q(inst_dir), p=_q(payload), f=_q(entry["cfg_file"])))
             nohup = (entry.get("log") or "").replace(".log", ".nohup")
-            command = ("nohup bash {} {} {} {} > {} 2>&1 & echo $!").format(
+            command = ("{prefix}nohup bash {} {} {} {} > {} 2>&1 & echo $!").format(
                 runner, entry.get("log") or "", entry.get("cfg_file") or "",
-                binary, nohup)
+                binary, nohup, prefix=entry.get("launch_prefix") or "")
             pid = str(deploy.exec(ctx, entry["node"], command) or "").strip()
+            _record_log(ctx, {
+                "kind": "kvtest", "worker": entry.get("node"),
+                "log": entry.get("log"), "role": entry.get("role"),
+                "size": entry.get("size"), "iid": entry.get("iid"),
+                "inst_dir": entry.get("_inst_dir"),
+                "out_dir": entry.get("_out_dir"),
+                "log_base": entry.get("_log_base")})
             if pid:
                 plan.setdefault("pids", []).append({
                     "node": entry["node"], "pid": pid,
+                    "role": entry.get("role"),
                     "label": "kvtest i{}".format(entry.get("iid")),
                     "marker": plan.get("pid_marker")})
 
     def start(self, ctx, plan, deploy):
-        """健康门 → /start 栅栏。"""
+        """健康门 → /start 栅栏（记录各 size 的测量起点，供 map 过滤）。"""
         entries = _kvtest_entries(plan, None)
         _health_gate(ctx, deploy, entries,
                      float(plan.get("health_timeout_s") or 120))
+        epochs = ctx.setdefault("_kvtest_start_epochs", {})
         for entry in entries:
+            epochs[str(entry.get("size") or "")] = time.time()
             if not deploy.http(ctx, entry["node"], entry["port"], "/start"):
                 raise RuntimeError("kvtest /start failed for i{} ({})".format(
                     entry.get("iid"), entry["node"]))
