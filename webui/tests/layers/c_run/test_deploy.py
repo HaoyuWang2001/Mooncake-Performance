@@ -192,3 +192,11 @@ def test_http_dry_run_skips_probe(port):
     assert fixtures.SshDeploy().http(
         fixtures.make_ctx(dry_run=True), "n1", 9101, "/start") is True
     assert port.calls == []                   # dry-run 不触达节点
+
+
+def test_http_connection_failure_is_not_ready(port):
+    def boom(*a, **k):
+        raise RuntimeError("kubectl exec rc=7")
+    port.exec = boom
+    assert fixtures.SshDeploy().http(
+        fixtures.make_ctx(), "n1", 9101, "/health") is False

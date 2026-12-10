@@ -107,7 +107,10 @@ class Deploy:
         cmd = ("curl -s --noproxy '*' --connect-timeout 2 --max-time {} "
                "-X {} -o /dev/null -w '%{{http_code}}' "
                "http://127.0.0.1:{}{}").format(timeout, method, port, path)
-        out = self._port(ctx).exec(worker, cmd, dry_run=ctx["dry_run"])
+        try:
+            out = self._port(ctx).exec(worker, cmd, dry_run=ctx["dry_run"])
+        except Exception:                          # noqa: BLE001
+            return False                            # 连接未就绪（健康门轮询）
         return str(out).strip() == "200"
 
     def pull_files(self, ctx, plan, pattern, to, *, worker=None):

@@ -82,7 +82,8 @@ def _handle_failure(ctx, exc):
         log("[WARN] early report {}: {}".format(exc.name, report_exc))
     if ctx["deploy"] == "k8s":
         ctx["k8s_keep_debug"] = True             # 失败留 ns 供排障（STOP / 下次运行收）
-    lifecycle.reap_leftovers(ctx)                # 【接缝】杀 .state 台账残留（C run 级）
+    else:
+        lifecycle.reap_leftovers(ctx)            # 直连：杀 .state 台账残留（C run 级）
 
 
 def _settle_on_stop(ctx, failed):
