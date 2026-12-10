@@ -17,6 +17,7 @@ import sys
 from utils import log
 
 from moonperf.core import paths as core_paths
+from moonperf.deployments import session as _deploy_session
 from moonperf.deployments.base import deployment_for
 from moonperf.execution import capacity, cleanup, remove_keys
 
@@ -191,7 +192,8 @@ def _etcd_http_urls(cluster, endpoints):
         cache = cluster.setdefault("_etcd_resolved", {})
         if endpoints not in cache:
             try:
-                cache[endpoints] = remove_keys._resolve_addr(endpoints)
+                cache[endpoints] = _deploy_session.resolve_k8s_addr(
+                    endpoints, cluster)
             except Exception as exc:               # noqa: BLE001
                 log("[WARN] etcd endpoint resolution via controller: {}".format(
                     exc))
