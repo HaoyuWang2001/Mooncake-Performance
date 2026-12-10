@@ -8105,7 +8105,8 @@
     "test_kvtest_health_gate_and_start",
     "test_kvtest_wait_window_zero_noop",
     "test_kvtest_stop_and_wait",
-    "test_kvtest_gen_data_noop"
+    "test_kvtest_gen_data_noop",
+    "test_python_gen_data_runs_on_every_worker"
    ],
    "e2e": []
   },
