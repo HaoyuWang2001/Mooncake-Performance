@@ -17,6 +17,13 @@ def finalize(ctx, outcomes, failed, last_success):
             log("[FAIL] scenario {}: {}".format(name, err))
     final = [done.get(o.name, o) for o in outcomes]
 
+    # a2) 用户可见的终局摘要（legacy 同款文案；失败者已逐条 [FAIL]）
+    if failed:
+        log("SUMMARY: {} scenarios OK, {} FAILED: {}".format(
+            len(final), len(failed), ", ".join(failed)))
+    else:
+        log("SUMMARY: all {} scenarios OK".format(len(final)))
+
     # b) run 级报表：detail CSV + overview（+ 按需 PNG——已裁定含在
     #    write_run_report 内，B 不单独提交画图任务）
     ctx["reporter"].write_run_report(ctx, final)

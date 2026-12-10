@@ -24,9 +24,8 @@ import shutil
 import tempfile
 import time
 
-import benchmark as bm
-
 from moonperf.config import _workload as _a_workload
+from moonperf.core import paths as _core_paths
 
 from .paths import INSTANCES_DIR, ROOT
 
@@ -127,7 +126,7 @@ def _chain_fragments(paths):
     out = []
     for path in paths:
         cfg_dir = os.path.dirname(os.path.realpath(path))
-        root = os.path.realpath(bm.CONFIGS_DIR)
+        root = os.path.realpath(_core_paths.CONFIGS_DIR)
         if not (cfg_dir == root or cfg_dir.startswith(root + os.sep)):
             continue
         chain = [root]
@@ -150,7 +149,7 @@ def _template_sources(cluster_doc):
             or cluster_doc.get("controller")):
         return {}
     k8s = cluster_doc.get("k8s") or {}
-    default_dir = os.path.join(bm.CONFIGS_DIR, "_k8s", "templates")
+    default_dir = os.path.join(_core_paths.CONFIGS_DIR, "_k8s", "templates")
     out = {}
     for key, fname in zip(K8S_TEMPLATE_KEYS,
                           ("benchmark-pod.yaml.tpl",

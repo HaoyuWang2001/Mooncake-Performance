@@ -12,7 +12,7 @@ def test_template_call_sequence():
     runner = fixtures.FakeRunner(events)
     outcome = runner.run(fixtures.make_ctx(), fixtures.make_workload("w1"))
     assert events == [
-        "scenario.plan", "engine.realize",
+        "scenario.plan", "engine.realize", "scenario.prepare",
         "deploy.create_workers", "engine.files", "deploy.upload_files",
         "scenario.execute", "deploy.remove_keys:config-end",
     ]
@@ -70,7 +70,7 @@ def test_template_raw_pull_conditional():
     runner = fixtures.FakeRunner(events)
     runner.run(fixtures.make_ctx(flags={"pull_raw_logs": True, "png": False}),
                fixtures.make_workload("w1"))
-    assert "deploy.pull_files" in events
+    assert events.count("deploy.pull_files") == 1
 
     quiet = []
     fixtures.FakeRunner(quiet).run(fixtures.make_ctx(),

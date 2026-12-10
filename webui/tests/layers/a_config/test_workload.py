@@ -17,6 +17,13 @@ def _cfg(specs):
     return specs["specs"][0]["workload"]["cfg"]
 
 
+def _cfg_body(specs):
+    """cfg 去掉来源元数据（__cfg_path__ 由 A 注入，不进语义断言）。"""
+    cfg = dict(_cfg(specs))
+    cfg.pop("__cfg_path__", None)
+    return cfg
+
+
 def _external(tmp_path, obj):
     return fixtures.write_json(
         os.path.join(str(tmp_path), "external.json"), obj)
@@ -25,7 +32,8 @@ def _external(tmp_path, obj):
 def test_ancestor_chain_deep_merges_outer_to_inner(inherit):
     specs = surface.load_run_specs(fixtures.argv(
         inherit["root"], config=inherit["basic_leaf"]))
-    assert _cfg(specs) == fixtures.TREE_EXPECTED
+    assert _cfg_body(specs) == fixtures.TREE_EXPECTED
+    assert _cfg(specs)["__cfg_path__"] == inherit["basic_leaf"]
 
 
 def test_nested_fragment_levels_apply_in_order(inherit):
@@ -40,7 +48,7 @@ def test_nested_fragment_levels_apply_in_order(inherit):
 def test_external_config_has_no_inheritance(inherit, tmp_path):
     path = _external(tmp_path, {"engine": "python", "scenario": "basic",
                                 "marker": 1})
-    cfg = _cfg(surface.load_run_specs(fixtures.argv(
+    cfg = _cfg_body(surface.load_run_specs(fixtures.argv(
         inherit["root"], config=path)))
     assert cfg == {"engine": "python", "scenario": "basic", "marker": 1}
 

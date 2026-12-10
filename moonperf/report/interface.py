@@ -22,7 +22,8 @@ class Reporter:
                               cluster_snapshot, store_nodes, *, early=False):
         """单个 workload：effective cfg 归档 → 报表（reduce+render）→ CSV。"""
         cfg = (workload or {}).get("workload", {}).get("cfg") or {}
-        flags = _impl.Flags(ctx.get("flags") or {})
+        flags = _impl.Flags(dict(ctx.get("flags") or {},
+                                 deploy=ctx.get("deploy")))
         ts = ctx.get("ts") or ""
         ts_dir = ctx.get("ts_dir")
         _impl._persist_effective_cfg(cfg, log_dir)
@@ -66,7 +67,8 @@ class Reporter:
                 all_rows.extend(rows)
         _impl._write_detail_csv(ctx["ts_dir"], categories, all_rows)
 
-        flags = _impl.Flags(ctx.get("flags") or {})
+        flags = _impl.Flags(dict(ctx.get("flags") or {},
+                                 deploy=ctx.get("deploy")))
         if not getattr(flags, "no_report", False):
             _impl._render_run_overview(ctx["ts_dir"], ctx.get("deploy") or "")
         if getattr(flags, "png", False):

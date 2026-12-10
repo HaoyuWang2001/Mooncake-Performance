@@ -21,6 +21,12 @@ from moonperf.engines.kvtest import plan as kvtest_plan
 from moonperf.execution.longrun import Heartbeat
 
 
+def _record_log(ctx, entry):
+    """拉起时登记真实日志坐标（C 收尾 map/pull 的唯一来源）。"""
+    if entry.get("log"):
+        ctx.setdefault("_log_entries", []).append(entry)
+
+
 class Engine:
     def realize(self, plan):
         """逻辑计划 → 物理计划：进程拓扑。"""
@@ -127,6 +133,9 @@ class Python(Engine):
         expected = duration + (5 if warmup == "true" else 0) + 10 \
             if duration > 0 else None
         workers = plan.get("workers") or []
+        _record_log(ctx, {
+            "worker": workers[0] if workers else None, "log": log_path,
+            "role": plan.get("role") or None, "size": proc.get("size")})
         deploy.exec_long(
             ctx, workers[0], command,
             label="benchmark c{} t{} ({})".format(
@@ -162,8 +171,12 @@ class Python(Engine):
         if pid:
             plan.setdefault("pids", []).append({
                 "node": proc["node"], "pid": pid,
+                "role": proc.get("role"),
                 "label": "{} {}".format(proc.get("role"), proc.get("client_id")),
                 "marker": plan.get("pid_marker")})
+            _record_log(ctx, {"worker": proc.get("node"), "log": log_path,
+                              "role": proc.get("role"),
+                              "size": proc.get("size")})
 
     # ---- 栅栏 / 等待 / 停止 ----------------------------------------------
     def start(self, ctx, plan, deploy):
@@ -176,14 +189,22 @@ class Python(Engine):
                         proc.get("client_id"), proc["node"]))
 
     def wait(self, ctx, plan, deploy):
+        """测量窗口 = 写侧进程自退（读侧等 /shutdown，不阻塞窗口）。"""
         for item in plan.get("pids") or []:
+            if item.get("role") != "writer":
+                continue
             _wait_pid(ctx, deploy, item, plan)
 
     def stop(self, ctx, plan, deploy):
-        for proc in plan.get("processes") or []:
-            if proc.get("role") != "reader":
-                continue
+        readers = [p for p in plan.get("processes") or []
+                   if p.get("role") == "reader"]
+        for proc in readers:
             deploy.http(ctx, proc["node"], proc["port"], "/shutdown")
+        # shutdown 后等 reader 落盘退出（legacy 同款 60s 上限）
+        for item in plan.get("pids") or []:
+            if item.get("role") != "reader":
+                continue
+            _wait_pid(ctx, deploy, item, plan, timeout_s=60)
 
 
 class Kvtest(Engine):

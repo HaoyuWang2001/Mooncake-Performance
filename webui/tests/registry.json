@@ -8243,6 +8243,44 @@
     "test_scenario_falls_back_to_barrier"
    ],
    "e2e": []
+  },
+  {
+   "id": "E-496",
+   "module": "benchmark",
+   "desc": "run 前置数据（cluster_session/scenario_params/远端坐标）+ 收尾远端 map/pull 传输（紧凑产物就地生成、拉回、失败只 WARN）",
+   "req": "",
+   "unit": [
+    "test_build_cluster_session_http",
+    "test_build_cluster_session_etcd_omits_http_keys",
+    "test_build_cluster_session_ub_auto_is_blank",
+    "test_resolve_venv_named",
+    "test_resolve_venv_single_auto",
+    "test_resolve_venv_unknown_lists_available",
+    "test_resolve_venv_legacy_string",
+    "test_scenario_params_keys",
+    "test_scenario_params_batch_and_ratio",
+    "test_prepare_fills_plan_before_resources",
+    "test_pipeline_prepare_uses_pipeline_runner",
+    "test_prepare_requires_cluster_session",
+    "test_map_runs_logstats_and_pulls_products",
+    "test_map_dry_run_skips_exec",
+    "test_map_failure_is_warn_only",
+    "test_map_no_entries_is_noop",
+    "test_pipeline_params_carry_rendezvous_scope"
+   ],
+   "e2e": []
+  },
+  {
+   "id": "E-497",
+   "module": "report",
+   "desc": "两阶段 reduce 的空 digest 容错：零行角色不参与合并（跳过），有行缺 digest 仍严格报错",
+   "req": "",
+   "unit": [
+    "test_summary_skips_empty_digest_pending",
+    "test_finalize_skips_zero_row_scope",
+    "test_finalize_strict_when_rows_but_no_digest"
+   ],
+   "e2e": []
   }
  ]
 }

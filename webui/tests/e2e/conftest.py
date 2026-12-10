@@ -326,7 +326,7 @@ def _run_mock(cell, base):
         cfg = os.path.join(ROOT, cell["config"])
         assert os.path.isfile(cfg), "e2e 配置缺失: " + cfg
         started = time.time()
-        cmd = [sys.executable, "benchmark.py", "--ssh", "--config", cfg,
+        cmd = [sys.executable, "main.py", "--ssh", "--config", cfg,
                "--cluster", cluster]
         if glob:
             cmd += ["--global", glob]

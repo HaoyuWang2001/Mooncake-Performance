@@ -8,6 +8,8 @@ from layers.c_run import fixtures, surface
 pytestmark = pytest.mark.layer
 
 BASIC_CFG = {
+    "scenario": "basic",
+    "protocol": "tcp",
     "data_size": ["1MB"],
     "params": [{"num_clients": 1, "num_threads": 2}],
     "operation": "put",
@@ -17,6 +19,8 @@ BASIC_CFG = {
 }
 
 PIPE_CFG = {
+    "scenario": "pipeline",
+    "protocol": "tcp",
     "data_size": ["1MB"],
     "base_qps": 100,
     "qps_multiple": 1,
