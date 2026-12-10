@@ -31,6 +31,7 @@ from utils import apply_parallel_knobs, close_detail_log, log, set_detail_log
 from moonperf.config import ConfigError
 from moonperf.core import paths as core_paths
 from moonperf.core.snapshot import cluster_snapshot
+from moonperf.deployments import session as deploy_session
 from moonperf.execution import deploy_for
 from moonperf.orchestration import lifecycle
 
@@ -59,6 +60,12 @@ def pre_run(run_specs):
     ctx["ts"], ctx["ts_dir"] = _derive_identity(flags)
     if not ctx["dry_run"]:
         _prepare_local(ctx)
+    try:
+        ctx["cluster_session"] = deploy_session.build_cluster_session(
+            ctx["cluster"], ctx["globals"],
+            core_paths.remote_layout(ctx["globals"], ctx["ts"])[0])
+    except RuntimeError as exc:                  # venv/地址配置错误 → A 错误类型
+        raise ConfigError(str(exc))
     deploy.prepare_environment(ctx)
     ctx["store_nodes"] = _store_nodes(ctx)
     ctx["cluster_snapshot"] = cluster_snapshot(ctx["cluster"])

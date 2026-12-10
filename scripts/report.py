@@ -432,7 +432,10 @@ def _summary_of(stats, defer_digests=False, pending=None):
         for b, n in (st.get("histogram") or {}).items():
             hist[int(b)] = hist.get(int(b), 0) + n
         _dg = (st.get("digest") or {})
-        if _dg.get("global"):
+        # 空实例（0 行，如 mock 读路径无数据）的 REQ sketch 是空壳：并入
+        # 只会让 strict finalize 的合并返回 None。计数已由 rows_ok 汇总，
+        # 空 digest 对分位无贡献。
+        if _dg.get("global") and rows_ok > 0:
             _digest_items.append(_dg["global"])
             if _pct_k is None and _dg.get("k"):
                 _pct_k = _dg.get("k")
@@ -1508,6 +1511,13 @@ def finalize_digests(partial, monitors=None, monitor_sites=None,
             targets.append((rs["reader"], sc.get("reader") or [], "reader"))
         for target, items, scope in targets:
             if not items:
+                # 零行角色（如 mock 读路径无数据）没有 sketch 可合并：
+                # summary 显式声明 ok=0 时跳过；未声明行数却缺 digest
+                # 仍按严格错误处理。
+                rows = target.get("ok")
+                if rows is not None and int(rows or 0) <= 0 \
+                        and int(target.get("total") or 0) <= 0:
+                    continue
                 raise RuntimeError(
                     "finalize_digests: no digests for size {} scope {}"
                     .format(size, scope))

@@ -86,6 +86,10 @@ class RecordingScenario(Scenario):
         self.events.append("scenario.plan")
         return {"entries": []}
 
+    def prepare(self, ctx, plan):
+        self.events.append("scenario.prepare")
+        self.seen["prepared"] = (ctx, plan)
+
     def execute(self, ctx, workload, plan, engine, deploy):
         self.events.append("scenario.execute")
         self.seen.update(ctx=ctx, workload=workload, plan=plan,
@@ -216,6 +220,7 @@ def make_ctx(**over):
         "stop_exception": FakeStop,
         "cluster": make_cluster(),
         "globals": {},
+        "cluster_session": {},
         "check_stop": lambda: None,
     }
     ctx.update(over)

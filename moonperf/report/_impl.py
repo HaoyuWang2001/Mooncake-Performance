@@ -86,8 +86,13 @@ def _trace_module():
 
 
 def _finalize_partial(partial_path, local_log_dir, early_stop=False):
-    return _collect.finalize_partial(partial_path, local_log_dir,
-                                     early_stop=early_stop)
+    """D 的 finalize 写盘并返回 reduced 路径；E 的渲染契约需要数据本体。"""
+    result = _collect.finalize_partial(partial_path, local_log_dir,
+                                       early_stop=early_stop)
+    if isinstance(result, str) and os.path.isfile(result):
+        with open(result, "r", encoding="utf-8") as f:
+            return json.load(f)
+    return result
 
 
 def _kvtest_finalize_stage(local_log_dir, early_stop=False):

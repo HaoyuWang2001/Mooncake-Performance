@@ -39,6 +39,34 @@ def data_size_list(cfg):
     return [str(s) for s in raw]
 
 
+def scenario_params(cfg, work_mode):
+    """env.sh 的 BENCH_*/SETUP_* 负载键（benchmark.py 同逻辑副本）。
+
+    data_size 是 sweep 列表；env 变量只携带首项作兜底，逐窗口的实际大小经
+    generate-data 的 --data-size 与 value.bin 长度到达客户端。
+    """
+    op = str(cfg.get("operation", ""))
+    return {
+        "BENCH_SCENARIO": cfg["scenario"],
+        "BENCH_WORK_MODE": work_mode,
+        "BENCH_OPERATION": op,
+        "SETUP_PROTOCOL": cfg["protocol"],
+        "BENCH_KEY_PREFIX": cfg.get("key_prefix", "mc_bench"),
+        "BENCH_KEY_COUNT": str(cfg.get("key_count", 1000)),
+        "BENCH_DATA_SIZE": data_size_list(cfg)[0],
+        "BENCH_BATCH_SIZE": str(cfg.get("batch_size", 1)) if (
+            op in ("put_batch", "get_batch")
+            or any(s in ("put_batch", "get_batch") for s in op.split("/"))
+        ) else "",
+        "BENCH_PUT_RATIO": str(cfg.get("put_ratio", "")) if "/" in op else "",
+        "BENCH_DURATION": str(cfg.get("duration", 0)),
+        "BENCH_WARMUP_DURATION": str(cfg.get("warmup", {}).get("duration", 0)),
+        # per-client core count for NUMA-aware sharding (0/unset = whole
+        # node); the runner assigns each client its NUMA + slice index
+        "ORCH_CPU_SHARD": str(cfg.get("cpu_shard", 0) or 0),
+    }
+
+
 def parse_unit(path):
     """(size, c, t) decoded from a stats/trace file name (best effort)."""
     base = str(path).rsplit("/", 1)[-1]

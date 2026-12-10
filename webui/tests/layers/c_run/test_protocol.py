@@ -79,7 +79,8 @@ def test_python_start_failure_raises():
 def test_python_wait_polls_until_dead(monkeypatch):
     d = fixtures.RecordingCDeploy(exec_result="DEAD")
     plan = {"pids": [{"node": "n1", "pid": "42", "marker": "m",
-                      "label": "writer 1"}], "client_timeout_s": 5}
+                      "role": "writer", "label": "writer 1"}],
+            "client_timeout_s": 5}
     monkeypatch.setattr(fixtures.engine_module.time, "sleep", lambda s: None)
     fixtures.engine_module.Python().wait(_ctx(), plan, d)
     assert "kill -0 42" in d.calls[0][2]

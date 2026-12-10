@@ -13,6 +13,7 @@ import os
 import posixpath
 
 from moonperf.core import paths as core_paths
+from moonperf.scenarios import base as _scenario_base
 from moonperf.scenarios.basic import scenario as _basic
 from moonperf.scenarios.pipeline import scenario as _pipeline
 
@@ -20,6 +21,10 @@ from moonperf.scenarios.pipeline import scenario as _pipeline
 class Scenario:
     def plan(self, workload):
         """返回逻辑负载计划（纯数据，不触达节点）。"""
+        ...
+
+    def prepare(self, ctx, plan):
+        """resources 段前置：落地远端坐标与 env 会话数据（不改拓扑）。"""
         ...
 
     def execute(self, ctx, workload, plan, engine, deploy):
@@ -55,6 +60,60 @@ def _coords(ctx, plan, runner_script):
         "remote_dir": remote_scripts,
         "remote_log_dir": remote_log_dir,
         "runner": posixpath.join(remote_scripts, runner_script),
+    }
+
+
+def _prepare_plan(ctx, plan, runner_script, extra_params=None):
+    """resources 段前置：远端坐标 + env 会话数据。
+
+    deploy 的 create_workers/upload_files 在 execute 之前就要读写这些键
+    （脚本分发、ConfigMap、清库坐标），因此不能等到 execute 段再补。
+    """
+    plan.update(_coords(ctx, plan, runner_script))
+    cfg = plan.get("cfg") or {}
+    plan["cluster_session"] = ctx["cluster_session"]
+    params = _scenario_base.scenario_params(
+        cfg, cfg.get("work_mode", cfg.get("mode", "")))
+    if extra_params:
+        params.update(extra_params)
+    plan["scenario_params"] = params
+
+
+def _rendezvous_timeout_s(ctx):
+    try:
+        return int((ctx.get("globals") or {}).get(
+            "rendezvous_timeout_s", 120) or 120)
+    except (TypeError, ValueError):
+        return 120
+
+
+def _pipeline_params(ctx, plan):
+    """多角色负载的 env 键（legacy pipeline 参数块同逻辑）。"""
+    cfg = plan.get("cfg") or {}
+    p = plan.get("base") or plan
+    timeout = _rendezvous_timeout_s(ctx)
+    if (ctx.get("flags") or {}).get("parallel_ready_dir"):
+        timeout += 600                       # 跨子进程就绪门上限
+    return {
+        "BENCH_WRITER_COUNT": str(len(plan.get("writers") or [])),
+        "BENCH_READER_COUNT": str(len(plan.get("readers") or [])),
+        "BENCH_TARGET_QPS": str(p.get("per_writer_qps")),
+        "BENCH_NOTIFY_COUNT": str(p.get("notify_count")),
+        "BENCH_NOTIFY_THREADS": str(p.get("notify_threads")),
+        "BENCH_NOTIFY_ASYNC": "true" if p.get("notify_async") else "false",
+        "BENCH_NOTIFY_MAX_INFLIGHT": str(p.get("notify_max_inflight")),
+        "BENCH_NOTIFY_QUEUE_SIZE": str(p.get("notify_queue_size")),
+        "BENCH_NOTIFY_PIPELINE": ",".join(cfg.get("notify_pipeline", [])),
+        "BENCH_TRAFFIC_MODE": cfg.get("traffic_mode", "pulse"),
+        "BENCH_DURATION": str(cfg.get("duration", 30)),
+        "BENCH_BATCH_SIZE": str(cfg.get("batch_size", 1)),
+        # pipeline 下 basic-only 变量清空
+        "BENCH_OPERATION": "",
+        "BENCH_WARMUP_DURATION": str(
+            (cfg.get("warmup") or {}).get("duration", 0)),
+        # etcd 会合作用域（客户端 /start 等待窗口）
+        "BENCH_RUN_ID": ctx.get("ts") or "",
+        "BENCH_RENDEZVOUS_TIMEOUT": str(timeout),
     }
 
 
@@ -102,8 +161,10 @@ class Basic(Scenario):
             "needs_prefill": base.get("role") == "reader",
         }
 
+    def prepare(self, ctx, plan):
+        _prepare_plan(ctx, plan, "run_benchmark_basic.sh")
+
     def execute(self, ctx, workload, plan, engine, deploy):
-        plan.update(_coords(ctx, plan, "run_benchmark_basic.sh"))
         plan["sweep_target"] = _sweep_target(ctx, plan)
         deploy.remove_keys(ctx, workload, "pre-run", _remove_target(plan))
         engine.gen_data(ctx, plan, deploy)
@@ -137,8 +198,11 @@ class Pipeline(Scenario):
             "needs_prefill": False,
         }
 
+    def prepare(self, ctx, plan):
+        _prepare_plan(ctx, plan, "run_benchmark_pipeline.sh",
+                      extra_params=_pipeline_params(ctx, plan))
+
     def execute(self, ctx, workload, plan, engine, deploy):
-        plan.update(_coords(ctx, plan, "run_benchmark_pipeline.sh"))
         plan["sweep_target"] = _sweep_target(ctx, plan)
         sizes = plan.get("sizes") or []
         processes = plan.get("processes") or []

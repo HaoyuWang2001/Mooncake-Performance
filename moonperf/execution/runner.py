@@ -11,7 +11,9 @@
 （stage 随行，B 只记一行 [FAIL]）；停止异常（ctx["stop_exception"]）原样穿透。
 """
 import os
+import posixpath
 
+from moonperf.execution.map import map_and_pull
 from moonperf.execution.outcome import RunOutcome, ScenarioFailed
 
 
@@ -31,6 +33,8 @@ class Runner:
             self._stage = "plan"
             plan = self.engine.realize(self.scenario.plan(workload))
             self._plan = plan
+            # 计划落地：远端坐标 + env 会话数据（deploy 分发前必须完整）
+            self.scenario.prepare(ctx, plan)
             # 2) 资源：工作单元与文件
             self._stage = "resources"
             self.deploy.create_workers(ctx, plan)
@@ -39,6 +43,10 @@ class Runner:
             self._stage = "execute"
             result = self.scenario.execute(
                 ctx, workload, plan, self.engine, self.deploy)
+            # 3b) 远端 map（紧凑产物就地生成）→ 本地副本；D 后台只读本地
+            self._stage = "map"
+            map_and_pull(ctx, plan, self.deploy,
+                         ctx.pop("_log_entries", []))
             # 4) 收尾：config-end 清库 → 条件原始日志回拉 → 收尾钩子
             self._stage = "config-end"
             self.deploy.remove_keys(ctx, workload, "config-end",
@@ -47,7 +55,9 @@ class Runner:
                     or ctx["flags"].get("png")):
                 self._stage = "pull-raw"
                 self.deploy.pull_files(
-                    ctx, plan, "*.log",
+                    ctx, plan,
+                    posixpath.join(
+                        (plan or {}).get("remote_log_dir") or "", "*.log"),
                     os.path.join(ctx["ts_dir"], "logs",
                                  workload["workload"]["name"]))
             hook = ctx.get("on_workload_end")

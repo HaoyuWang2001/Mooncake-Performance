@@ -49,6 +49,8 @@ def load_run_specs(argv=None):
     specs = []
     for path in cfg_paths:
         cfg = _workload._load(path, engine=getattr(args, "engine", None))
+        # 配置来源（报表命名/effective cfg 归档用；legacy 同款元数据）
+        cfg.setdefault("__cfg_path__", path)
         specs.append({
             "engine": cfg["engine"],
             "scenario": cfg["scenario"],

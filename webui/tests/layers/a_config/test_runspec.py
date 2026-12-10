@@ -30,7 +30,9 @@ def test_run_specs_shape_and_self_containment(inherit):
         "python", "basic", "ssh")
     assert spec["workload"]["path"] == inherit["basic_leaf"]
     assert spec["workload"]["name"] == "leaf"
-    assert spec["workload"]["cfg"] == fixtures.TREE_EXPECTED
+    cfg = dict(spec["workload"]["cfg"])
+    assert cfg.pop("__cfg_path__", None) == inherit["basic_leaf"]
+    assert cfg == fixtures.TREE_EXPECTED
     # 自足：每个 spec 直接引用共享区（只读契约）
     assert spec["cluster"] is ch["cluster"]
     assert spec["global"] is ch["global"]
