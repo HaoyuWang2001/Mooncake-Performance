@@ -55,7 +55,7 @@ def map_and_pull(ctx, plan, deploy, entries):
     for entry in entries:
         if entry.get("kind") == "kvtest":
             produced += _kvtest_map(ctx, deploy, entry, scripts, plan,
-                                    globals_cfg)
+                                    globals_cfg, digest_k)
         else:
             produced += _python_map(ctx, deploy, entry, py, scripts, digest_k)
     _pull_products(ctx, plan, deploy, entries)
@@ -119,7 +119,8 @@ def _pull_products(ctx, plan, deploy, entries):
                               local)
 
 
-def _kvtest_map(ctx, deploy, entry, scripts, plan, globals_cfg):
+def _kvtest_map(ctx, deploy, entry, scripts, plan, globals_cfg,
+                digest_k=None):
     """kvtest 单进程：pod 内 single-pass map（samples+summary）+ trace 产物。"""
     log_base = entry.get("log_base") or entry["log"]
     out_dir = entry.get("out_dir") or ""
@@ -158,6 +159,8 @@ def _kvtest_map(ctx, deploy, entry, scripts, plan, globals_cfg):
                os=shlex.quote(stats_file), oc=shlex.quote(csv_file),
                node=shlex.quote(entry.get("worker") or ""), pod=shlex.quote(pod),
                rp=shlex.quote(stats_file + ".gz"), sn=shlex.quote(source_name))
+    if digest_k is not None:
+        cmd += " --digest-k {}".format(int(digest_k))
     try:
         deploy.exec(ctx, entry["worker"], cmd)
     except Exception as exc:                       # noqa: BLE001
