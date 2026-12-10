@@ -92,3 +92,4 @@ def test_prepare_instances_builds_payload():
     assert w["_inst_dir"].endswith("writer_i0_p9101")
     assert w["payload"]
     assert w["_out_dir"].endswith("/kvtest_out/" + w["_base"])
+    assert plan["binary"] == "mooncake_kvtest"
