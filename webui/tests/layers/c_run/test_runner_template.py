@@ -114,3 +114,21 @@ def test_eight_cells_assemble():
                 assert r.scenario.__class__.__name__ in ("Basic", "Pipeline")
                 assert r.engine.__class__.__name__ in ("Python", "Kvtest")
                 assert r.deploy.__class__.__name__ in ("SshDeploy", "K8sDeploy")
+
+
+def test_template_sets_primary_node():
+    class WorkersEngine(fixtures.RecordingEngine):
+        def realize(self, plan):
+            self.events.append("engine.realize")
+            return {"workers": ["pod-a"]}
+
+    workload = fixtures.make_workload("w1")
+    fixtures.FakeRunner([], engine=WorkersEngine([])).run(
+        fixtures.make_ctx(), workload)
+    assert workload["workload"]["cfg"]["_primary_node"] == "pod-a"
+
+    workload = fixtures.make_workload("w1")
+    workload["workload"]["cfg"]["client_node"] = "c1"
+    fixtures.FakeRunner([], engine=WorkersEngine([])).run(
+        fixtures.make_ctx(), workload)
+    assert workload["workload"]["cfg"]["_primary_node"] == "c1"

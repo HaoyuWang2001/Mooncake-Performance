@@ -8266,7 +8266,8 @@
     "test_map_dry_run_skips_exec",
     "test_map_failure_is_warn_only",
     "test_map_no_entries_is_noop",
-    "test_pipeline_params_carry_rendezvous_scope"
+    "test_pipeline_params_carry_rendezvous_scope",
+    "test_template_sets_primary_node"
    ],
    "e2e": []
   },
