@@ -325,8 +325,10 @@ def _wait_pid(ctx, deploy, item, plan, timeout_s=None):
                 "grep -qF {m} && echo ALIVE || echo DEAD").format(
                     pid=pid, m=_marker_probe(marker))
     else:
-        poll = "kill -0 {pid} 2>/dev/null && echo ALIVE || echo DEAD".format(
-            pid=pid)
+        # 僵尸进程 kill -0 仍成功（容器内 PID 1 不回收），必须看 /proc 状态
+        poll = ("kill -0 {pid} 2>/dev/null && "
+                "[ \"$(awk '{{print $3}}' /proc/{pid}/stat 2>/dev/null)\""
+                " != \"Z\" ] && echo ALIVE || echo DEAD").format(pid=pid)
     deadline = time.time() + float(
         timeout_s if timeout_s is not None
         else (plan.get("client_timeout_s") or 600))

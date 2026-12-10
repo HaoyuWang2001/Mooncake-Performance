@@ -144,3 +144,13 @@ def test_python_gen_data_runs_on_every_worker():
     cmds = [c for c in d.calls if "generate-data" in (c[2] or "")]
     assert [(c[1], "n1" in c[2] or True) for c in cmds] and len(cmds) == 2
     assert len([c for c in d.calls if "prepare-store" in (c[2] or "")]) == 2
+
+
+def test_python_wait_treats_zombie_as_dead():
+    """容器内 PID 1 不回收子进程：僵尸 kill -0 仍成功，探针须查 /proc 状态。"""
+    d = fixtures.RecordingCDeploy(exec_result="DEAD")
+    plan = {"pids": [{"node": "n1", "pid": "42", "role": "writer",
+                      "label": "writer 1"}], "client_timeout_s": 5}
+    fixtures.engine_module.Python().wait(_ctx(), plan, d)
+    cmd = d.calls[0][2]
+    assert "/proc/42/stat" in cmd and '"Z"' in cmd
