@@ -248,7 +248,26 @@ def request_stop():
     _STOP_EVENT.set()
 
 
+# 收尾模式：停止请求已经生效后，teardown 的远端命令必须继续执行
+# （否则远端执行在 stop 文件存在的瞬间抛 StopRequested，清理半途而废）。
+# 收尾完成后恢复。
+_CLEANUP_MODE = threading.Event()
+
+
+def set_cleanup_mode(enabled):
+    if enabled:
+        _CLEANUP_MODE.set()
+    else:
+        _CLEANUP_MODE.clear()
+
+
+def in_cleanup_mode():
+    return _CLEANUP_MODE.is_set()
+
+
 def stop_requested():
+    if _CLEANUP_MODE.is_set():
+        return False
     if _STOP_EVENT.is_set():
         return True
     with _STOP_LOCK:
