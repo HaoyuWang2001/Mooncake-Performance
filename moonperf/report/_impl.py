@@ -1382,9 +1382,9 @@ def write_scenario_csv(local_log_dir, cfg, ts, cfg_path, cluster=None,
                 "qps_multiple": cfg.get("qps_multiple", ""),
                 "target_qps": (cfg.get("target_qps")
                                if role == "client" else plan["total_qps"]),
-                "key_count": (cfg.get("key_count", "")
-                              if role == "client" else ""),
             }
+            if role == "client":          # BASIC 表头才消费 key_count
+                row["key_count"] = cfg.get("key_count", "")
 
         def fill_metrics(row, inst):
             total = int(inst.get("total") or 0)
