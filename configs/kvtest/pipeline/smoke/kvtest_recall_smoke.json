@@ -7,19 +7,18 @@
     "3.5MB"
   ],
   "work_mode": "recall",
-  "client": {
-    "count_per_node": 6
-  },
   "writer": {
     "operation": "upsert_from",
     "num_threads": 4,
     "notify_threads": 1,
-    "port_base": 9301
+    "port_base": 9301,
+    "count_per_node": 6
   },
   "reader": {
     "operation": "get_buffer",
     "num_threads": 12,
-    "port_base": 9401
+    "port_base": 9401,
+    "count_per_node": 6
   },
   "kvtest": {
     "key_pool_size": 256,

@@ -7,19 +7,18 @@
     "8MB"
   ],
   "work_mode": "rank",
-  "client": {
-    "count_per_node": 2
-  },
   "writer": {
     "operation": "upsert_from",
     "num_threads": 4,
     "notify_threads": 10,
-    "port_base": 9101
+    "port_base": 9101,
+    "count_per_node": 2
   },
   "reader": {
     "operation": "get_buffer",
     "num_threads": 12,
-    "port_base": 9201
+    "port_base": 9201,
+    "count_per_node": 2
   },
   "kvtest": {
     "key_pool_size": 256,
