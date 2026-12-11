@@ -2,6 +2,7 @@ import io
 import json
 import os
 import shutil
+import subprocess
 import sys
 import threading
 import time
@@ -191,10 +192,11 @@ def test_nested_dual_results_are_discoverable():
 # ---------------------------------------------------------------------------
 def _fake_cfgs(monkeypatch, specs):
     """Map config basename -> cfg dict for partition_configs tests."""
+    import scripts.run_rank_recall as rr
     def _load(path, configs_root=None):
         return specs[os.path.basename(path)]
 
-    monkeypatch.setattr(bm, "load_scenario_config", _load)
+    monkeypatch.setattr(rr, "_load_cfg", _load)
 
 
 def _cfg(mode, duration=600, warmup=5):
@@ -436,3 +438,56 @@ def test_controller_put_propagates_other_errors(tmp_path, monkeypatch):
     monkeypatch.setattr(u, "_ssh_client", lambda c: _Client())
     with pytest.raises(IOError, match="permission denied"):
         u.controller_put({"ip": "1.2.3.4"}, [str(f)], "/ws")
+
+
+# ---------------------------------------------------------------------------
+# 生产进程隔离回归（#35 / E-506）：conftest 的 benchmark 兼容桥只活在 pytest
+# 进程里；WebUI 后端与 launcher 子进程都没有桥，必须靠真属性工作。
+# ---------------------------------------------------------------------------
+def _run_without_bridge(code):
+    """在独立解释器（无 conftest 桥）里执行一段代码。"""
+    return subprocess.run([sys.executable, "-c", code],
+                          capture_output=True, text=True, cwd=ROOT)
+
+
+def test_partition_configs_works_without_pytest_bridge():
+    """rank_recall 预检（实例创建/开跑共用）必须在无桥的生产进程里可用。
+
+    L1b 删除 benchmark re-export 后，partition_configs 曾只在 pytest 进程
+    （conftest 桥注入 bm.load_scenario_config）里能跑，后端进程直接
+    AttributeError → 400 "invalid rank_recall selection"。
+    """
+    code = (
+        "import sys\n"
+        "sys.path.insert(0, {root!r})\n"
+        "from scripts.run_rank_recall import partition_configs\n"
+        "g = partition_configs([], [{rank!r}, {recall!r}])\n"
+        "assert g['rank'] and g['recall'], g\n"
+    ).format(root=ROOT,
+             rank=os.path.join(ROOT, "configs", "kvtest", "pipeline", "smoke",
+                               "kvtest_rank_smoke.json"),
+             recall=os.path.join(ROOT, "configs", "kvtest", "pipeline", "smoke",
+                                 "kvtest_recall_smoke.json"))
+    proc = _run_without_bridge(code)
+    assert proc.returncode == 0, proc.stderr
+    assert "AttributeError" not in (proc.stderr or "")
+
+
+def test_child_entry_is_live_main_py():
+    """子进程入口必须是活入口 main.py——benchmark.py 的 __main__ 自 B 层
+    迁移起不可运行（"当前签名未换，入口暂不可运行"），spawn 它会让双跑秒死。"""
+    args = SimpleNamespace(
+        deploy="k8s",
+        rank_cluster="configs/_k8s/cluster.example.json",
+        rank_global="configs/_k8s/global.example.json",
+        recall_cluster="configs/_k8s/cluster.example.json",
+        recall_global="configs/_k8s/global.example.json",
+        profile="configs/_k8s/profile.example.json",
+        dry_run=True, no_warmup=False, verbose=False, protocol=None,
+        stop_file=None)
+    argv = _child_argv(args, "rank", ["rank.json"], "parent",
+                       os.path.join(ROOT, "outputs", "ready"))
+    assert argv[1] == os.path.join(ROOT, "main.py"), argv[:2]
+    proc = subprocess.run([sys.executable, argv[1], "--help"],
+                          capture_output=True, text=True, cwd=ROOT)
+    assert proc.returncode == 0, proc.stderr[-800:]

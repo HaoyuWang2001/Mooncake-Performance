@@ -8407,6 +8407,17 @@
     "test_scheduler_chained_task_after_explicit_trigger"
    ],
    "e2e": []
+  },
+  {
+   "id": "E-506",
+   "module": "webui",
+   "desc": "生产进程不得依赖仅由 pytest conftest 桥注入的 benchmark re-export：rank_recall 预检（后端）与 launcher 子进程都必须靠 A 层真属性工作；launcher 子进程入口必须是活入口 main.py（benchmark.py __main__ 已不可运行）",
+   "req": "",
+   "unit": [
+    "test_partition_configs_works_without_pytest_bridge",
+    "test_child_entry_is_live_main_py"
+   ],
+   "e2e": []
   }
  ]
 }
