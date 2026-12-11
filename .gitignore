@@ -14,6 +14,7 @@ configs/*
 !configs/basic
 !configs/pipeline
 !configs/kvtest
+!configs/python
 !configs/_spdiag_trees
 !configs/_trace_trees
 !configs/_ssh
