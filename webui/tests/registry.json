@@ -8372,6 +8372,31 @@
     "test_write_scenario_csv_kvtest_pipeline_rows_stay_kvtest"
    ],
    "e2e": []
+  },
+  {
+   "id": "E-504",
+   "module": "webui",
+   "desc": "F 层（WebUI）独立测试套件：状态码精确表、实例→run 生命周期状态机（假子进程）、chain API 与 A loader 跨层一致、E 产物树只读消费、错误显式化（坏计划 JSON 422）",
+   "req": "",
+   "unit": [
+    "test_status_contract",
+    "test_help_contract",
+    "test_error_status_table",
+    "test_schedule_plans_isolated",
+    "test_frontend_boot_check",
+    "test_chain_effective_matches_a_loader",
+    "test_chain_non_inheriting_config",
+    "test_run_lifecycle_done",
+    "test_run_lifecycle_failed_keeps_ts_dir",
+    "test_active_run_conflict_409",
+    "test_run_ids_and_stream_validation",
+    "test_runs_history_and_get",
+    "test_run_log_streams",
+    "test_outputs_tree_and_file_projection",
+    "test_report_artifact_served_from_tree",
+    "test_instance_create_snapshot_delete"
+   ],
+   "e2e": []
   }
  ]
 }

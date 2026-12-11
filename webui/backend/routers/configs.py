@@ -167,6 +167,8 @@ def validate_plan_content(content):
             plan = rs.load_plan(tmp)
         except SystemExit as exc:
             return [str(exc)]
+        except ValueError as exc:      # 坏 JSON：显式 422，不落 500
+            return ["invalid plan JSON: {}".format(exc)]
         if plan["tasks"] and rs.parse_trigger(plan["tasks"][0], 1) is None:
             errors.append("the FIRST task must carry date+time")
         if plan["on_fail"] not in ("continue", "abort"):
