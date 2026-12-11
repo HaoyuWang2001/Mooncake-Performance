@@ -8397,6 +8397,16 @@
     "test_instance_create_snapshot_delete"
    ],
    "e2e": []
+  },
+  {
+   "id": "E-505",
+   "module": "webui",
+   "desc": "scheduler 接续任务（无 date/time，wait_seconds 串联）不得中断队列：曾因 datetime.timedelta 模块风格误用（实际导入的是类）在第一个任务结束后 AttributeError → 整队 aborted",
+   "req": "",
+   "unit": [
+    "test_scheduler_chained_task_after_explicit_trigger"
+   ],
+   "e2e": []
   }
  ]
 }

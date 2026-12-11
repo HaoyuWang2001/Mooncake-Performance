@@ -135,6 +135,38 @@ def test_scheduler_runs_task_and_waits_for_active_runs():
         assert "[task 1]" in content
 
 
+def test_scheduler_chained_task_after_explicit_trigger():
+    """无 date/time 的接续任务：用 wait_seconds 排在上一个任务之后。
+
+    回归：runmgr._scheduler_loop_inner 曾把 `datetime.timedelta` 当模块属性用
+    （实际 `from datetime import datetime` 导入的是类）→ 第一个任务结束后
+    AttributeError，整个 scheduler aborted，接续任务永远不跑。
+    """
+    mgr = runmgr.RunManager()
+    with tempfile.TemporaryDirectory() as td:
+        out = os.path.join(td, "chained.out")
+        soon = time.strftime("%Y-%m-%d") + " " + time.strftime(
+            "%H:%M:%S", time.localtime(time.time() + 2))
+        plan_path = os.path.join(td, "plan.json")
+        with open(plan_path, "w", encoding="utf-8") as f:
+            json.dump({"wait_seconds": 1, "on_fail": "continue",
+                       "tasks": [
+                           {"date": soon.split()[0], "time": soon.split()[1],
+                            "command": "echo explicit-ok",
+                            "output": out},
+                           {"command": "echo chained-ok", "output": out},
+                       ]}, f)
+        sch = mgr.start_scheduler(plan_path)
+        deadline = time.time() + 30
+        while time.time() < deadline and sch.state not in ("done", "aborted"):
+            time.sleep(0.5)
+        assert sch.state == "done", "{}: {}".format(sch.state, sch.events[-3:])
+        content = open(out, encoding="utf-8").read()
+        assert "explicit-ok" in content
+        assert "[task 2]" in content
+        assert "chained-ok" in content
+
+
 def _orphan_json(d, rid, status="running", meta=None):
     with open(os.path.join(str(d), rid + ".json"), "w", encoding="utf-8") as f:
         json.dump({"id": rid, "kind": "benchmark", "cmd": "orphan",

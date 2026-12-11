@@ -18,7 +18,7 @@ import subprocess
 import sys
 import threading
 import time
-from datetime import datetime
+from datetime import datetime, timedelta
 
 from . import conflicts
 from .paths import ROOT, RUNS_DIR
@@ -745,7 +745,7 @@ class RunManager(object):
         for idx, task in enumerate(tasks, 1):
             trigger = rs.parse_trigger(task, idx)
             if trigger is None:
-                trigger = prev_end + datetime.timedelta(seconds=wait_seconds)
+                trigger = prev_end + timedelta(seconds=wait_seconds)
             sch.next_trigger = trigger.strftime("%Y-%m-%d %H:%M:%S")
             # wait for the trigger time (interruptible)
             while not sch.stop_event.is_set():
