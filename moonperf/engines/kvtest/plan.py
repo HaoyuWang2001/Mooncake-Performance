@@ -1,45 +1,56 @@
-"""kvtest 引擎的计划适配：在 pipeline 负载计划上做 split-pod 进程拆分。
+"""kvtest 引擎的计划适配：pipeline 负载的进程/拓扑补齐。
 
-引擎模块不感知场景名/部署名：调用方传入场景产出的 base plan。``client``
-块 = 每个 client pod 内一个 writer + 一个 reader 进程（split，唯一拓扑）；
-没有 ``client`` 块时保持 writer/reader 分离部署。
+拓扑由配置显式选择（``writer_and_reader_in_one_pod``）：
+
+- ``true``：单 pod 双进程——每个 client pod 内 1 个 writer + 1 个 reader，
+  ``writer.count_per_node`` 与 ``reader.count_per_node`` 必须严格相等；
+- ``false``（缺省）：writer / reader 各自独立的进程组。
+
+Q29 删除的 dual（w/r 同一**进程**）保持删除；旧 ``client`` 块不再被解释
+（显式报错，指向新开关）。
 """
 
 
-def _warn(msg):
-    try:
-        from utils import log
-        log(msg)
-    except Exception:
-        pass
+def _one_pod(cfg):
+    return bool((cfg or {}).get("writer_and_reader_in_one_pod"))
 
 
 def adapt_plan(cfg, plan, node_count=1):
-    client_cfg = cfg.get("client", {}) or {}
     writer_cfg = cfg.get("writer", {}) or {}
     reader_cfg = cfg.get("reader", {}) or {}
     plan = dict(plan)
     plan["writers"] = [dict(w) for w in plan.get("writers") or []]
     plan["readers"] = [dict(r) for r in plan.get("readers") or []]
     plan["writer_threads"] = max(1, int(writer_cfg.get("num_threads", 1) or 1))
-    if client_cfg:
-        if "process_mode" in client_cfg:
-            _warn("[WARN] kvtest client.process_mode 已删除（固定 split，"
-                  "同 pod 内 writer/reader 两个进程）；忽略配置值 {}"
-                  .format(client_cfg.get("process_mode")))
+    if cfg.get("client"):
+        raise RuntimeError(
+            "kvtest: client 块已移除（Q29）：单 pod 双进程改用 "
+            "writer_and_reader_in_one_pod=true（writer/reader 的 "
+            "count_per_node 必须相等）；各自独立 pod 时去掉该键")
+    if _one_pod(cfg):
+        c_cpn = int(writer_cfg.get("count_per_node", 1) or 1)
+        r_cpn = int(reader_cfg.get("count_per_node", 1) or 1)
+        if c_cpn < 1 or r_cpn < 1:
+            raise RuntimeError(
+                "writer_and_reader_in_one_pod requires count_per_node >= 1 "
+                "(writer={}, reader={})".format(c_cpn, r_cpn))
+        if c_cpn != r_cpn:
+            raise RuntimeError(
+                "writer_and_reader_in_one_pod requires "
+                "writer.count_per_node == reader.count_per_node "
+                "(got {} vs {})".format(c_cpn, r_cpn))
         writer_base = int(writer_cfg.get("port_base", 9101))
         reader_base = int(reader_cfg.get("port_base", 9201))
         if writer_base == reader_base:
             raise RuntimeError(
-                "kvtest split requires different writer.port_base "
-                "and reader.port_base")
-        c_cpn = int(client_cfg.get("count_per_node", 1))
-        c_base = int(client_cfg.get("port_base", 9301))
+                "writer_and_reader_in_one_pod requires different "
+                "writer.port_base and reader.port_base (got {} for both)"
+                .format(writer_base))
         clients = []
         for slot in range(node_count):
             for local in range(c_cpn):
                 clients.append({"id": len(clients), "slot": slot,
-                                "local": local, "port": c_base + local})
+                                "local": local})
         writers = []
         readers = []
         for index, client in enumerate(clients):
@@ -57,7 +68,7 @@ def adapt_plan(cfg, plan, node_count=1):
             })
             writers.append(writer)
             readers.append(reader)
-        per_client_qps = (plan["per_node_qps"] / c_cpn) if c_cpn \
+        per_pair_qps = (plan["per_node_qps"] / c_cpn) if c_cpn \
             else plan["per_node_qps"]
         plan.update({
             "split_pod": True,
@@ -65,7 +76,7 @@ def adapt_plan(cfg, plan, node_count=1):
             "clients": clients,
             "writers": writers,
             "readers": readers,
-            "per_writer_qps": per_client_qps,
+            "per_writer_qps": per_pair_qps,
             "writer_port_base": writer_base,
             "reader_port_base": reader_base,
         })
@@ -81,6 +92,10 @@ def adapt_plan(cfg, plan, node_count=1):
 
 def single_role_plan(cfg, base_plan, role):
     """basic 单角色：只保留一种角色的实例（writer 或 reader）。"""
+    if _one_pod(cfg):
+        raise RuntimeError(
+            "writer_and_reader_in_one_pod 只适用于 pipeline 多角色模式"
+            "（basic 是单角色）")
     if role not in ("writer", "reader"):
         raise RuntimeError("single_role_plan role must be writer|reader")
     source = (base_plan.get("writers") if role == "writer"

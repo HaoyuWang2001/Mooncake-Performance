@@ -30,10 +30,11 @@ def _cfg(**over):
         "protocol": "ub",
         "data_size": ["8MB"], "duration": 30, "batch_size": 1,
         "notify_count": 1,
-        "client": {"count_per_node": 1, "port_base": 9301},
+        "writer_and_reader_in_one_pod": True,
         "writer": {"operation": "upsert_from", "num_threads": 1,
-                   "notify_threads": 1},
-        "reader": {"operation": "get_buffer", "num_threads": 1},
+                   "notify_threads": 1, "count_per_node": 1},
+        "reader": {"operation": "get_buffer", "num_threads": 1,
+                   "count_per_node": 1},
         "_kvtest_warmup_duration": 5.0,
     }
     cfg.update(over)

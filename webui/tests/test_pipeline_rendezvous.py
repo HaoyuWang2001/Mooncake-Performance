@@ -196,7 +196,7 @@ def test_pipeline_k8s_roles_shape():
     ('too many values to unpack (expected 3)')."""
     split = bm.kvtest_plan(
         {"scenario": "pipeline", "engine": "kvtest",
-         "client": {"count_per_node": 2, "port_base": 9301},
+         "writer_and_reader_in_one_pod": True,
          "writer": {"count_per_node": 2, "port_base": 9101},
          "reader": {"count_per_node": 2, "port_base": 9201}}, node_count=2)
     roles = bm._pipeline_k8s_roles(split)

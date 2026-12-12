@@ -214,9 +214,10 @@ def test_csv_consumes_reduced_instances_block(tmp_path, fake_lib):
     cfg = {"scenario": "pipeline", "engine": "kvtest",
            "work_mode": "rank", "protocol": "ub",
            "data_size": ["8MB"], "duration": 30, "batch_size": 1,
-           "notify_count": 1, "writer": {"operation": "upsert_from"},
-           "reader": {"operation": "get_buffer"},
-           "client": {"count_per_node": 1, "port_base": 9301},
+           "notify_count": 1, "writer": {"operation": "upsert_from",
+                                         "count_per_node": 1},
+           "reader": {"operation": "get_buffer", "count_per_node": 1},
+           "writer_and_reader_in_one_pod": True,
            "_kvtest_iid_nodes": {"0": "n1"}}
     out = bm.write_scenario_csv(
         str(logs), cfg, "ts", os.path.join(str(tmp_path), "kv_inst.json"),

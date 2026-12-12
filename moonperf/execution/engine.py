@@ -74,6 +74,11 @@ class Python(Engine):
 
     def realize(self, plan):
         plan = dict(plan or {})
+        cfg = plan.get("cfg") or {}
+        if cfg.get("writer_and_reader_in_one_pod"):
+            raise RuntimeError(
+                "writer_and_reader_in_one_pod 仅支持 kvtest 引擎"
+                "（python 引擎请移除该开关）")
         processes = []
         for c, t, ds in plan.get("runs") or []:
             processes.append({"kind": "batch", "clients": c,

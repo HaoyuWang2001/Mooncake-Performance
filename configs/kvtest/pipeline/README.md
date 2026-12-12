@@ -25,10 +25,21 @@ python benchmark.py --ssh -f configs/kvtest/pipeline/demo/simple_kvtest.json
 rank_smoke / recall_smoke 负载参数（105qps/8MB/notify10 vs 35qps/3.5MB/notify1），
 `work_mode` 取 rank / recall 供 `run_rank_recall.py` 分组：
 
-两者保留原有 Pod 数量并使用 `client` 块（split-pod）：rank 每节点 2 个
-client Pod，recall 每节点 6 个 client Pod；每个 Pod 内分别启动 1 个 writer
-进程和 1 个 reader 进程。rank 使用端口 9101/9201，recall 使用
-9301/9401。6 节点时 rank 共 12 个 Pod/12 对进程，recall 共 36 个 Pod/36 对进程。
+两种拓扑由 `writer_and_reader_in_one_pod` 显式选择（缺省 false）：
+
+- **false / 缺省（各自 pod）**：writer、reader 各自一个 Deployment，
+  `writer.count_per_node` / `reader.count_per_node` 可不等；
+  `kvtest_rank_smoke.json`、`kvtest_recall_smoke.json`、
+  `kvtest_smoke.json` 用此形态（rank 2/node、recall 6/node、kvtest 1/node）。
+- **true（单 pod 双进程）**：一个 `role=client` Deployment，
+  每 Pod 内 1 writer + 1 reader；`writer.count_per_node` 与
+  `reader.count_per_node` **必须严格相等**，`port_base` 必须不同
+  （Pod 内固定端口，writer 9101 / reader 9201；recall 示例 9301/9401）。
+  `numa_bindings` 按对索引（`{"writer": N, "reader": M}`），
+  示例见 `kvtest_rank_smoke_paired.json`。
+
+旧 `client` 块（Q29 dual 时代）已移除：写它会显式报错；dual（w/r 同一进程）
+保持删除。单 pod 双进程仅支持 **kvtest + k8s**（python 引擎与 ssh 模式显式拒绝）。
 
 两者的 C++ 线程预算对齐 YuanRong kvtest pipeline 基线：4 个 writer pipeline
 线程、`num_total_threads=16`，因此每实例有 12 个 reader notification worker；

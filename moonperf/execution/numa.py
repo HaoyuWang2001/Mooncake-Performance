@@ -119,7 +119,20 @@ def explicit_k8s_node(cfg, entry, role):
         raise RuntimeError(
             "kvtest.numa_bindings has no mapping for client local {}".format(
                 local))
-    return bindings[local]
+    binding = bindings[local]
+    if isinstance(binding, dict):
+        if role not in binding:
+            raise RuntimeError(
+                "kvtest.numa_bindings[{}] must define {}".format(
+                    local, role))
+        node = binding[role]
+    else:
+        node = binding
+    if isinstance(node, bool) or not isinstance(node, int) or node < 0:
+        raise RuntimeError(
+            "kvtest.numa_bindings[{}].{} must be a non-negative integer"
+            .format(local, role))
+    return node
 
 
 class Binder:

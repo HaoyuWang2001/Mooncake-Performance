@@ -12,7 +12,16 @@ def _bm():
 
 
 def _derive_worker_specs(plan):
-    """进程拓扑 -> worker_specs（无角色 = 单 pod；有角色 = 每角色一个 Deployment）。"""
+    """进程拓扑 -> worker_specs。
+
+    ``split_pod``（writer_and_reader_in_one_pod=true）：一个 role=client
+    Deployment，replicas = 对数，每 pod 内 1 writer + 1 reader 进程；
+    有角色（分离模式）：每角色一个 Deployment；无角色：单 pod。
+    """
+    if (plan or {}).get("split_pod"):
+        clients = plan.get("clients") or []
+        return [{"kind": "deployment", "role": "client",
+                 "replicas": len(clients)}]
     processes = (plan or {}).get("processes") or []
     roles = []
     for proc in processes:
@@ -26,11 +35,68 @@ def _derive_worker_specs(plan):
             for role in roles]
 
 
+def _bind_split_pods(cluster, plan, run_label, specs, dry_run, workers):
+    """单 pod 双进程：每个 writer/reader pair 绑定到同一个 client pod。
+
+    pod 内固定端口：writer 恒 writer_port_base、reader 恒 reader_port_base
+    （不同 pod 网络隔离，同号不冲突）；plan 里的 per-node 端口在此重基。
+    """
+    clients = plan.get("clients") or []
+    writers = plan.get("writers") or []
+    readers = plan.get("readers") or []
+    processes = [p for p in (plan.get("processes") or []) if p.get("role")]
+    if len(clients) != len(writers) or len(clients) != len(readers):
+        raise DeploymentError(
+            "one-pod plan must have one writer and one reader per client pod "
+            "(clients={}, writers={}, readers={})".format(
+                len(clients), len(writers), len(readers)))
+    spec = next((s for s in (specs or []) if s.get("kind") == "deployment"),
+                None)
+    replicas = int((spec or {}).get("replicas", 0))
+    if replicas != len(clients):
+        raise DeploymentError(
+            "client deployment replicas {} != pair count {}".format(
+                replicas, len(clients)))
+    if dry_run:
+        pods = ["{}-client-{:03d}".format(run_label, i)
+                for i in range(len(clients))]
+    else:
+        pods = workers.deployment_pods(cluster, run_label, "client")
+        if len(pods) < len(clients):
+            raise DeploymentError(
+                "role client has {}/{} pods (run={})".format(
+                    len(pods), len(clients), run_label))
+    writer_port = int(plan.get("writer_port_base") or 9101)
+    reader_port = int(plan.get("reader_port_base") or 9201)
+    for client, writer, reader, pod in zip(clients, writers, readers, pods):
+        client["node"] = pod
+        writer["node"] = reader["node"] = pod
+        writer["port"] = writer_port
+        reader["port"] = reader_port
+        workers.register_pod(cluster, pod, "client", run_label, dry_run)
+    by_pair = {index: pod for index, pod in enumerate(pods)}
+    for proc in processes:
+        pair = proc.get("pair_index")
+        pod = by_pair.get(pair) if pair is not None else None
+        if pod is None:
+            raise DeploymentError(
+                "one-pod process iid={} has no pair_index mapping".format(
+                    proc.get("iid")))
+        proc["node"] = pod
+        proc["port"] = (writer_port if proc.get("role") == "writer"
+                        else reader_port)
+    plan["workers"] = sorted(
+        {p.get("node") for p in processes if p.get("node")})
+
+
 def _bind_worker_pods(cluster, plan, ts, cfg_name, specs, dry_run):
     """物化后把 pod 名回填进计划；pod 同时注册为运行时节点。"""
     from . import workers
     from .lifecycle import k8s_run_label
     run_label = k8s_run_label(ts, cfg_name)
+    if (plan or {}).get("split_pod"):
+        _bind_split_pods(cluster, plan, run_label, specs, dry_run, workers)
+        return
     processes = [p for p in ((plan or {}).get("processes") or [])
                  if p.get("role")]
     if not processes:                       # 单角色：一个 client pod

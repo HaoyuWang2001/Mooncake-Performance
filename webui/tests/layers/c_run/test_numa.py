@@ -36,6 +36,14 @@ def test_launch_prefix_modes():
 def test_explicit_k8s_node():
     cfg = {"kvtest": {"numa_bindings": [0, 1]}}
     assert numa.explicit_k8s_node(cfg, {"local": 1}, "writer") == 1
+    # pair form (one writer+reader binding per client pod)
+    pair = {"kvtest": {"numa_bindings": [{"writer": 0, "reader": 1}]}}
+    assert numa.explicit_k8s_node(pair, {"local": 0}, "writer") == 0
+    assert numa.explicit_k8s_node(pair, {"local": 0}, "reader") == 1
+    with pytest.raises(RuntimeError, match="must define"):
+        numa.explicit_k8s_node(
+            {"kvtest": {"numa_bindings": [{"writer": 0}]}},
+            {"local": 0}, "reader")
     assert numa.explicit_k8s_node({}, {"local": 1}, "writer") is None
     with pytest.raises(RuntimeError, match="no mapping"):
         numa.explicit_k8s_node(cfg, {"local": 5}, "reader")

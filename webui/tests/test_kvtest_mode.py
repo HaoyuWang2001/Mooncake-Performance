@@ -11,6 +11,8 @@ import json
 import os
 import sys
 
+import pytest
+
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
 
 import benchmark as bm
@@ -24,10 +26,11 @@ def _kv_cfg(**over):
         "protocol": "ub",
         "data_size": ["8MB"], "duration": 30, "base_qps": 105,
         "qps_multiple": 1, "batch_size": 1, "notify_count": 10,
-        "client": {"count_per_node": 2, "port_base": 9301},
-        "writer": {"operation": "upsert_from", "num_threads": 1,
-                   "notify_threads": 10},
-        "reader": {"operation": "get_buffer", "num_threads": 4},
+        "writer_and_reader_in_one_pod": True,
+        "writer": {"count_per_node": 2, "operation": "upsert_from",
+                   "num_threads": 1, "notify_threads": 10},
+        "reader": {"count_per_node": 2, "operation": "get_buffer",
+                   "num_threads": 4},
     }
     cfg.update(over)
     return cfg
@@ -37,8 +40,8 @@ def _kv_cfg(**over):
 
 def test_kvtest_plan_split_processes_from_client_pods():
     plan = bm.kvtest_plan(_kv_cfg(), node_count=2)
-    # a client block ALWAYS means split: one writer + one reader process per
-    # client pod; the legacy dual process is gone.
+    # writer_and_reader_in_one_pod=true -> one writer + one reader process
+    # per client pod; the legacy dual process is gone.
     assert "dual" not in plan and plan["split_pod"] is True
     assert "clients" in plan and len(plan["clients"]) == 4
     assert len(plan["writers"]) == 4 and len(plan["readers"]) == 4
@@ -51,7 +54,7 @@ def test_kvtest_plan_split_processes_from_client_pods():
 
 def test_kvtest_plan_separate_iids_are_global():
     cfg = _kv_cfg()
-    del cfg["client"]
+    cfg["writer_and_reader_in_one_pod"] = False
     cfg["writer"] = {"operation": "upsert_from", "count_per_node": 2,
                      "num_threads": 2, "notify_threads": 8}
     cfg["reader"] = {"operation": "get_buffer", "count_per_node": 3,
@@ -68,7 +71,6 @@ def test_kvtest_plan_separate_iids_are_global():
 
 def test_kvtest_plan_split_pairs_processes_in_client_pods():
     cfg = _kv_cfg()
-    cfg["client"]["process_mode"] = "split"
     cfg["writer"]["port_base"] = 9101
     cfg["reader"]["port_base"] = 9201
     plan = bm.kvtest_plan(cfg, node_count=2)
@@ -97,19 +99,28 @@ def test_kvtest_plan_split_pairs_processes_in_client_pods():
     assert all(r["port"] == 9201 for r in plan["readers"])
 
 
-def test_kvtest_plan_ignores_removed_process_mode():
+def test_kvtest_plan_rejects_client_block():
     cfg = _kv_cfg()
-    cfg["client"]["process_mode"] = "invalid"      # removed knob: WARN only
-    plan = bm.kvtest_plan(cfg, node_count=2)
-    assert plan["split_pod"] is True and plan["process_mode"] == "split"
+    cfg.pop("writer_and_reader_in_one_pod", None)
+    cfg["client"] = {"count_per_node": 2}
+    with pytest.raises(RuntimeError, match="client 块已移除"):
+        bm.kvtest_plan(cfg, node_count=2)
 
+
+def test_kvtest_plan_one_pod_requires_equal_counts():
+    cfg = _kv_cfg()
+    cfg["writer"]["count_per_node"] = 2
+    cfg["reader"]["count_per_node"] = 3
+    with pytest.raises(RuntimeError, match="count_per_node"):
+        bm.kvtest_plan(cfg, node_count=2)
+
+
+def test_kvtest_plan_one_pod_requires_distinct_ports():
+    cfg = _kv_cfg()
     cfg["writer"]["port_base"] = 9101
     cfg["reader"]["port_base"] = 9101
-    try:
+    with pytest.raises(RuntimeError, match="different"):
         bm.kvtest_plan(cfg, node_count=2)
-        raise AssertionError("should raise")
-    except RuntimeError as exc:
-        assert "different" in str(exc)
 
 
 def test_kvtest_split_qps_matches_binary_rate_gate():
@@ -218,7 +229,6 @@ def test_build_kvtest_instance_config_etcd_master():
 
 def test_build_kvtest_split_pair_keeps_four_plus_twelve_budget():
     cfg = _kv_cfg()
-    cfg["client"]["process_mode"] = "split"
     cfg["writer"].update({"num_threads": 4, "port_base": 9101})
     cfg["reader"].update({"num_threads": 12, "port_base": 9201})
     plan = bm.kvtest_plan(cfg, node_count=6)
@@ -607,3 +617,79 @@ def test_webui_validate_and_inventory():
     assert "python" in inv["categories"] and "kvtest" in inv["categories"]
     assert "pipeline" not in inv["categories"]
     assert inv["categories"]["kvtest"]["config_count"] >= 3
+
+
+# ------------------------------------------------- one-pod topology wiring
+
+def _realized(plan):
+    """模拟 engine.realize：writers/readers -> processes 副本。"""
+    plan = dict(plan)
+    plan["processes"] = (
+        [dict(w, kind="managed", role="writer") for w in plan["writers"]]
+        + [dict(r, kind="managed", role="reader") for r in plan["readers"]])
+    return plan
+
+
+def test_one_pod_deployment_specs_single_client_role():
+    from moonperf.deployments.k8s import deployment as k8s_dep
+    plan = _realized(bm.kvtest_plan(_kv_cfg(), node_count=2))
+    specs = k8s_dep._derive_worker_specs(plan)
+    assert specs == [{"kind": "deployment", "role": "client",
+                      "replicas": len(plan["clients"])}]
+
+
+def test_separate_deployment_specs_per_role():
+    from moonperf.deployments.k8s import deployment as k8s_dep
+    cfg = _kv_cfg()
+    cfg["writer_and_reader_in_one_pod"] = False
+    cfg["writer"]["count_per_node"] = 2
+    cfg["reader"]["count_per_node"] = 3
+    plan = _realized(bm.kvtest_plan(cfg, node_count=2))
+    specs = k8s_dep._derive_worker_specs(plan)
+    assert {(s["role"], s["replicas"]) for s in specs} == {
+        ("writer", 4), ("reader", 6)}
+
+
+def test_one_pod_bind_pairs_same_pod_and_rebases_ports():
+    from moonperf.deployments.k8s import deployment as k8s_dep
+    plan = _realized(bm.kvtest_plan(_kv_cfg(), node_count=2))
+    cluster = {
+        "_controller": {"_ctx": ""},
+        "k8s": {"namespace": "ns", "image": "img",
+                "controller_workspace": "/ws", "pod_workspace": "/pw"},
+        "nodes": {},
+    }
+    specs = k8s_dep._derive_worker_specs(plan)
+    k8s_dep._bind_worker_pods(cluster, plan, "20261212-0000", "cfg",
+                              specs, dry_run=True)
+    by_pair = {}
+    for proc in plan["processes"]:
+        by_pair.setdefault(proc["pair_index"], set()).add(proc["node"])
+        assert proc["port"] == (9101 if proc["role"] == "writer" else 9201)
+    assert len(plan["workers"]) == len(plan["clients"])
+    assert all(len(pods) == 1 for pods in by_pair.values())
+    for writer, reader, client in zip(plan["writers"], plan["readers"],
+                                      plan["clients"]):
+        assert writer["node"] == reader["node"] == client["node"]
+        assert writer["node"] in plan["workers"]
+
+
+def test_one_pod_rejected_by_python_engine():
+    from moonperf.execution.engine import Python
+    with pytest.raises(RuntimeError, match="仅支持 kvtest"):
+        Python().realize({"cfg": {"writer_and_reader_in_one_pod": True}})
+
+
+def test_one_pod_rejected_by_ssh_deployment():
+    from moonperf.deployments.ssh.deployment import SSHDeployment
+    with pytest.raises(Exception, match="仅支持 k8s"):
+        SSHDeployment({}).ensure_workers(
+            {}, {"split_pod": True}, ts="20261212-0000", cfg_name="cfg",
+            dry_run=True)
+
+
+def test_one_pod_rejected_by_basic_single_role():
+    from moonperf.engines.kvtest import plan as kvtest_plan_mod
+    with pytest.raises(RuntimeError, match="只适用于 pipeline"):
+        kvtest_plan_mod.single_role_plan(
+            _kv_cfg(), {"writers": [], "readers": []}, "writer")
