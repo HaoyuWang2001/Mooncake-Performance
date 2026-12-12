@@ -3852,10 +3852,12 @@
   {
    "id": "E-104",
    "module": "benchmark",
-   "desc": "验证 plan 忽略已移除 process_mode 且端口冲突报错",
+   "desc": "验证旧 client 块显式拒绝、单 pod 双进程的 count 相等/端口不同校验",
    "req": "",
    "unit": [
-    "test_kvtest_plan_ignores_removed_process_mode"
+    "test_kvtest_plan_rejects_client_block",
+    "test_kvtest_plan_one_pod_requires_equal_counts",
+    "test_kvtest_plan_one_pod_requires_distinct_ports"
    ],
    "e2e": []
   },
@@ -8416,6 +8418,21 @@
    "unit": [
     "test_partition_configs_works_without_pytest_bridge",
     "test_child_entry_is_live_main_py"
+   ],
+   "e2e": []
+  },
+  {
+   "id": "E-507",
+   "module": "kvtest",
+   "desc": "writer_and_reader_in_one_pod 拓扑开关：单 pod 双进程（单 role=client Deployment、pair 同 pod、pod 内固定端口）与各自 pod 的物化、以及 python/ssh/basic 的显式拒绝",
+   "req": "",
+   "unit": [
+    "test_one_pod_deployment_specs_single_client_role",
+    "test_separate_deployment_specs_per_role",
+    "test_one_pod_bind_pairs_same_pod_and_rebases_ports",
+    "test_one_pod_rejected_by_python_engine",
+    "test_one_pod_rejected_by_ssh_deployment",
+    "test_one_pod_rejected_by_basic_single_role"
    ],
    "e2e": []
   }

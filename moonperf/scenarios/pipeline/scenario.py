@@ -18,8 +18,9 @@ def plan(cfg, node_count=1):
     reader_cfg = cfg.get("reader", {}) or {}
     if cfg.get("client"):
         raise base.ScenarioError(
-            "pipeline 不再支持 client 块（dual 模式已移除，Q29）：改用 "
-            "writer/reader 的 count_per_node/port_base（split 是唯一拓扑）")
+            "pipeline 不再支持 client 块（dual 模式已移除，Q29）：单 pod 双进程"
+            "请用 writer_and_reader_in_one_pod=true（writer/reader 的 "
+            "count_per_node 必须相等）；writer/reader 各自独立 pod 时去掉该键")
     w_cpn = int(writer_cfg.get("count_per_node", 1))
     r_cpn = int(reader_cfg.get("count_per_node", 1))
     w_base = int(writer_cfg.get("port_base", 9101))

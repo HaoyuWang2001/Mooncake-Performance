@@ -108,7 +108,12 @@ def test_unit_groups_share_key_shape():
 
 
 def test_kvtest_plan_builds_on_pipeline_base():
-    cfg = _pipe_cfg(client={"count_per_node": 2, "port_base": 9301})
+    cfg = _pipe_cfg(
+        writer_and_reader_in_one_pod=True,
+        writer={"count_per_node": 2, "port_base": 9101,
+                "notify_threads": 5},
+        reader={"count_per_node": 2, "port_base": 9201,
+                "num_threads": 7})
     plan = bm.kvtest_plan(cfg, node_count=2)
     assert plan["split_pod"] is True
     assert len(plan["clients"]) == 4

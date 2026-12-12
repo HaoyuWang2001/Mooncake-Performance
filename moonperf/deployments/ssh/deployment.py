@@ -35,6 +35,10 @@ class SSHDeployment(Deployment):
                       if not str(n).startswith("_"))
 
     def ensure_workers(self, cluster, plan, *, ts, cfg_name, dry_run=False):
+        if (plan or {}).get("split_pod"):
+            raise DeploymentError(
+                "writer_and_reader_in_one_pod 仅支持 k8s 部署"
+                "（ssh 模式请移除该开关）")
         return None
 
     def ship_payloads(self, cluster, plan, files, *, ts, cfg_name,
