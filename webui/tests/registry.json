@@ -8432,7 +8432,8 @@
     "test_one_pod_bind_pairs_same_pod_and_rebases_ports",
     "test_one_pod_rejected_by_python_engine",
     "test_one_pod_rejected_by_ssh_deployment",
-    "test_one_pod_rejected_by_basic_single_role"
+    "test_one_pod_rejected_by_basic_single_role",
+    "test_one_pod_plan_reads_qps_from_base_plan"
    ],
    "e2e": []
   }
