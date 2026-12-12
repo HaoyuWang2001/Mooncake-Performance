@@ -68,8 +68,14 @@ def adapt_plan(cfg, plan, node_count=1):
             })
             writers.append(writer)
             readers.append(reader)
-        per_pair_qps = (plan["per_node_qps"] / c_cpn) if c_cpn \
-            else plan["per_node_qps"]
+        per_node_qps = plan.get("per_node_qps")
+        if per_node_qps is None:
+            # B 层场景计划把 QPS 放在 base 里；旧版顶层字段仅作兼容。
+            per_node_qps = (plan.get("base") or {}).get("per_node_qps")
+        if per_node_qps is None:
+            per_node_qps = (float(cfg.get("base_qps", 0) or 0)
+                            * float(cfg.get("qps_multiple", 1) or 1))
+        per_pair_qps = (per_node_qps / c_cpn) if c_cpn else per_node_qps
         plan.update({
             "split_pod": True,
             "process_mode": "split",

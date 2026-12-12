@@ -693,3 +693,16 @@ def test_one_pod_rejected_by_basic_single_role():
     with pytest.raises(RuntimeError, match="只适用于 pipeline"):
         kvtest_plan_mod.single_role_plan(
             _kv_cfg(), {"writers": [], "readers": []}, "writer")
+
+
+def test_one_pod_plan_reads_qps_from_base_plan():
+    """B 层场景计划把 per_node_qps 放在 base 里（顶层没有）；成对分支必须
+    能从 base 取到，否则新入口 plan 阶段 KeyError（沙箱 dry-run 抓到过）。"""
+    from moonperf.engines.kvtest import plan as kvtest_plan_mod
+    cfg = _kv_cfg()
+    plan = kvtest_plan_mod.adapt_plan(
+        cfg, {"cfg": cfg,
+              "base": {"per_node_qps": 105.0, "total_qps": 210.0},
+              "writers": [], "readers": [], "node_count": 2},
+        node_count=2)
+    assert plan["per_writer_qps"] == 52.5
