@@ -12,6 +12,7 @@ import os
 
 from moonperf.config import _identity
 from moonperf.config import _workload
+from moonperf.core import paths as _core_paths
 
 
 class _Parser(argparse.ArgumentParser):
@@ -128,8 +129,17 @@ def _parse(argv=None):
     # deployment config dir per mode (default --ssh for backward compat);
     # explicit --cluster/--global/--profile always win over the mode defaults
     args.deploy = "k8s" if args.k8s else "ssh"
-    args.deploy_dir = os.path.join(_workload.CONFIGS_DIR,
-                                   "_k8s" if args.k8s else "_ssh")
+    channel = "_k8s" if args.k8s else "_ssh"
+    # 状态机：workspace/.user（或 MC_USER）存在 = 严格 workspace 模式，部署三件套
+    # 从 workspace/<channel>/ 取，缺失硬报错、不回落到 configs/；不存在 = 原行为。
+    try:
+        workspace_user = _core_paths.workspace_user()
+    except ValueError as exc:
+        raise _identity.ConfigError(str(exc))
+    if workspace_user is None:
+        args.deploy_dir = os.path.join(_workload.CONFIGS_DIR, channel)
+    else:
+        args.deploy_dir = os.path.join(_core_paths.workspace_dir(), channel)
     if args.cluster is None:
         args.cluster = os.path.join(args.deploy_dir, "cluster.json")
     if args.global_cfg is None:
@@ -152,6 +162,15 @@ def _parse(argv=None):
         if not os.path.exists(path):
             example = os.path.join(args.deploy_dir, name + ".example.json")
             target = os.path.join(args.deploy_dir, name + ".json")
+            if workspace_user is not None:
+                # workspace 严格模式：模板仍在仓库里，不跨根读取用户配置
+                example = os.path.join(_workload.CONFIGS_DIR, channel,
+                                       name + ".example.json")
+                raise _identity.ConfigError(
+                    "{} config not found in workspace: {}\n"
+                    "       copy {} to {} and edit it first (or run "
+                    "`mc-config sync` to refresh workspace/).".format(
+                        name, path, example, target))
             raise _identity.ConfigError(
                 "{} config not found: {}\n"
                 "       copy {} to {} and edit it first.".format(
@@ -160,22 +179,36 @@ def _parse(argv=None):
     # --config-dir entries are expanded (recursively) first, --config files
     # follow in the given order
     cfg_paths = []
-    for d in [x.strip() for x in (args.config_dir or "").split(",") if x.strip()]:
+    for raw in [x.strip() for x in (args.config_dir or "").split(",")
+                if x.strip()]:
+        # `@工号/<路径>` 先展开为中心仓内路径，其余值原样按 CWD/绝对路径解析
+        d = _workload.expand_user_ref(raw)
         # --config-dir always scans recursively; "_"-prefixed shared-defaults
         # fragments are the only exclusion (demo/ is a plain directory and
         # is included like any other)
         if not os.path.isdir(d):
-            raise _identity.ConfigError("config dir not found: {}".format(d))
+            hint = ("" if d == raw
+                    else " (resolved from {}; run `mc-config sync`)"
+                    .format(raw))
+            raise _identity.ConfigError(
+                "config dir not found: {}{}".format(d, hint))
         found = _workload._collect(d)
         if not found:
             raise _identity.ConfigError(
                 "no config json found under {}".format(d))
         cfg_paths.extend(found)
-    for p in [x.strip() for x in (args.config or "").split(",") if x.strip()]:
+    for raw in [x.strip() for x in (args.config or "").split(",")
+                if x.strip()]:
         # --config values are resolved verbatim (relative to CWD or absolute);
-        # they are NOT joined with CONFIGS_DIR, so external paths work
+        # they are NOT joined with CONFIGS_DIR, so external paths work.
+        # `@工号/<路径>` 是显式共享引用，指向中心仓 clone。
+        p = _workload.expand_user_ref(raw)
         if not os.path.exists(p):
-            raise _identity.ConfigError("config not found: {}".format(p))
+            hint = ("" if p == raw
+                    else " (resolved from {}; run `mc-config sync`)"
+                    .format(raw))
+            raise _identity.ConfigError(
+                "config not found: {}{}".format(p, hint))
         cfg_paths.append(p)
     if not cfg_paths and not args.clean_up and not args.rebuild_report:
         raise _identity.ConfigError(

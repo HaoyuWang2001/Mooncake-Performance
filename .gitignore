@@ -26,6 +26,9 @@ schedule/plan.json
 
 .state
 
+# 多用户 workspace（个人配置 + CodeHub 配置仓 clone；绝不入库）
+workspace/
+
 mock/cluster.json
 
 webui/data/

@@ -90,8 +90,12 @@ def data_warmup_cutoff(data):
 
 
 def hifreq_sample_rate():
-    """scripts/env.mooncake.sh 的 MC_HIFREQ_LOG_SAMPLE_RATE（缺省 0.1）。"""
-    path = os.path.join(core_paths.ROOT, "scripts", "env.mooncake.sh")
+    """env.mooncake.sh 的 MC_HIFREQ_LOG_SAMPLE_RATE（缺省 0.1）。
+
+    路径由 ``core.paths.env_mooncake_path`` 决定：workspace 模式读用户副本，
+    否则读仓库模板。
+    """
+    path = core_paths.env_mooncake_path()
     try:
         with open(path, "r", encoding="utf-8") as f:
             for line in f:

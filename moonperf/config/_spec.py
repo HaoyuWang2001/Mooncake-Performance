@@ -9,8 +9,10 @@
 - ``specs``    每个 workload 一个自足 RunSpec（engine/scenario/deploy +
                workload{name,path,cfg} + 共享区引用）。
 
-继承根由环境变量 ``MC_CONFIGS_INHERIT_ROOT`` 在调用时解析（默认仓库
-``configs/``）。运行期事件（STOP/时钟）与下游执行结果不属于本契约。
+继承根在调用时解析：环境变量 ``MC_CONFIGS_INHERIT_ROOT``（实例快照）优先，
+否则框架 ``configs/`` 链 + 用户命名空间
+``workspace/hub/users/<工号>/<engine>/<scenario>/`` 同级链（见
+``_workload``）。运行期事件（STOP/时钟）与下游执行结果不属于本契约。
 """
 import os
 

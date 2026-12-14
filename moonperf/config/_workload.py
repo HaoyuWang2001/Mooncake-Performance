@@ -2,23 +2,190 @@
 
 布局 ``configs/<engine>/<scenario>/``：引擎/场景由目录钉死；任意层级允许
 ``_configs.json`` 片段（configs/ 根 → 引擎 → 场景 → 更深），从外到内深合并；
-配置文件最后合并、永远赢。外部路径（configs/ 之外）不做继承、不做路径校验。
+配置文件最后合并、永远赢。外部路径（两个继承根之外）不做继承、不做路径校验。
 
-继承根在**调用时**解析：``MC_CONFIGS_INHERIT_ROOT``（实例快照运行）优先，
-否则仓库 ``configs/``。
+继承根在**调用时**解析：
+
+- ``MC_CONFIGS_INHERIT_ROOT``（实例快照运行）优先：该目录是唯一继承根；
+- 否则 **双根**：框架 ``configs/`` 链 → 用户命名空间
+  ``workspace/hub/users/<工号>/<engine>/<scenario>/`` 同级链；
+- ``extends``：场景文件可声明一个或多个被派生配置（相对本文件目录，或
+  ``@工号/<路径>``），基线合并完成后由派生文件覆盖；递归解析、环检测、限深
+  （``_EXTENDS_MAX_DEPTH``）。
+
+用户命名空间必须镜像 ``<engine>/<scenario>/``，与框架目录钉死同语义。
 """
 import os
 
 from moonperf.config import _identity
+from moonperf.core import paths as _core_paths
 from utils import load_json, log
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(
     os.path.abspath(__file__))))
 CONFIGS_DIR = os.path.join(ROOT, "configs")
 
+_EXTENDS_MAX_DEPTH = 16
 
-def _inherit_root():
-    return os.environ.get("MC_CONFIGS_INHERIT_ROOT") or CONFIGS_DIR
+
+def expand_user_ref(value):
+    """``@工号/<路径>`` → 中心仓内绝对路径；其它值原样返回。
+
+    工号只做文件名安全校验；越界（``..``）显式拒绝。共享根不存在时仍然
+    返回目标路径，由调用方按“文件不存在”报错（提示 ``mc-config sync``）。
+    """
+    if not value.startswith("@"):
+        return value
+    text = value.replace("\\", "/")
+    ident, sep, rel = text[1:].partition("/")
+    if not ident or not sep or not rel.strip("/"):
+        raise _identity.ConfigError(
+            "用户引用必须是 @工号/<路径>：{!r}".format(value))
+    try:
+        ident = _core_paths.normalize_user(ident)
+    except ValueError as exc:
+        raise _identity.ConfigError(str(exc))
+    root = os.path.normpath(os.path.join(_core_paths.hub_users_dir(), ident))
+    target = os.path.normpath(os.path.join(root, *rel.split("/")))
+    if target != root and not target.startswith(root + os.sep):
+        raise _identity.ConfigError("用户引用越界：{!r}".format(value))
+    return target
+
+
+def _rel_parts(path, root):
+    if path == root:
+        return []
+    if path.startswith(root + os.sep):
+        return os.path.relpath(path, root).split(os.sep)
+    return None
+
+
+def _namespace(cfg_dir):
+    """(kind, namespace_root, parts)；两个继承根之外返回 (None, None, None)。
+
+    kind ∈ {"framework", "user"}；parts 相对该命名空间根（用户根不含工号
+    层，因此框架链与用户链可以对同一 parts 各合并一次）。
+    """
+    cfg_dir = os.path.normpath(cfg_dir)
+    override = os.environ.get("MC_CONFIGS_INHERIT_ROOT")
+    if override:
+        root = os.path.normpath(override)
+        parts = _rel_parts(cfg_dir, root)
+        if parts is None:
+            return None, None, None
+        return "framework", root, parts
+    users = os.path.normpath(_core_paths.hub_users_dir())
+    rel = _rel_parts(cfg_dir, users)
+    if rel:
+        try:
+            ident = _core_paths.normalize_user(rel[0])
+        except ValueError:
+            return None, None, None
+        return "user", os.path.join(users, ident), rel[1:]
+    root = os.path.normpath(CONFIGS_DIR)
+    parts = _rel_parts(cfg_dir, root)
+    if parts is not None:
+        return "framework", root, parts
+    return None, None, None
+
+
+def _apply_chain(merged, root, parts):
+    levels = [root]
+    acc = root
+    for part in parts:
+        acc = os.path.join(acc, part)
+        levels.append(acc)
+    for level in levels:
+        frag = os.path.join(level, "_configs.json")
+        if os.path.isfile(frag):
+            _deep_merge(merged, load_json(frag))
+
+
+def _extends_refs(value, cfg_path):
+    if value is None:
+        return []
+    if isinstance(value, str):
+        refs = [value]
+    elif isinstance(value, list):
+        refs = value
+    else:
+        raise _identity.ConfigError(
+            "extends 必须是字符串或字符串列表：{}".format(cfg_path))
+    out = []
+    for ref in refs:
+        if not isinstance(ref, str) or not ref.strip():
+            raise _identity.ConfigError(
+                "extends 条目必须是非空字符串：{}".format(cfg_path))
+        out.append(ref.strip())
+    return out
+
+
+def _resolve_ref(ref, base_dir):
+    if ref.startswith("@"):
+        return expand_user_ref(ref)
+    if os.path.isabs(ref):
+        return ref
+    return os.path.join(base_dir, ref)
+
+
+def _resolve(cfg_path, stack):
+    """合并单文件的继承链与 extends；身份校验留给 ``_load``。"""
+    cfg_path = os.path.abspath(cfg_path)
+    if not os.path.isfile(cfg_path):
+        raise _identity.ConfigError("config not found: {}".format(cfg_path))
+    real = os.path.realpath(cfg_path)
+    if real in stack:
+        cycle = stack[stack.index(real):] + [real]
+        raise _identity.ConfigError(
+            "extends 循环引用：\n" + " -> ".join(cycle))
+    if len(stack) >= _EXTENDS_MAX_DEPTH:
+        raise _identity.ConfigError(
+            "extends 层级超过 {}：{}".format(_EXTENDS_MAX_DEPTH, cfg_path))
+    if os.path.basename(cfg_path).startswith("_"):
+        raise _identity.ConfigError(
+            "{} is a shared-defaults fragment, not a runnable scenario".format(
+                cfg_path))
+    cfg = load_json(cfg_path)
+    if not isinstance(cfg, dict):
+        raise _identity.ConfigError(
+            "config must be a JSON object: {}".format(cfg_path))
+    cfg_dir = os.path.normpath(os.path.dirname(cfg_path))
+    kind, root, parts = _namespace(cfg_dir)
+    if kind == "user":
+        if (not parts or parts[0] not in _identity.ENGINE_NAMES
+                or len(parts) < 2
+                or parts[1] not in _identity.SCENARIO_NAMES):
+            raise _identity.ConfigError(
+                "用户场景必须镜像 <engine>/<scenario>/ 布局：{}".format(
+                    cfg_path))
+    parts = parts or []
+    merged = {}
+    if kind == "user":
+        # 用户命名空间继承框架同层默认（例如 configs/<engine>/_configs.json
+        # 的身份钉死），再叠用户自己的同层覆盖。
+        _apply_chain(merged, CONFIGS_DIR, parts)
+        _apply_chain(merged, root, parts)
+    elif kind == "framework":
+        _apply_chain(merged, root, parts)
+    hint_engine = (parts[0] if parts and parts[0] in _identity.ENGINE_NAMES
+                   else None)
+    hint_scenario = (parts[1] if len(parts) > 1
+                     and parts[1] in _identity.SCENARIO_NAMES else None)
+    for ref in _extends_refs(cfg.get("extends"), cfg_path):
+        base = _resolve(_resolve_ref(ref, cfg_dir), stack + [real])
+        for key, want in (("engine", hint_engine),
+                          ("scenario", hint_scenario)):
+            got = base.get(key)
+            if want and got and got != want:
+                raise _identity.ConfigError(
+                    "extends 基线包含 {}={!r}，与当前配置钉死的 {!r} 冲突："
+                    "{}".format(key, got, want, ref))
+            base.pop(key, None)
+        base.pop("extends", None)
+        _deep_merge(merged, base)
+    cfg.pop("extends", None)
+    _deep_merge(merged, cfg)
+    return merged
 
 
 def _deep_merge(base, overlay):
@@ -38,38 +205,20 @@ def _load(cfg_path, engine=None):
 
     Identity: ``scenario`` ∈ {basic, pipeline}; ``engine`` ∈ {python, kvtest}
     is resolved from ``--engine`` (the *engine* argument) or the config pin
-    and must agree.  Layout is ``configs/<engine>/<scenario>/``; every
-    ``_configs.json`` on the ancestor chain (from ``configs/`` down to the
-    file's own directory) is deep-merged, outermost first.  The path's engine
-    and scenario directories must match the effective identity.
+    and must agree.  Layout is ``<engine>/<scenario>/``; every
+    ``_configs.json`` on the ancestor chain is deep-merged, outermost first.
+    Files under the repo ``configs/`` use that single chain; files under
+    ``workspace/hub/users/<工号>/`` first inherit the framework chain for the
+    same ``<engine>/<scenario>/`` parts, then the user namespace chain.  The
+    path's engine and scenario directories must match the effective identity.
     Each level supplements/overrides the level above (dicts deep-merge,
-    other values replace); the config file is merged last and always wins.
-    External config paths (outside configs/) get no inheritance. The
-    fragments themselves are not runnable scenarios and are rejected if
-    passed directly."""
-    cfg = load_json(cfg_path)
-    if os.path.basename(cfg_path).startswith("_"):
-        raise _identity.ConfigError(
-            "{} is a shared-defaults fragment, not a runnable scenario".format(
-                cfg_path))
+    other values replace); ``extends`` baselines merge before the file body;
+    the config file itself is merged last and always wins.  External config
+    paths (outside both roots) get no inheritance.  The fragments themselves
+    are not runnable scenarios and are rejected if passed directly."""
     cfg_dir = os.path.normpath(os.path.dirname(os.path.abspath(cfg_path)))
-    root = os.path.normpath(_inherit_root())
-    merged = {}
-    under_root = (cfg_dir == root or cfg_dir.startswith(root + os.sep))
-    if under_root:
-        # generic ancestor chain: configs/ -> <engine>/ -> <scenario>/ -> ...
-        chain = [root]
-        rel_dir = os.path.relpath(cfg_dir, root)
-        if rel_dir != ".":
-            acc = root
-            for part in rel_dir.split(os.sep):
-                acc = os.path.join(acc, part)
-                chain.append(acc)
-        for level in chain:
-            frag = os.path.join(level, "_configs.json")
-            if os.path.isfile(frag):
-                _deep_merge(merged, load_json(frag))
-    _deep_merge(merged, cfg)
+    kind, _root, parts = _namespace(cfg_dir)
+    merged = _resolve(cfg_path, [])
     if "engines" in merged:
         raise _identity.ConfigError(
             "engines.<engine> is retired: put keys at the top level and use "
@@ -80,8 +229,7 @@ def _load(cfg_path, engine=None):
         raise _identity.ConfigError(
             "scenario must be basic|pipeline (config {}): got {!r}".format(
                 cfg_path, _scenario))
-    if under_root:
-        parts = os.path.relpath(cfg_dir, root).split(os.sep)
+    if kind is not None:
         if parts and parts[0] in _identity.ENGINE_NAMES:
             if parts[0] != _engine:
                 raise _identity.ConfigError(

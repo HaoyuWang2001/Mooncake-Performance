@@ -1,6 +1,8 @@
 """部署维度 · 节点侧脚本清单与 trace 阶段树负载（两种部署共用）。"""
 import os
 
+from moonperf.core import paths as core_paths
+
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(
     os.path.abspath(__file__))))
 SCRIPTS_DIR = os.path.join(ROOT, "scripts")
@@ -34,8 +36,12 @@ SSH_FILES = [
 
 
 def env_mooncake_path():
-    """可选手调面板（存在才随包下发）。"""
-    return os.path.join(SCRIPTS_DIR, "env.mooncake.sh")
+    """可选手调面板（存在才随包下发）。
+
+    workspace 模式取用户副本，旧布局取仓库模板；见
+    ``core.paths.env_mooncake_path``。返回值可能不存在，调用方跳过。
+    """
+    return core_paths.env_mooncake_path()
 
 
 def trace_tree_payload():

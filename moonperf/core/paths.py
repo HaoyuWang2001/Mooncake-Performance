@@ -12,6 +12,86 @@ ROOT = os.path.dirname(os.path.dirname(os.path.dirname(
 CONFIGS_DIR = os.path.join(ROOT, "configs")
 RESULTS_DIR = os.path.join(ROOT, "outputs")
 
+# ---------------------------------------------------------------------------
+# Multi-user workspace (gitignored, inside the repo so snapshots/containers
+# still work).  Absent pointer = legacy layout under configs/; present pointer
+# = strict workspace mode.  Layout:
+#
+#   workspace/
+#     .user                      # 工号（一行文本；MC_USER 覆盖）
+#     env.mooncake.sh            # optional hand-tuned panel
+#     _ssh/, _k8s/               # cluster/global/profile per channel
+#     hub/                       # clone of the internal config hub
+#       users/<工号>/<engine>/<scenario>/*.json
+# ---------------------------------------------------------------------------
+WORKSPACE_DIR = os.path.join(ROOT, "workspace")
+
+
+def workspace_dir():
+    """个人 workspace 根（gitignored，位于仓库内）。"""
+    return WORKSPACE_DIR
+
+
+def user_pointer():
+    """`workspace/.user` 路径（工号指针）。"""
+    return os.path.join(WORKSPACE_DIR, ".user")
+
+
+def hub_dir():
+    """中心配置仓 clone 的本地路径。"""
+    return os.path.join(WORKSPACE_DIR, "hub")
+
+
+def hub_users_dir():
+    """中心仓内的共享根：`hub/users/<工号>/...`。"""
+    return os.path.join(hub_dir(), "users")
+
+
+def normalize_user(raw):
+    """校验工号（目录名 + `@工号/` 引用片段）。
+
+    只做文件名安全校验：工号不参与权限判断（团队内相互绝对信任），但不得
+    含路径分隔符/空白，也不得以 `.` 开头，避免 `@../x` 之类越界。
+    """
+    ident = (raw or "").strip()
+    if not ident:
+        raise ValueError(
+            "workspace 工号为空：检查环境变量 MC_USER 或文件 {}".format(
+                user_pointer()))
+    if (ident.startswith(".") or "/" in ident or "\\" in ident
+            or any(ch.isspace() for ch in ident)):
+        raise ValueError(
+            "workspace 工号非法：{!r}（不得含空白/路径分隔符，不得以 . 开头；"
+            "检查 MC_USER 或 {}）".format(raw, user_pointer()))
+    return ident
+
+
+def workspace_user():
+    """当前工号；未启用 workspace 时返回 None。
+
+    `MC_USER`（显式覆盖）优先于 `workspace/.user`。空文件/空环境变量属于
+    配置错误（显式拒绝，不静默回退到旧布局）。
+    """
+    raw = os.environ.get("MC_USER")
+    if raw is None:
+        try:
+            with open(user_pointer(), "r", encoding="utf-8") as f:
+                raw = f.read()
+        except FileNotFoundError:
+            return None
+    return normalize_user(raw)
+
+
+def env_mooncake_path():
+    """手调面板路径：workspace 模式用用户副本，否则仓库模板。
+
+    返回值可能不存在（面板是可选项，调用方按 `os.path.exists` 跳过）。
+    workspace 模式下不回落到仓库模板：用户拥有自己的面板。
+    """
+    if workspace_user() is not None:
+        return os.path.join(WORKSPACE_DIR, "env.mooncake.sh")
+    return os.path.join(ROOT, "scripts", "env.mooncake.sh")
+
 
 def remote_layout(globals_cfg, ts):
     """(remote_dir, remote_scripts, remote_log_dir) for one run.

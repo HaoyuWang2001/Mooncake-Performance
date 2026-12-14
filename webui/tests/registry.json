@@ -8460,6 +8460,46 @@
     "test_k8s_lab_instance_delete_failure_does_not_mask_result"
    ],
    "e2e": []
+  },
+  {
+   "id": "E-510",
+   "module": "benchmark",
+   "desc": "配置 workspace 状态机（批次 A）：workspace/.user 或 MC_USER 解析工号；旧布局默认 configs/<channel>/ 不变，workspace 模式部署三件套取 workspace/<channel>/ 且缺失硬报错（不跨根回落）；@工号/ 引用展开为中心仓路径、越界拒绝；env.mooncake.sh 归用户 workspace 副本",
+   "req": "",
+   "unit": [
+    "test_workspace_user_pointer_and_env_override",
+    "test_invalid_workspace_user_rejected",
+    "test_empty_mc_user_is_explicit_error",
+    "test_legacy_mode_keeps_configs_defaults",
+    "test_workspace_mode_defaults_under_workspace",
+    "test_workspace_mode_respects_channel",
+    "test_workspace_missing_deploy_config_is_hard_error",
+    "test_user_reference_expands_to_hub_path",
+    "test_user_reference_dir_is_expanded",
+    "test_user_reference_requires_path",
+    "test_user_reference_traversal_rejected",
+    "test_missing_user_reference_hints_sync",
+    "test_env_panel_prefers_workspace_copy"
+   ],
+   "e2e": []
+  },
+  {
+   "id": "E-511",
+   "module": "benchmark",
+   "desc": "配置 workspace 双根继承与 extends 派生（批次 A）：用户场景必须镜像 <engine>/<scenario>/，继承框架 configs/ 同级链后叠用户命名空间链；extends 支持相对路径/@工号 引用/列表顺序，环检测、限深、基线身份冲突显式拒绝；实例快照继承根仍是唯一根",
+   "req": "",
+   "unit": [
+    "test_user_namespace_inherits_framework_then_user_chain",
+    "test_user_scenario_must_mirror_engine_scenario_layout",
+    "test_snapshot_override_disables_user_chain",
+    "test_extends_relative_and_user_reference",
+    "test_extends_empty_list_is_explicit_noop",
+    "test_extends_bad_shape_rejected",
+    "test_extends_cycle_detected",
+    "test_extends_depth_limit",
+    "test_extends_identity_conflict_rejected"
+   ],
+   "e2e": []
   }
  ]
 }
