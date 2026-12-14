@@ -291,7 +291,9 @@ const PerfView = {
                        @click="createInstance">创建实例</el-button>
           </span>
         </el-tooltip>
-        <span class="spacer"></span>
+      </div>
+      <div v-if="runHint" class="rb-run-hint">{{ runHint }}</div>
+      <div class="rb-row rb-btn-row">
         <el-tooltip :disabled="!cleanupHint" :content="cleanupHint" placement="top">
           <span>
             <el-button type="danger" plain size="default"
@@ -301,7 +303,6 @@ const PerfView = {
           </span>
         </el-tooltip>
       </div>
-      <div v-if="runHint" class="rb-run-hint">{{ runHint }}</div>
       <div class="rb-clean-hint">
         <b>危险</b>：clean-up 删除远端残留——k8s：配置的 namespace（pods/configmaps）
         与 controller workspace；SSH：cluster.json 所有节点的 remote_dir；

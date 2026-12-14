@@ -107,6 +107,9 @@ def test_perf_page_is_instance_management():
                encoding="utf-8").read()
     assert "创建实例" in src
     assert "清理远端" in src and '@click="cleanup"' in src
+    # 清理远端独占一行：在创建实例提示（runHint）之下、「危险」说明之上
+    assert src.index('class="rb-run-hint"') < src.index('@click="cleanup"')
+    assert src.index('@click="cleanup"') < src.index('class="rb-clean-hint"')
     assert ">RUN</el-button>" not in src
     assert "当前 RUN" not in src
     assert 'v-for="it in instances"' in src
