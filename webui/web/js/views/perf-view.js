@@ -275,8 +275,9 @@ const PerfView = {
         </span>
         <el-checkbox v-model="flags.verbose" title="详细日志：上传路径、逐文件拉取、kubectl 命令、pod 详情">verbose</el-checkbox>
         <span class="rb-label rb-label-inline">协议</span>
-        <el-select v-model="flags.protocol" size="small" style="width: 130px">
-          <el-option label="配置值" value=""></el-option>
+        <el-select v-model="flags.protocol" size="small" style="width: 130px"
+                   placeholder="配置默认值">
+          <el-option label="配置默认值" value=""></el-option>
           <el-option label="tcp" value="tcp"></el-option>
           <el-option label="rdma" value="rdma"></el-option>
           <el-option label="ub" value="ub"></el-option>
@@ -480,6 +481,24 @@ const PerfView = {
     function _scheduleSave() {
       clearTimeout(_saveTimer);
       _saveTimer = setTimeout(_savePerfForm, 300);
+    }
+    // 刷新/关闭/切后台时冲掉防抖中的待写存档：改动后立刻 F5 也不丢表单。
+    function _flushPerfForm() {
+      clearTimeout(_saveTimer);
+      _savePerfForm();
+    }
+    function _onVisibility() {
+      if (document.visibilityState === "hidden") _flushPerfForm();
+    }
+    if (typeof window !== "undefined" && typeof document !== "undefined") {
+      window.addEventListener("beforeunload", _flushPerfForm);
+      window.addEventListener("pagehide", _flushPerfForm);
+      document.addEventListener("visibilitychange", _onVisibility);
+      Vue.onUnmounted(() => {
+        window.removeEventListener("beforeunload", _flushPerfForm);
+        window.removeEventListener("pagehide", _flushPerfForm);
+        document.removeEventListener("visibilitychange", _onVisibility);
+      });
     }
     const warnings = Vue.ref([]);
     const creating = Vue.ref(false);

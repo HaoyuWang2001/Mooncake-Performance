@@ -236,6 +236,14 @@ def test_perf_form_persisted_across_refresh_and_restart():
     assert "function _scheduleSave" in src
     assert "_selRestored" in src and "_savedSel" in src
     assert "let servedDefaults = !!_savedForm;" in src
+    # 改动后立刻刷页也不丢：beforeunload/pagehide/切后台会冲掉防抖中的存档
+    assert "function _flushPerfForm" in src
+    assert 'window.addEventListener("beforeunload", _flushPerfForm)' in src
+    assert 'window.addEventListener("pagehide", _flushPerfForm)' in src
+    assert 'document.addEventListener("visibilitychange", _onVisibility)' in src
+    # 协议为空串 = 配置默认值（不能落回「请选择」占位）
+    assert 'placeholder="配置默认值"' in src
+    assert '<el-option label="配置默认值" value=""></el-option>' in src
 
 
 def test_log_surfaces_scroll_horizontally():
