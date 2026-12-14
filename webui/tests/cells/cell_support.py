@@ -201,6 +201,7 @@ def kvtest_basic_cfg():
                      "count_per_node": 1, "port_base": 9101}
     cfg.pop("reader", None)
     cfg.pop("client", None)
+    cfg.pop("writer_and_reader_in_one_pod", None)   # basic 单角色无拓扑开关
     cfg["_writer_count"] = 1
     cfg["_reader_count"] = 0
     return cfg
@@ -209,6 +210,7 @@ def kvtest_basic_cfg():
 def kvtest_cfg():
     return {
         "scenario": "pipeline", "engine": "kvtest", "work_mode": "rank",
+        "writer_and_reader_in_one_pod": True,
         "protocol": "ub",
         "data_size": [DS], "duration": 10, "base_qps": 105,
         "qps_multiple": 1, "batch_size": 1, "notify_count": 10,

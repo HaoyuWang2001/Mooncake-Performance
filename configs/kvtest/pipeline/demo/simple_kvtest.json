@@ -7,6 +7,7 @@
     "3.5MB"
   ],
   "work_mode": "kvtest",
+  "writer_and_reader_in_one_pod": false,
   "writer": {
     "count_per_node": 1,
     "operation": "upsert_from",

@@ -7,6 +7,7 @@
     "8MB"
   ],
   "work_mode": "rank",
+  "writer_and_reader_in_one_pod": true,
   "writer": {
     "operation": "upsert_from",
     "num_threads": 4,

@@ -11,5 +11,6 @@
     "key_pool_size": "auto",
     "notify_queue_max": 65536,
     "verify_level": "size"
-  }
+  },
+  "writer_and_reader_in_one_pod": true
 }

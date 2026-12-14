@@ -25,18 +25,18 @@ python benchmark.py --ssh -f configs/kvtest/pipeline/demo/simple_kvtest.json
 rank_smoke / recall_smoke 负载参数（105qps/8MB/notify10 vs 35qps/3.5MB/notify1），
 `work_mode` 取 rank / recall 供 `run_rank_recall.py` 分组：
 
-两种拓扑由 `writer_and_reader_in_one_pod` 显式选择（缺省 false）：
+拓扑由 `writer_and_reader_in_one_pod` **必填**（缺省会显式报错，
+标准值为 `true`）：
 
-- **false / 缺省（各自 pod）**：writer、reader 各自一个 Deployment，
-  `writer.count_per_node` / `reader.count_per_node` 可不等；
-  `kvtest_rank_smoke.json`、`kvtest_recall_smoke.json`、
-  `kvtest_smoke.json` 用此形态（rank 2/node、recall 6/node、kvtest 1/node）。
-- **true（单 pod 双进程）**：一个 `role=client` Deployment，
+- **true（单 pod 双进程，标准值）**：一个 `role=client` Deployment，
   每 Pod 内 1 writer + 1 reader；`writer.count_per_node` 与
   `reader.count_per_node` **必须严格相等**，`port_base` 必须不同
   （Pod 内固定端口，writer 9101 / reader 9201；recall 示例 9301/9401）。
-  `numa_bindings` 按对索引（`{"writer": N, "reader": M}`），
-  示例见 `kvtest_rank_smoke_paired.json`。
+  `numa_bindings` 按对索引（`{"writer": N, "reader": M}`）。
+  本目录 smoke 配置均取 true；`demo/simple_kvtest.json` 是 ssh 示例，取 false。
+- **false（各自 pod）**：writer、reader 各自一个 Deployment，
+  `writer.count_per_node` / `reader.count_per_node` 可不等。
+  仅 k8s：单 pod 双进程在 ssh 模式显式拒绝，ssh 场景请置 false。
 
 旧 `client` 块（Q29 dual 时代）已移除：写它会显式报错；dual（w/r 同一进程）
 保持删除。单 pod 双进程仅支持 **kvtest + k8s**（python 引擎与 ssh 模式显式拒绝）。

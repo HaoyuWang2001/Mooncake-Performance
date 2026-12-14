@@ -243,7 +243,8 @@ def test_write_scenario_csv_kvtest_pipeline_rows_stay_kvtest(tmp_path):
                                                "reader": dict(_PCTS)}}},
                    [inst(0, "writer", "upsert"),
                     inst(1, "reader", "get_buffer")])
-    cfg = {"scenario": "pipeline", "engine": "kvtest", "protocol": "tcp",
+    cfg = {"scenario": "pipeline", "engine": "kvtest",
+           "writer_and_reader_in_one_pod": True, "protocol": "tcp",
            "data_size": ["8KB"], "duration": 10, "base_qps": 20,
            "writer": {"count_per_node": 1, "port_base": 9101,
                       "operation": "put"},

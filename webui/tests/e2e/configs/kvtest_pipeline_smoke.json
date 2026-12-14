@@ -2,6 +2,7 @@
   "scenario": "pipeline",
   "engine": "kvtest",
   "work_mode": "rank",
+  "writer_and_reader_in_one_pod": true,
   "protocol": "tcp",
   "key_prefix": "mc_k8s_e2e",
   "duration": 30,

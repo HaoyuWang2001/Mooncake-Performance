@@ -1,18 +1,32 @@
 """kvtest 引擎的计划适配：pipeline 负载的进程/拓扑补齐。
 
-拓扑由配置显式选择（``writer_and_reader_in_one_pod``）：
+拓扑由必填配置键 ``writer_and_reader_in_one_pod`` 显式选择（标准值 true）：
 
 - ``true``：单 pod 双进程——每个 client pod 内 1 个 writer + 1 个 reader，
   ``writer.count_per_node`` 与 ``reader.count_per_node`` 必须严格相等；
-- ``false``（缺省）：writer / reader 各自独立的进程组。
+- ``false``：writer / reader 各自独立的进程组。
 
-Q29 删除的 dual（w/r 同一**进程**）保持删除；旧 ``client`` 块不再被解释
-（显式报错，指向新开关）。
+缺省会显式报错（不静默回退）。Q29 删除的 dual（w/r 同一**进程**）保持
+删除；旧 ``client`` 块不再被解释（显式报错，指向新开关）。
 """
 
 
 def _one_pod(cfg):
     return bool((cfg or {}).get("writer_and_reader_in_one_pod"))
+
+
+def _require_knob(cfg):
+    if "writer_and_reader_in_one_pod" not in cfg:
+        raise RuntimeError(
+            "kvtest pipeline 必须显式给出 writer_and_reader_in_one_pod"
+            "（true|false；标准值 true）：单 pod 双进程=true，"
+            "writer/reader 各自独立 pod=false")
+    value = cfg.get("writer_and_reader_in_one_pod")
+    if not isinstance(value, bool):
+        raise RuntimeError(
+            "writer_and_reader_in_one_pod must be a JSON boolean "
+            "(got {!r})".format(value))
+    return value
 
 
 def adapt_plan(cfg, plan, node_count=1):
@@ -26,7 +40,8 @@ def adapt_plan(cfg, plan, node_count=1):
         raise RuntimeError(
             "kvtest: client 块已移除（Q29）：单 pod 双进程改用 "
             "writer_and_reader_in_one_pod=true（writer/reader 的 "
-            "count_per_node 必须相等）；各自独立 pod 时去掉该键")
+            "count_per_node 必须相等）；各自独立 pod 时用 false")
+    _require_knob(cfg)
     if _one_pod(cfg):
         c_cpn = int(writer_cfg.get("count_per_node", 1) or 1)
         r_cpn = int(reader_cfg.get("count_per_node", 1) or 1)

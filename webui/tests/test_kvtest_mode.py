@@ -544,13 +544,14 @@ def test_kvtest_parallel_smoke_partition():
 
 
 def test_kvtest_parallel_smoke_plan_shapes():
-    # 当前拓扑：writer/reader 各自独立的进程组（count_per_node 每角色每节点），
-    # client 块的 split-pod 形态已随 Q29 退役。rank 2/node、recall 6/node。
+    # 标准拓扑 = 单 pod 双进程（smoke 配置 writer_and_reader_in_one_pod=true）：
+    # rank 2 对/节点、recall 6 对/节点；pod 数 = 对数。
     rank = bm.load_scenario_config(_smoke_path("kvtest_rank_smoke.json"))
     recall = bm.load_scenario_config(_smoke_path("kvtest_recall_smoke.json"))
     assert rank["work_mode"] == "rank" and recall["work_mode"] == "recall"
     plan = bm.kvtest_plan(rank, node_count=6)
-    assert plan["process_mode"] == "separate"
+    assert plan["process_mode"] == "split"
+    assert len(plan["clients"]) == 12
     assert len(plan["writers"]) == len(plan["readers"]) == 12
     assert plan["notify_count"] == 10                    # <= 12 readers
     assert plan["per_node_qps"] == 105 and plan["total_qps"] == 105 * 6
@@ -560,7 +561,8 @@ def test_kvtest_parallel_smoke_plan_shapes():
     assert plan["reader_port_base"] == 9201
     assert rank["kvtest"]["local_port_base"] == 12345
     plan = bm.kvtest_plan(recall, node_count=6)
-    assert plan["process_mode"] == "separate"
+    assert plan["process_mode"] == "split"
+    assert len(plan["clients"]) == 36
     assert len(plan["writers"]) == len(plan["readers"]) == 36
     assert plan["notify_count"] == 1
     assert plan["per_node_qps"] == 35 and plan["total_qps"] == 35 * 6
@@ -588,7 +590,8 @@ def test_kvtest_loader_inherits_fragment():
     assert merged["kvtest"]["key_pool_size"] == 256
     assert merged["kvtest"]["notify_queue_max"] == 65536  # YuanRong baseline
     plan = bm.kvtest_plan(merged, node_count=4)
-    assert plan["process_mode"] == "separate"
+    assert plan["process_mode"] == "split"
+    assert len(plan["clients"]) == 4
     assert len(plan["writers"]) == len(plan["readers"]) == 4
     assert plan["notify_count"] == 1
 
@@ -706,3 +709,17 @@ def test_one_pod_plan_reads_qps_from_base_plan():
               "writers": [], "readers": [], "node_count": 2},
         node_count=2)
     assert plan["per_writer_qps"] == 52.5
+
+
+def test_kvtest_plan_requires_one_pod_knob():
+    cfg = _kv_cfg()
+    cfg.pop("writer_and_reader_in_one_pod")
+    with pytest.raises(RuntimeError, match="必须显式给出"):
+        bm.kvtest_plan(cfg, node_count=2)
+
+
+def test_kvtest_plan_one_pod_knob_must_be_boolean():
+    cfg = _kv_cfg()
+    cfg["writer_and_reader_in_one_pod"] = "true"
+    with pytest.raises(RuntimeError, match="JSON boolean"):
+        bm.kvtest_plan(cfg, node_count=2)

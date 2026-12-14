@@ -20,6 +20,7 @@ BASIC_CFG = {
 
 PIPE_CFG = {
     "scenario": "pipeline",
+    "writer_and_reader_in_one_pod": False,
     "protocol": "tcp",
     "data_size": ["1MB"],
     "base_qps": 100,
