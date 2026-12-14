@@ -8448,6 +8448,18 @@
     "test_perf_form_selection_restored_after_refresh"
    ],
    "e2e": []
+  },
+  {
+   "id": "E-509",
+   "module": "webui",
+   "desc": "e2e k8s-lab 实例生命周期：成功跑完即删实例表单快照（WebUI 实例列表不被每轮 e2e 同名卡片灌满），失败保留快照供排查，删除失败 best-effort 不掩盖测试结论",
+   "req": "",
+   "unit": [
+    "test_k8s_lab_deletes_instance_after_success",
+    "test_k8s_lab_keeps_instance_when_run_fails",
+    "test_k8s_lab_instance_delete_failure_does_not_mask_result"
+   ],
+   "e2e": []
   }
  ]
 }
