@@ -63,6 +63,17 @@ def _req(method, url, payload=None):
         return json.load(r)
 
 
+def _delete_instance(iid):
+    """Best-effort 删除 e2e 建的实例（只清表单快照，run 记录/outputs 保留）。
+
+    e2e 每格都通过 API 新建实例（name=e2e-<cell id>）；成功跑完即删，
+    避免 WebUI 实例列表被每轮 e2e 的同名卡片灌满。失败不影响测试结论。"""
+    try:
+        _req("DELETE", MP + "/api/instances/" + iid)
+    except Exception:
+        pass
+
+
 def _ssh(ctl, key, remote_cmd):
     return subprocess.run(
         ["ssh", "-i", key, "-o", "StrictHostKeyChecking=no",
@@ -207,9 +218,12 @@ def _run_k8s_lab(cell):
               "阶段验收前先 git -C {} pull 到目标分支）".format(
                   head, local, mp_root))
     cfg_name = os.path.splitext(os.path.basename(cell["config"]))[0]
-    return RunArtifacts(ts_dir, cfg_name,
-                        {"run_id": rid, "substrate": "k8s-lab",
-                         "sandbox_head": head}, cell)
+    artifacts = RunArtifacts(ts_dir, cfg_name,
+                             {"run_id": rid, "substrate": "k8s-lab",
+                              "sandbox_head": head}, cell)
+    # 成功跑完即删实例快照；失败/中断在断言处抛出，快照保留供排查。
+    _delete_instance(iid)
+    return artifacts
 
 
 _RUN_DIR_RE = re.compile(r"^\d{8}-\d{4}(-\d+)?$")
