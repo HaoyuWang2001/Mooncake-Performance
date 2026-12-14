@@ -724,42 +724,51 @@ const PerfView = {
     }
     Vue.watch([() => flags.cluster, () => mode.value], loadClusterImage);
 
-    async function loadConfigs() {
+    // 同轮 onMounted + onActivated 都会触发加载：复用进行中的请求，避免
+    // 两次并发 load 各自捕获空选择、后返回的一次把已回填的勾选覆盖掉
+    //（刷新后「配置选择」被清空的根因）。
+    let _cfgLoad = null;
+    function loadConfigs() {
+      if (_cfgLoad) return _cfgLoad;
       cfgLoading.value = true;
-      try {
-        const checked = _perfCheckedPaths(treeRoots.value);
-        const cfg = await api("GET", "/api/configs");
-        candidates.value = {
-          cluster: cfg.cluster_candidates,
-          global: cfg.global_candidates,
-          profile: cfg.profile_candidates,
-        };
-        const roots = Object.values(cfg.categories)
-          .sort((a, b) => a.tree.path.localeCompare(b.tree.path))
-          .map(c => _toNode(c.tree));
-        _perfApplyChecked(roots, checked);
-        // 首次加载：按存档回填上次勾选的目录 / 文件（路径不存在则忽略）
-        if (!_selRestored && _savedSel) {
-          const set = new Set([
-            ...(Array.isArray(_savedSel.dirs) ? _savedSel.dirs : []),
-            ...(Array.isArray(_savedSel.files) ? _savedSel.files : []),
-          ]);
-          if (set.size) _perfApplyChecked(roots, set);
+      _cfgLoad = (async () => {
+        try {
+          const checked = _perfCheckedPaths(treeRoots.value);
+          const cfg = await api("GET", "/api/configs");
+          candidates.value = {
+            cluster: cfg.cluster_candidates,
+            global: cfg.global_candidates,
+            profile: cfg.profile_candidates,
+          };
+          const roots = Object.values(cfg.categories)
+            .sort((a, b) => a.tree.path.localeCompare(b.tree.path))
+            .map(c => _toNode(c.tree));
+          _perfApplyChecked(roots, checked);
+          // 首次加载：按存档回填上次勾选的目录 / 文件（路径不存在则忽略）
+          if (!_selRestored && _savedSel) {
+            const set = new Set([
+              ...(Array.isArray(_savedSel.dirs) ? _savedSel.dirs : []),
+              ...(Array.isArray(_savedSel.files) ? _savedSel.files : []),
+            ]);
+            if (set.size) _perfApplyChecked(roots, set);
+          }
+          _selRestored = true;
+          treeRoots.value = roots;
+          // 页签切换（onActivated）只刷新候选/树，绝不重置已选项；
+          // 只有首次成功加载（且无存档）才应用精确同名默认值。
+          if (!servedDefaults) {
+            applyDefaults();
+            servedDefaults = true;
+          }
+          loadParamDocs();
+        } catch (e) {
+          ElementPlus.ElMessage.error("加载配置失败: " + e.message);
+        } finally {
+          cfgLoading.value = false;
+          _cfgLoad = null;
         }
-        _selRestored = true;
-        treeRoots.value = roots;
-        // 页签切换（onActivated）只刷新候选/树，绝不重置已选项；
-        // 只有首次成功加载（且无存档）才应用精确同名默认值。
-        if (!servedDefaults) {
-          applyDefaults();
-          servedDefaults = true;
-        }
-        loadParamDocs();
-      } catch (e) {
-        ElementPlus.ElMessage.error("加载配置失败: " + e.message);
-      } finally {
-        cfgLoading.value = false;
-      }
+      })();
+      return _cfgLoad;
     }
 
     function refreshConfigs() {

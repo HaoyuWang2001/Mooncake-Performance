@@ -8438,6 +8438,16 @@
     "test_kvtest_plan_one_pod_knob_must_be_boolean"
    ],
    "e2e": []
+  },
+  {
+   "id": "E-508",
+   "module": "webui",
+   "desc": "刷新后「配置选择」不被 onMounted/onActivated 双载竞态清空（loadConfigs 复用进行中请求）",
+   "req": "",
+   "unit": [
+    "test_perf_form_selection_restored_after_refresh"
+   ],
+   "e2e": []
   }
  ]
 }

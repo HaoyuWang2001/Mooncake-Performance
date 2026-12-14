@@ -42,6 +42,17 @@ def test_frontend_boot_check():
     assert r.returncode == 0, (r.stdout + r.stderr)
 
 
+def test_perf_form_selection_restored_after_refresh():
+    """刷新后「配置选择」不被 onMounted/onActivated 双载竞态清空。"""
+    node = shutil.which("node")
+    if not node:
+        print("  [skip] node not found")
+        return
+    harness = os.path.join(HERE, "perf_form_restore_check.js")
+    r = subprocess.run([node, harness], capture_output=True, text=True, timeout=60)
+    assert r.returncode == 0, (r.stdout + r.stderr)
+
+
 def test_config_tree_checkbox_cascades():
     """目录复选框勾选/取消必须级联整棵子树，而不是只改自身。"""
     src = open(os.path.join(JS_DIR, "views", "perf-view.js"), encoding="utf-8").read()
