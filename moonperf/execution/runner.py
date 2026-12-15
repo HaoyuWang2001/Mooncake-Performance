@@ -14,6 +14,8 @@
 import os
 import posixpath
 
+from utils import log_phase
+
 from moonperf.execution.map import map_and_pull
 from moonperf.execution.outcome import RunOutcome, ScenarioFailed
 
@@ -36,8 +38,10 @@ class Runner:
             self._plan = plan
             # 计划落地：远端坐标 + env 会话数据（deploy 分发前必须完整）
             self.scenario.prepare(ctx, plan)
+            self.engine.log_plan(ctx, plan)
             # 2) 资源：工作单元与文件
             self._stage = "resources"
+            log_phase("资源创建", level=2)
             self.deploy.create_workers(ctx, plan)
             # 报表主节点：配置显式 client_node 优先（直连），否则取物化后的
             # 首个工作单元（k8s 即 client pod；legacy _primary_node 同款）
@@ -55,12 +59,17 @@ class Runner:
                 ctx, workload, plan, self.engine, self.deploy)
             # 3b) 远端 map（紧凑产物就地生成）→ 本地副本；D 后台只读本地
             self._stage = "map"
+            phase = self.engine.collect_phase() or self.scenario.collect_phase()
+            if phase:
+                log_phase(phase, level=2)
             map_and_pull(ctx, plan, self.deploy,
                          ctx.pop("_log_entries", []))
             # 4) 收尾：config-end 清库 → 条件原始日志回拉 → 收尾钩子
             self._stage = "config-end"
-            self.deploy.remove_keys(ctx, workload, "config-end",
-                                    target=self._remove_target(plan))
+            log_phase("清理收尾", level=2)
+            self.deploy.remove_keys(
+                ctx, workload, "config-end",
+                target=self._remove_target(plan, when="config end"))
             if (ctx["flags"].get("pull_raw_logs")
                     or ctx["flags"].get("png")):
                 self._stage = "pull-raw"
@@ -99,13 +108,14 @@ class Runner:
         self._plan = None
 
     @staticmethod
-    def _remove_target(plan):
+    def _remove_target(plan, when=None):
         """清库坐标的通用派生（计划契约键；场景负责生产）。"""
         workers = (plan or {}).get("workers") or []
         return {"worker": workers[0] if workers else None,
                 "runner": (plan or {}).get("runner"),
                 "log_dir": (plan or {}).get("remote_log_dir"),
-                "log_name": (plan or {}).get("name")}
+                "log_name": (plan or {}).get("name"),
+                "when": when}
 
     def _outcome(self, ctx, workload, plan, result):
         name = workload["workload"]["name"]

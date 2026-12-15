@@ -46,6 +46,14 @@ class Engine:
         """工作单元绑定后的物理准备（实例载荷/启动前缀）；默认空操作。"""
         ...
 
+    def log_plan(self, ctx, plan):
+        """计划定稿后的参数摘要日志（引擎专属；默认无输出）。"""
+        return None
+
+    def collect_phase(self):
+        """收集阶段分隔线名（引擎专属；默认无）。"""
+        return None
+
     def gen_data(self, ctx, plan, deploy):
         """数据准备的存在性与机制；时机由场景决定。"""
         ...
@@ -242,6 +250,13 @@ class Kvtest(Engine):
                              ctx.get("globals") or {}, deploy)
         instances.prepare_instances(ctx, plan, binder)
 
+    def log_plan(self, ctx, plan):
+        from moonperf.engines.kvtest import instances
+        instances.log_plan_summary(ctx, plan)
+
+    def collect_phase(self):
+        return "收集"
+
     def realize(self, plan):
         plan = dict(plan or {})
         cfg = plan.get("cfg") or {}
@@ -408,12 +423,39 @@ class Kvtest(Engine):
             time.sleep(min(1.0, max(0.05, window - (time.time() - started))))
 
     def stop(self, ctx, plan, deploy):
-        """- /stop 全体 → 等退出。"""
+        """- /stop 全体 → 等退出（进度与结束行对齐 legacy）。"""
         entries = _kvtest_entries(plan, None)
+        log("[kvtest] /stop: 通知 {} 个实例停机并落盘...".format(len(entries)))
         for entry in entries:
             deploy.http(ctx, entry["node"], entry["port"], "/stop")
-        for item in plan.get("pids") or []:
-            _wait_pid(ctx, deploy, item, plan)
+        pids = list(plan.get("pids") or [])
+        if not pids:
+            return
+        from concurrent.futures import ThreadPoolExecutor, as_completed
+        t0 = time.time()
+        last = t0
+        done_count = 0
+        exited = 0
+        with ThreadPoolExecutor(
+                max_workers=max(1, min(16, len(pids)))) as pool:
+            futs = {pool.submit(_wait_pid, ctx, deploy, item, plan): item
+                    for item in pids}
+            for fut in as_completed(futs):
+                try:
+                    ok = bool(fut.result())
+                except Exception:                  # noqa: BLE001
+                    ok = False
+                if ok:
+                    exited += 1
+                done_count += 1
+                now = time.time()
+                if (done_count < len(pids) and now - last >= 10):
+                    last = now
+                    log("[kvtest] 实例正在退出: {}/{} ({:.0f}s)".format(
+                        done_count, len(pids), now - t0))
+        if not ctx.get("dry_run"):
+            log("[kvtest] instances exited: {}/{} ({:.1f}s)".format(
+                exited, len(pids), time.time() - t0))
 
 
 # ---- 共享原语 --------------------------------------------------------------
@@ -485,14 +527,17 @@ def _health_gate(ctx, deploy, entries, timeout_s):
         return
     pending = list(entries)
     started = time.time()
-    log("[kvtest] health gate: {} instance(s) (timeout {}s)".format(
-        len(pending), int(timeout_s)))
+    what = "instances"
+    log("[kvtest] launched {} {}, waiting health gate (timeout {}s)".format(
+        len(pending), what, int(timeout_s)))
     while pending:
         ctx["check_stop"]()
         pending = [e for e in pending
                    if not deploy.http(ctx, e["node"], e["port"], "/health",
                                       method="GET")]
         if not pending:
+            log("[kvtest] health gate: {}/{} {} healthy ({:.1f}s)".format(
+                len(entries), len(entries), what, time.time() - started))
             return
         if time.time() - started > timeout_s:
             raise InstanceGateError(

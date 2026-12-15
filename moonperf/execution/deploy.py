@@ -48,6 +48,10 @@ class Deploy:
         if settings:
             ctx["globals"]["_pod_workspace"] = settings["pod_workspace"]
 
+    def log_settings(self, ctx):
+        """部署通道的启动参数摘要行（无专属行的通道为空操作）。"""
+        return None
+
     def probe_store_capacity(self, ctx):
         """探测 master 指标并解析有效容量（WARN-only）；写 globals。"""
         capacity.discover_store_capacity(ctx["cluster"], ctx["globals"])
@@ -193,6 +197,16 @@ class K8sDeploy(Deploy):
     """k8s（kubectl / pod / 命名空间）。"""
 
     name = "k8s"
+
+    def log_settings(self, ctx):
+        from moonperf.deployments.k8s import lifecycle as k8s_lifecycle
+        ks = k8s_lifecycle.k8s_settings(ctx["cluster"])
+        tmpl = k8s_lifecycle._pod_template_path(ctx["cluster"])
+        log("[k8s] namespace={} | image={} | yaml={}".format(
+            ks["namespace"], ks["image"],
+            os.path.relpath(tmpl, core_paths.ROOT)))
+        log("[k8s] workspace: controller={} pod={}".format(
+            ks["controller_workspace"], ks["pod_workspace"]))
 
     def cleanup_workers(self, ctx, plan):
         """k8s 进程随 pod 生命周期；工作单元统一在 run 级删除（方案甲）。"""

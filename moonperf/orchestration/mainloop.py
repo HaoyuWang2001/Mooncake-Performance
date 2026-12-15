@@ -8,7 +8,7 @@
 """
 import os
 
-from utils import log
+from utils import log, log_phase
 
 from moonperf.collection.interface import Collector
 from moonperf.core.snapshot import cluster_snapshot
@@ -28,6 +28,10 @@ def run(run_specs):
         for workload in run_specs["specs"]:      # 顺序即语义：B 不排序不合并
             lifecycle.check_stop()               # workload 边界 = 最安全停止点
             name = workload["workload"]["name"]
+            cfg = (workload.get("workload") or {}).get("cfg") or {}
+            log_phase("场景 {} (engine={}, scenario={})".format(
+                name, workload.get("engine") or cfg.get("engine") or "",
+                workload.get("scenario") or cfg.get("scenario") or ""))
             runner = runner_for(workload)        # 8 格查表：B 不看三元组
             try:
                 outcome = runner.run(ctx, workload)
@@ -44,6 +48,7 @@ def run(run_specs):
             last_success = outcome               # 仅成功者刷新（失败路径已 continue）
 
         if ctx["dry_run"]:                       # B 中两处 dry 之一；D/E 全程未被触碰
+            log("dry-run complete, no artifacts written")
             lifecycle.unregister_cleanup()
             return {"mode": "dry-run", "ts": ctx["ts"], "ts_dir": None,
                     "ok": [o.name for o in outcomes], "failed": failed}

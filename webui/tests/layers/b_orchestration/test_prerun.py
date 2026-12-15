@@ -23,6 +23,9 @@ class FakeCDeploy:
     def probe_store_capacity(self, ctx):
         self.events.append("probe")
 
+    def log_settings(self, ctx):
+        self.events.append("log_settings")
+
     def cleanup_leftovers(self, ctx):
         self.events.append("cleanup_leftovers")
 
@@ -54,7 +57,7 @@ def test_pre_run_sequence(prerun_env, tmp_path):
     ctx = fixtures.prerun.pre_run(fixtures.make_run_specs())
     seq = [e for e in prerun_env if isinstance(e, str)]
     assert seq == ["stop", "activate", "knobs", "wipe", "probe",
-                   "cleanup_leftovers", "prepare_run"]
+                   "log_settings", "cleanup_leftovers", "prepare_run"]
     assert ("detail", str(tmp_path / "20260101-0000" / "benchmark.log")) \
         in prerun_env
     assert ctx["ts"] == "20260101-0000"
@@ -244,3 +247,11 @@ def test_failure_handler_diagnostics_error_does_not_break(monkeypatch):
             fixtures.make_workload("w1"), "execute", RuntimeError("real")))
     assert any("diagnostics failed" in msg for msg in logs)
     assert ctx["reporter"].calls
+
+
+def test_pre_run_logs_phase_dividers(prerun_env, capsys):
+    fixtures.prerun.pre_run(fixtures.make_run_specs())
+    out = capsys.readouterr().out
+    assert "──── run 参数与环境 ────" in out
+    assert "──── run 初始化 ────" in out
+    assert out.index("run 参数与环境") < out.index("run 初始化")

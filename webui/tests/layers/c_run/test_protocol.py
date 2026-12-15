@@ -189,3 +189,31 @@ def test_kvtest_health_gate_raises_instance_gate_error(monkeypatch):
     assert str(ei.value) == ("kvtest health gate timed out after 0s: "
                              "2/2 not healthy: i0 on pod-a, i1 on pod-b")
     assert ei.value.failing == entries
+
+
+def test_kvtest_health_gate_logs_launched_and_healthy(monkeypatch):
+    logs = []
+    monkeypatch.setattr(fixtures.engine_module, "log",
+                        lambda msg: logs.append(msg))
+    d = fixtures.RecordingCDeploy(http_ok=True)
+    entries = [{"iid": 0, "node": "n1", "port": 9301}]
+    fixtures.engine_module._health_gate(
+        fixtures.make_ctx(), d, entries, 10)
+    assert logs[0] == ("[kvtest] launched 1 instances, waiting health gate "
+                       "(timeout 10s)")
+    assert logs[1].startswith(
+        "[kvtest] health gate: 1/1 instances healthy (")
+
+
+def test_kvtest_stop_logs_stop_and_exit_lines(monkeypatch):
+    logs = []
+    monkeypatch.setattr(fixtures.engine_module, "log",
+                        lambda msg: logs.append(msg))
+    monkeypatch.setattr(fixtures.engine_module.time, "sleep", lambda s: None)
+    d = fixtures.RecordingCDeploy(exec_result="DEAD")
+    plan = {"instances": [{"iid": 0, "node": "n1", "port": 9301}],
+            "pids": [{"node": "n1", "pid": "9", "label": "kvtest i0"}]}
+    fixtures.engine_module.Kvtest().stop(fixtures.make_ctx(), plan, d)
+    assert logs[0] == "[kvtest] /stop: 通知 1 个实例停机并落盘..."
+    assert logs[-1].startswith("[kvtest] instances exited: 1/1 (")
+    assert "kill -0 9" in d.calls[1][2]
