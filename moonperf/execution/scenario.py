@@ -11,8 +11,9 @@ ctx 钩子（B 装配时接线；未接线则跳过）：
 """
 import os
 import posixpath
+import time
 
-from utils import log_phase
+from utils import log, log_phase
 
 from moonperf.core import paths as core_paths
 from moonperf.scenarios import base as _scenario_base
@@ -333,4 +334,10 @@ def _rendezvous(ctx, plan, what, ds):
         return
     from moonperf.execution import rendezvous
     role = "readers" if what == "readers" else "writers"
-    rendezvous.barrier(ctx, what, len(plan.get(role) or []), what=what)
+    n = len(plan.get(role) or [])
+    log("[pipeline] launched {} {}, waiting rendezvous".format(n, what))
+    t0 = time.time()
+    rendezvous.barrier(ctx, what, n, what=what)
+    if not ctx.get("dry_run"):
+        log("[pipeline] rendezvous: {}/{} {} registered ({:.1f}s)".format(
+            n, n, what, time.time() - t0))

@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """E-488：引擎协议——数据准备、批处理长命令、受管拉起/栅栏/等待/停止、
 kvtest 载荷推送/健康门/窗口/停止。"""
+import threading
+
 import pytest
 
 from layers.c_run import fixtures
@@ -217,3 +219,85 @@ def test_kvtest_stop_logs_stop_and_exit_lines(monkeypatch):
     assert logs[0] == "[kvtest] /stop: 通知 1 个实例停机并落盘..."
     assert logs[-1].startswith("[kvtest] instances exited: 1/1 (")
     assert "kill -0 9" in d.calls[1][2]
+
+
+# ---- rank+recall 对齐栅栏的引擎调用点（健康门/会合后、/start 前）----
+
+def test_python_start_barrier_before_writers_start(monkeypatch):
+    events = []
+    d = fixtures.RecordingCDeploy(http_ok=True)
+    orig_http = d.http
+
+    def http(ctx, worker, port, path, **kw):
+        events.append(("http", path))
+        return orig_http(ctx, worker, port, path, **kw)
+
+    d.http = http
+    monkeypatch.setattr(fixtures.engine_module.rendezvous,
+                        "parallel_start_barrier",
+                        lambda ctx: events.append(("barrier",)))
+    plan = {"processes": [
+        {"role": "writer", "node": "n1", "port": 9101, "client_id": 1}]}
+    fixtures.engine_module.Python().start(_ctx(), plan, d)
+    assert events == [("barrier",), ("http", "/start")]
+
+
+def test_kvtest_start_barrier_after_health_gate(monkeypatch):
+    events = []
+    d = fixtures.RecordingCDeploy(http_ok=True)
+    orig_http = d.http
+
+    def http(ctx, worker, port, path, **kw):
+        events.append(("http", path))
+        return orig_http(ctx, worker, port, path, **kw)
+
+    d.http = http
+    monkeypatch.setattr(fixtures.engine_module.rendezvous,
+                        "parallel_start_barrier",
+                        lambda ctx: events.append(("barrier",)))
+    plan = {"instances": [{"iid": 0, "node": "n1", "port": 9301}],
+            "health_timeout_s": 10}
+    fixtures.engine_module.Kvtest().start(_ctx(), plan, d)
+    assert events == [("http", "/health"), ("barrier",), ("http", "/start")]
+
+
+def test_kvtest_start_two_children_align_at_barrier(tmp_path, monkeypatch):
+    monkeypatch.setattr(fixtures.engine_module.time, "sleep", lambda s: None)
+    logs = []
+    monkeypatch.setattr(fixtures.engine_module.rendezvous, "log",
+                        lambda msg: logs.append(msg))
+    started, ctxs = [], {}
+
+    def run(role):
+        d = fixtures.RecordingCDeploy(http_ok=True)
+        orig = d.http
+
+        def http(ctx, worker, port, path, **kw):
+            started.append((role, path))
+            return orig(ctx, worker, port, path, **kw)
+
+        d.http = http
+        ctx = _ctx()
+        ctx["flags"] = {"parallel_ready_dir": str(tmp_path),
+                        "parallel_ready_role": role}
+        plan = {"instances": [{"iid": 0, "node": "n1", "port": 9301}],
+                "health_timeout_s": 10}
+        fixtures.engine_module.Kvtest().start(ctx, plan, d)
+        ctxs[role] = ctx
+
+    threads = [threading.Thread(target=run, args=(role,))
+               for role in ("rank", "recall")]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(timeout=5)
+
+    assert not any(thread.is_alive() for thread in threads)
+    assert (tmp_path / "rank.ready").exists()
+    assert (tmp_path / "recall.ready").exists()
+    assert sorted(path for _, path in started) == [
+        "/health", "/health", "/start", "/start"]
+    assert ctxs["rank"].get("_parallel_ready_done") is True
+    assert ctxs["recall"].get("_parallel_ready_done") is True
+    assert sum("holding /start" in msg for msg in logs) == 2
+    assert sum("aligned at /start" in msg for msg in logs) == 2

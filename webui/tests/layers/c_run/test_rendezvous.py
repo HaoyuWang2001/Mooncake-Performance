@@ -1,6 +1,9 @@
 #!/usr/bin/env python3
 """E-495：C 层 etcd 会合屏障——dry-run/未配置跳过、注册即返回、超时报错、
 场景钩子优先与回退。"""
+import threading
+import time
+
 import pytest
 
 from layers.c_run import fixtures
@@ -82,3 +85,92 @@ def test_kvtest_needs_no_rendezvous():
     from moonperf.execution import engine as engine_mod
     assert engine_mod.Kvtest.needs_rendezvous is False
     assert engine_mod.Python.needs_rendezvous is True
+
+
+# ---- rank+recall 跨子进程 /start 对齐栅栏（legacy _parallel_start_barrier）----
+
+def test_parallel_barrier_waits_for_peer(tmp_path, monkeypatch):
+    logs = []
+    monkeypatch.setattr(rendezvous, "log", lambda msg: logs.append(msg))
+    ctx = _ctx(flags={"parallel_ready_dir": str(tmp_path),
+                      "parallel_ready_role": "rank"})
+    errors = []
+
+    def run_barrier():
+        try:
+            rendezvous.parallel_start_barrier(ctx)
+        except Exception as exc:
+            errors.append(exc)
+
+    thread = threading.Thread(target=run_barrier)
+    thread.start()
+    deadline = time.time() + 2
+    while not (tmp_path / "rank.ready").exists() and time.time() < deadline:
+        time.sleep(0.01)
+    assert (tmp_path / "rank.ready").exists()
+    assert thread.is_alive(), "rank must wait until recall publishes readiness"
+    assert logs == ["[parallel] rank clients registered; holding /start, "
+                    "waiting for recall"]
+
+    (tmp_path / "recall.ready").write_text("peer\n", encoding="utf-8")
+    thread.join(timeout=2)
+
+    assert not thread.is_alive()
+    assert not errors
+    assert ctx["_parallel_ready_done"] is True
+    assert logs[-1] == ("[parallel] rank and recall aligned at /start; "
+                        "continuing benchmark")
+
+
+def test_parallel_barrier_noop_states(tmp_path, monkeypatch):
+    logs = []
+    monkeypatch.setattr(rendezvous, "log", lambda msg: logs.append(msg))
+    # 未设 --parallel-ready-dir/role
+    rendezvous.parallel_start_barrier(_ctx())
+    # dry-run 不发布 marker
+    ctx = _ctx(dry_run=True, flags={"parallel_ready_dir": str(tmp_path),
+                                    "parallel_ready_role": "rank"})
+    rendezvous.parallel_start_barrier(ctx)
+    assert not (tmp_path / "rank.ready").exists()
+    # one-shot：已对齐过不再等待对端
+    ctx = _ctx(flags={"parallel_ready_dir": str(tmp_path),
+                      "parallel_ready_role": "recall"},
+               _parallel_ready_done=True)
+    rendezvous.parallel_start_barrier(ctx)
+    assert not (tmp_path / "recall.ready").exists()
+    assert logs == []
+
+
+def test_parallel_barrier_timeout_raises(tmp_path, monkeypatch):
+    monkeypatch.setattr(rendezvous, "log", lambda msg: None)
+    monkeypatch.setattr(rendezvous.time, "sleep", lambda s: None)
+    monkeypatch.setattr(rendezvous, "_PARALLEL_READY_TIMEOUT_S", 0.01)
+    ctx = _ctx(flags={"parallel_ready_dir": str(tmp_path),
+                      "parallel_ready_role": "rank"})
+    with pytest.raises(RuntimeError, match="recall marker not found"):
+        rendezvous.parallel_start_barrier(ctx)
+    assert not ctx.get("_parallel_ready_done")
+
+
+def test_parallel_barrier_invalid_role(tmp_path):
+    ctx = _ctx(flags={"parallel_ready_dir": str(tmp_path),
+                      "parallel_ready_role": "writer"})
+    with pytest.raises(RuntimeError, match="invalid parallel ready role"):
+        rendezvous.parallel_start_barrier(ctx)
+
+
+def test_scenario_rendezvous_logs_launched_and_registered(monkeypatch, capsys):
+    monkeypatch.setattr(rendezvous, "barrier",
+                        lambda ctx, prefix, n, **k: {})
+    scenario._rendezvous(_ctx(), {"readers": [1, 2]}, "readers", "1MB")
+    out = capsys.readouterr().out
+    assert "[pipeline] launched 2 readers, waiting rendezvous" in out
+    assert "[pipeline] rendezvous: 2/2 readers registered (" in out
+
+
+def test_scenario_rendezvous_dry_logs_only_launched(monkeypatch, capsys):
+    monkeypatch.setattr(rendezvous, "barrier", lambda *a, **k: {})
+    scenario._rendezvous(_ctx(dry_run=True), {"writers": [1]}, "writers", "1MB")
+    out = capsys.readouterr().out
+    assert "[pipeline] launched 1 writers, waiting rendezvous" in out
+    assert "registered" not in out

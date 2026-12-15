@@ -19,6 +19,7 @@ import time
 from utils import log
 
 from moonperf.engines.kvtest import plan as kvtest_plan
+from moonperf.execution import rendezvous
 from moonperf.execution.longrun import Heartbeat
 
 
@@ -207,6 +208,7 @@ class Python(Engine):
 
     # ---- 栅栏 / 等待 / 停止 ----------------------------------------------
     def start(self, ctx, plan, deploy):
+        rendezvous.parallel_start_barrier(ctx)
         writers = [p for p in plan.get("processes") or []
                    if p.get("role") == "writer"]
         for proc in writers:
@@ -398,6 +400,7 @@ class Kvtest(Engine):
         entries = _kvtest_entries(plan, None)
         _health_gate(ctx, deploy, entries,
                      float(plan.get("health_timeout_s") or 120))
+        rendezvous.parallel_start_barrier(ctx)
         epochs = ctx.setdefault("_kvtest_start_epochs", {})
         for entry in entries:
             epochs[str(entry.get("size") or "")] = time.time()
