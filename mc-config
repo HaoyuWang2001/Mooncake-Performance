@@ -1,0 +1,21 @@
+#!/usr/bin/env python3
+"""mc-config 入口：多用户 workspace / CodeHub 配置仓的本地管理。
+
+实现见 ``moonperf/workspace.py``。用法：
+
+    ./mc-config init --user <工号> [--remote <CodeHub URL>]
+    ./mc-config sync
+    ./mc-config push [-m 说明]
+    ./mc-config whoami
+"""
+import os
+import sys
+
+ROOT = os.path.dirname(os.path.abspath(__file__))
+if ROOT not in sys.path:
+    sys.path.insert(0, ROOT)
+
+from moonperf.workspace import main  # noqa: E402
+
+if __name__ == "__main__":
+    sys.exit(main())
