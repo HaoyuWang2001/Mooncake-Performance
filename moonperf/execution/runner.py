@@ -8,7 +8,8 @@
 （config-end 清库 → 条件原始日志回拉 → workload 收尾钩子）。
 
 失败契约：任何非停机异常 → 进程级幂等清理后包装为 ``ScenarioFailed``
-（stage 随行，B 只记一行 [FAIL]）；停止异常（ctx["stop_exception"]）原样穿透。
+（stage 与物理计划随行；B 记一行 [FAIL] 后按实例输出失败诊断）；
+停止异常（ctx["stop_exception"]）原样穿透。
 """
 import os
 import posixpath
@@ -86,7 +87,8 @@ class Runner:
             raise ScenarioFailed(
                 workload, self._stage, exc,
                 log_dir=os.path.join(ctx["ts_dir"], "logs",
-                                     workload["workload"]["name"])) from exc
+                                     workload["workload"]["name"]),
+                plan=plan) from exc
 
     def destroy(self, ctx):
         """释放本 workload 的进程级资源；幂等、不抛。"""

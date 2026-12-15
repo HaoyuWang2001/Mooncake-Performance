@@ -193,3 +193,54 @@ def test_failure_report_uses_fresh_snapshot(monkeypatch):
         fixtures.make_workload("w1"), "run", ValueError("x"))
     fixtures.mainloop._handle_failure(ctx, exc)
     assert "pod-new" in ctx["reporter"].snapshots[-1]["nodes"]
+
+
+def test_failure_handler_reports_diagnostics_after_fail_line(monkeypatch):
+    """失败处理器：先打 [FAIL] 行，再按实例输出诊断（plan/cause 透传）。"""
+    logs, calls = [], []
+
+    class FakeDeploy(object):
+        def report_failing(self, ctx, plan, exc):
+            calls.append((plan, exc))
+            logs.append("[diag] pinpoint")
+
+    monkeypatch.setattr(fixtures.mainloop, "log",
+                        lambda msg: logs.append(msg))
+    monkeypatch.setattr(fixtures.lifecycle, "reap_leftovers",
+                        lambda ctx: None)
+    monkeypatch.setattr(fixtures.mainloop, "deploy_for",
+                        lambda name: FakeDeploy())
+    ctx = fixtures.make_ctx()
+    ctx["reporter"] = fixtures.RecordingReporter()
+    cause = ValueError("x")
+    cause.failing = [{"iid": 0, "node": "pod-a", "port": 9101}]
+    plan = {"workers": ["pod-a"], "remote_log_dir": "/r/logs"}
+    exc = fixtures.ScenarioFailed(
+        fixtures.make_workload("w1"), "execute", cause, plan=plan)
+    fixtures.mainloop._handle_failure(ctx, exc)
+    assert calls == [(plan, cause)]
+    assert logs[0].startswith("[FAIL] scenario w1:")
+    assert logs[1] == "[diag] pinpoint"
+
+
+def test_failure_handler_diagnostics_error_does_not_break(monkeypatch):
+    """诊断自身失败只打 WARN，不破坏后续快照/早报表。"""
+    logs = []
+
+    class BoomDeploy(object):
+        def report_failing(self, ctx, plan, exc):
+            raise RuntimeError("diag boom")
+
+    monkeypatch.setattr(fixtures.mainloop, "log",
+                        lambda msg: logs.append(msg))
+    monkeypatch.setattr(fixtures.lifecycle, "reap_leftovers",
+                        lambda ctx: None)
+    monkeypatch.setattr(fixtures.mainloop, "deploy_for",
+                        lambda name: BoomDeploy())
+    ctx = fixtures.make_ctx()
+    ctx["reporter"] = fixtures.RecordingReporter()
+    fixtures.mainloop._handle_failure(
+        ctx, fixtures.ScenarioFailed(
+            fixtures.make_workload("w1"), "execute", RuntimeError("real")))
+    assert any("diagnostics failed" in msg for msg in logs)
+    assert ctx["reporter"].calls

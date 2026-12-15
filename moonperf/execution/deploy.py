@@ -133,6 +133,27 @@ class Deploy:
         """进程级幂等收尾：杀本 workload 在 .state 台账里的残留进程。"""
         cleanup.reap_state_entries(ctx, cfg_name=_plan_name(plan) or None)
 
+    def report_failing(self, ctx, plan, exc):
+        """失败诊断（B 在 [FAIL] 行之后调用；best-effort，绝不抛）。
+
+        ``exc`` 带 ``.failing``（如健康门超时的 InstanceGateError）时按
+        实例 pinpoint：pod 未就绪给 describe，pod Running 给 ssh IP +
+        原始日志目录；否则退回 ``plan["workers"]`` 的原始日志目录。
+        """
+        if ctx.get("dry_run"):
+            return
+        try:
+            port = self._port(ctx)
+            failing = list(getattr(exc, "failing", None) or [])
+            involved = list((plan or {}).get("workers") or [])
+            port.diagnostics(
+                ctx["cluster"], involved, ts=ctx.get("ts"),
+                cfg_name=_plan_name(plan),
+                remote_log_dir=(plan or {}).get("remote_log_dir") or "",
+                failing=failing)
+        except Exception as diag_exc:              # noqa: BLE001
+            log("[WARN] failure diagnostics failed: {}".format(diag_exc))
+
     # ---- run 级机械动作（B 的 lifecycle / prerun 调用）----
     def prepare_environment(self, ctx):
         self._port(ctx).prepare_run(ctx["cluster"], ts=ctx["ts"],

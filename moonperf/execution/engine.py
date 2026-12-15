@@ -470,6 +470,16 @@ def _kvtest_entries(plan, role):
     return list(entries)
 
 
+class InstanceGateError(RuntimeError):
+    """健康门超时：保留仍未就绪的实例条目（``.failing``），供失败诊断
+    按实例 pinpoint（pod 状态 / ssh IP + 原始日志目录）。消息文本与
+    旧版一致，保持日志检索习惯。"""
+
+    def __init__(self, message, failing):
+        RuntimeError.__init__(self, message)
+        self.failing = list(failing)
+
+
 def _health_gate(ctx, deploy, entries, timeout_s):
     if not entries:
         return
@@ -485,10 +495,10 @@ def _health_gate(ctx, deploy, entries, timeout_s):
         if not pending:
             return
         if time.time() - started > timeout_s:
-            raise RuntimeError(
+            raise InstanceGateError(
                 "kvtest health gate timed out after {}s: {}/{} not healthy: "
                 "{}".format(int(timeout_s), len(pending), len(entries),
                             ", ".join("i{} on {}".format(e.get("iid"),
                                                          e["node"])
-                                      for e in pending[:8])))
+                                      for e in pending[:8])), pending)
         time.sleep(2)

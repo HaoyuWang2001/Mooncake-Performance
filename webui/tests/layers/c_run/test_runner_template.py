@@ -133,3 +133,14 @@ def test_template_sets_primary_node():
     fixtures.FakeRunner([], engine=WorkersEngine([])).run(
         fixtures.make_ctx(), workload)
     assert workload["workload"]["cfg"]["_primary_node"] == "c1"
+
+
+def test_runner_failure_passes_plan_to_scenario_failed():
+    """失败时物理计划随 ScenarioFailed 交给 B（失败诊断取 workers/日志目录）。"""
+    events = []
+    boom = ValueError("boom")
+    runner = fixtures.FakeRunner(
+        events, scenario=fixtures.RecordingScenario(events, raises=boom))
+    with pytest.raises(surface.ScenarioFailed) as ei:
+        runner.run(fixtures.make_ctx(), fixtures.make_workload("w1"))
+    assert ei.value.plan is runner.engine.plan

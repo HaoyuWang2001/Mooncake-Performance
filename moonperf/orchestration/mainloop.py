@@ -12,7 +12,7 @@ from utils import log
 
 from moonperf.collection.interface import Collector
 from moonperf.core.snapshot import cluster_snapshot
-from moonperf.execution import ScenarioFailed, runner_for
+from moonperf.execution import ScenarioFailed, deploy_for, runner_for
 from moonperf.orchestration import (background, finalize, lifecycle,
                                     postprocess, prerun)
 from moonperf.report.interface import Reporter
@@ -72,6 +72,7 @@ def _handle_failure(ctx, exc):
     """失败后果全在此（B）；早报表自身失败不得顶替原始异常。"""
     log("[FAIL] scenario {}: {} (stage: {})".format(
         exc.name, exc.cause, exc.stage))
+    _report_failure_diagnostics(ctx, exc)
     ctx["cluster_snapshot"] = cluster_snapshot(ctx["cluster"])
     try:
         log_dir = exc.log_dir or os.path.join(ctx["ts_dir"], "logs", exc.name)
@@ -84,6 +85,16 @@ def _handle_failure(ctx, exc):
         ctx["k8s_keep_debug"] = True             # 失败留 ns 供排障（STOP / 下次运行收）
     else:
         lifecycle.reap_leftovers(ctx)            # 直连：杀 .state 台账残留（C run 级）
+
+
+def _report_failure_diagnostics(ctx, exc):
+    """实例级失败诊断：在 [FAIL] 行之后、清理之前输出（对齐 legacy
+    _scenario_failure_report）。best-effort，诊断失败不得顶替原始异常。"""
+    try:
+        deploy_for(ctx.get("deploy") or "").report_failing(
+            ctx, getattr(exc, "plan", None), exc.cause)
+    except Exception as diag_exc:                # noqa: BLE001
+        log("[WARN] failure diagnostics failed: {}".format(diag_exc))
 
 
 def _settle_on_stop(ctx, failed):

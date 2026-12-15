@@ -169,3 +169,23 @@ def test_kvtest_launch_uses_run_kvtest_script():
     cmds = [c[2] for c in d.calls]
     assert any("bash /r/scripts/run_kvtest.sh /r/logs/i0.log "
                "/r/cfg/i0.json mooncake_kvtest" in c for c in cmds)
+
+
+def test_kvtest_health_gate_raises_instance_gate_error(monkeypatch):
+    """健康门超时抛 InstanceGateError，带 .failing 实例清单（失败诊断据此
+    pinpoint ssh IP + 原始日志目录）；消息文本与旧版一致。"""
+    d = fixtures.RecordingCDeploy(http_ok=False)
+    entries = [
+        {"iid": 0, "role": "writer", "_role": "writer", "node": "pod-a",
+         "port": 9101},
+        {"iid": 1, "role": "writer", "_role": "writer", "node": "pod-b",
+         "port": 9101},
+    ]
+    plan = {"processes": entries, "health_timeout_s": 0.001}
+    monkeypatch.setattr(fixtures.engine_module.time, "sleep", lambda s: None)
+    with pytest.raises(
+            fixtures.engine_module.InstanceGateError) as ei:
+        fixtures.engine_module.Kvtest().start(fixtures.make_ctx(), plan, d)
+    assert str(ei.value) == ("kvtest health gate timed out after 0s: "
+                             "2/2 not healthy: i0 on pod-a, i1 on pod-b")
+    assert ei.value.failing == entries

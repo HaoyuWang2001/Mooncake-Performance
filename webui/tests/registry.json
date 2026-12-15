@@ -8552,6 +8552,26 @@
     "test_framework_only_override_disables_user_chain"
    ],
    "e2e": []
+  },
+  {
+   "id": "E-515",
+   "module": "benchmark",
+   "desc": "新架构失败路径实例级诊断：健康门抛 InstanceGateError(.failing)；ScenarioFailed 携带 plan；B 失败处理器在 [FAIL] 行后经 Deploy.report_failing → deployment.diagnostics 输出 ssh IP + 原始日志目录（pod 未就绪 describe 单 pod；非 pinpoint 退回 pod 表+目录）；诊断失败 best-effort 不顶替原始异常",
+   "req": "",
+   "unit": [
+    "test_kvtest_health_gate_raises_instance_gate_error",
+    "test_runner_failure_passes_plan_to_scenario_failed",
+    "test_report_failing_delegates_failing_entries",
+    "test_report_failing_falls_back_to_involved_nodes",
+    "test_report_failing_swallows_diagnostics_error",
+    "test_report_failing_skips_dry_run",
+    "test_k8s_diagnostics_reports_failing_instances",
+    "test_k8s_diagnostics_falls_back_to_pods_wide_and_dirs",
+    "test_ssh_diagnostics_reports_failing_instances",
+    "test_failure_handler_reports_diagnostics_after_fail_line",
+    "test_failure_handler_diagnostics_error_does_not_break"
+   ],
+   "e2e": []
   }
  ]
 }

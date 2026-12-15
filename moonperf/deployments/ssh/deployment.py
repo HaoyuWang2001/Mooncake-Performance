@@ -69,6 +69,15 @@ class SSHDeployment(Deployment):
         return list(involved)
 
     def diagnostics(self, cluster, involved, *, ts=None, remote_log_dir="",
-                    **_kw):
+                    failing=None, **_kw):
+        """失败诊断：``failing`` 实例条目按实例 pinpoint（每实例一行
+        原始日志目录）；否则给出 involved 目标的原始日志目录。"""
         bm = _bm()
+        entries = [e for e in (failing or [])
+                   if isinstance(e, dict) and e.get("node")]
+        if entries:
+            return bm._report_failing_instances(
+                cluster, entries, remote_log_dir, ts, False)
+        if not involved:
+            return []
         return bm._raw_log_dirs(cluster, list(involved), remote_log_dir, ts)

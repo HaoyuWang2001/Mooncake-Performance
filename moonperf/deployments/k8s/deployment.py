@@ -261,8 +261,17 @@ class K8sDeployment(Deployment):
                                  if p not in involved]
 
     def diagnostics(self, cluster, involved, *, ts=None, cfg_name=None,
-                    **_kw):
+                    remote_log_dir="", failing=None, **_kw):
+        """失败诊断：``failing`` 实例条目按实例 pinpoint（pod 状态/
+        describe 或 ssh IP + 原始日志目录）；否则给出全量 pod 列表 +
+        involved 目标的原始日志目录（legacy Case 2 语义）。"""
         bm = _bm()
-        if not (ts and cfg_name):
+        entries = [e for e in (failing or [])
+                   if isinstance(e, dict) and e.get("node")]
+        if entries:
+            return bm._report_failing_instances(
+                cluster, entries, remote_log_dir, ts, True)
+        if not involved:
             return []
-        return bm._k8s_run_pods(cluster, ts, cfg_name)
+        bm._k8s_pods_wide(cluster)
+        return bm._raw_log_dirs(cluster, list(involved), remote_log_dir, ts)

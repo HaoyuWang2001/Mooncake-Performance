@@ -26,11 +26,12 @@ class RunOutcome:
 class ScenarioFailed(RuntimeError):
     """场景执行失败（C 抛出；B 的失败处理器消费）。
 
-    C 在抛出前已完成：失败诊断打印 + 本 workload 进程级幂等清理。
+    C 在抛出前已完成本 workload 进程级幂等清理；``plan`` 携带失败时的
+    物理计划（workers/日志目录），B 的失败处理器据此输出实例级诊断。
     StopRequested 与编程 bug 不得伪装成本类。
     """
 
-    def __init__(self, workload, stage, cause, log_dir=None):
+    def __init__(self, workload, stage, cause, log_dir=None, plan=None):
         super().__init__("scenario {} failed at {}: {}".format(
             workload["workload"]["name"], stage, cause))
         self.workload = workload
@@ -38,3 +39,4 @@ class ScenarioFailed(RuntimeError):
         self.stage = stage
         self.cause = cause
         self.log_dir = log_dir
+        self.plan = plan          # 失败时的物理计划（B 失败诊断取 workers/日志目录）

@@ -27,6 +27,7 @@ def test_scenario_failed_carries_context():
     assert exc.cause is cause
     assert exc.log_dir == "/tmp/x"
     assert exc.workload is w
+    assert exc.plan is None
     assert "w1" in str(exc) and "run-window" in str(exc)
 
 
