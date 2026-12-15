@@ -3,11 +3,26 @@
 import os
 import sys
 
+from moonperf.core import paths as _core_paths
+
 from .. import conflicts, runmgr
 from ..common import ApiError, read_json_body
 from ..paths import MAX_TEXT_CHUNK, OUTPUTS_DIR, ROOT, TS_RE
 
 ROUTES = []
+
+
+def _deploy_dir(deploy):
+    """部署三件套缺省目录：workspace 模式取 hub 用户家目录。"""
+    try:
+        home = _core_paths.user_config_home()
+    except ValueError:
+        home = None
+    if home:
+        channel = "_k8s" if deploy == "k8s" else "_ssh"
+        rel = os.path.relpath(os.path.join(home, channel), ROOT)
+        return rel.replace(os.sep, "/")
+    return "configs/_k8s" if deploy == "k8s" else "configs/_ssh"
 
 
 def _build_run_argv(body, configs_root=None):
@@ -46,7 +61,7 @@ def _build_run_argv(body, configs_root=None):
     deploy = flags.get("deploy") or "ssh"
     if deploy not in ("ssh", "k8s"):
         raise ApiError(400, "flags.deploy must be 'ssh' or 'k8s'")
-    deploy_dir = "configs/_k8s" if deploy == "k8s" else "configs/_ssh"
+    deploy_dir = _deploy_dir(deploy)
     if launch_mode == "rank_recall":
         if deploy != "k8s":
             raise ApiError(400, "rank_recall launch mode currently requires k8s")
@@ -138,7 +153,7 @@ def _build_cleanup_argv(body):
     deploy = flags.get("deploy") or "ssh"
     if deploy not in ("ssh", "k8s"):
         raise ApiError(400, "flags.deploy must be 'ssh' or 'k8s'")
-    deploy_dir = "configs/_k8s" if deploy == "k8s" else "configs/_ssh"
+    deploy_dir = _deploy_dir(deploy)
     cluster = flags.get("cluster") or (deploy_dir + "/cluster.json")
     global_cfg = flags.get("global") or (deploy_dir + "/global.json")
     for name, path in (("cluster", cluster), ("global", global_cfg)):

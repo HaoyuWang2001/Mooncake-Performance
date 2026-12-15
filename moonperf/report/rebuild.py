@@ -28,19 +28,25 @@ def collect_config_files(directory):
     return _a_workload._collect(directory)
 
 
-def load_scenario_config(path, configs_root=None):
+def load_scenario_config(path, configs_root=None, users_root=None):
     """单配置合并加载（继承根可临时切换；见模块头的 A 面债务说明）。"""
-    if not configs_root:
+    if not configs_root and not users_root:
         return _a_workload._load(path)
     old = os.environ.get("MC_CONFIGS_INHERIT_ROOT")
-    os.environ["MC_CONFIGS_INHERIT_ROOT"] = configs_root
+    old_users = os.environ.get("MC_CONFIGS_USERS_ROOT")
+    if configs_root:
+        os.environ["MC_CONFIGS_INHERIT_ROOT"] = configs_root
+    if users_root:
+        os.environ["MC_CONFIGS_USERS_ROOT"] = users_root
     try:
         return _a_workload._load(path)
     finally:
-        if old is None:
-            os.environ.pop("MC_CONFIGS_INHERIT_ROOT", None)
-        else:
-            os.environ["MC_CONFIGS_INHERIT_ROOT"] = old
+        for key, old_value in (("MC_CONFIGS_INHERIT_ROOT", old),
+                               ("MC_CONFIGS_USERS_ROOT", old_users)):
+            if old_value is None:
+                os.environ.pop(key, None)
+            else:
+                os.environ[key] = old_value
 
 
 REPORT_SCENARIOS = _impl.REPORT_SCENARIOS
@@ -220,28 +226,43 @@ def _rebuild_load_cfg(ts_dir, log_dir, name):
     want = name + ".json"
     for files_root in _snapshot_cfg_roots(ts_dir):
         configs_root = os.path.join(files_root, "configs")
-        for found in collect_config_files(configs_root):
+        users_root = os.path.join(files_root, "workspace", "hub", "users")
+        if not os.path.isdir(users_root):
+            users_root = None
+        found_all = collect_config_files(configs_root)
+        if users_root:
+            found_all += collect_config_files(users_root)
+        for found in found_all:
             if os.path.basename(found) != want:
                 continue
             try:
-                cfg = load_scenario_config(found, configs_root=configs_root)
+                cfg = load_scenario_config(found, configs_root=configs_root,
+                                           users_root=users_root)
             except (RuntimeError, OSError, ValueError) as exc:
                 log("[WARN] {}: snapshot config {} failed: {}".format(
                     name, found, exc))
                 continue
             return cfg, "instance snapshot"
-    for found in collect_config_files(CONFIGS_DIR):
-        if os.path.basename(found) != want:
-            continue
-        try:
-            cfg = load_scenario_config(found)
-        except (RuntimeError, OSError, ValueError) as exc:
-            log("[WARN] {}: repo config {} failed: {}".format(
-                name, found, exc))
-            continue
-        log("[WARN] {}: using the current repo config ({}); its values may "
-            "have drifted since the run".format(name, found))
-        return cfg, "repo config"
+    live_roots = [CONFIGS_DIR]
+    try:
+        home = core_paths.user_config_home()
+    except ValueError:
+        home = None
+    if home and os.path.isdir(home):
+        live_roots.append(home)
+    for live_root in live_roots:
+        for found in collect_config_files(live_root):
+            if os.path.basename(found) != want:
+                continue
+            try:
+                cfg = load_scenario_config(found)
+            except (RuntimeError, OSError, ValueError) as exc:
+                log("[WARN] {}: repo config {} failed: {}".format(
+                    name, found, exc))
+                continue
+            log("[WARN] {}: using the current repo config ({}); its values may "
+                "have drifted since the run".format(name, found))
+            return cfg, "repo config"
     return None, ""
 
 

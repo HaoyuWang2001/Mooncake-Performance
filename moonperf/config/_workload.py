@@ -4,10 +4,13 @@
 ``_configs.json`` 片段（configs/ 根 → 引擎 → 场景 → 更深），从外到内深合并；
 配置文件最后合并、永远赢。外部路径（两个继承根之外）不做继承、不做路径校验。
 
-继承根在**调用时**解析：
+继承根在**调用时**解析（全部是显式切换，不做跨根静默回落）：
 
-- ``MC_CONFIGS_INHERIT_ROOT``（实例快照运行）优先：该目录是唯一继承根；
-- 否则 **双根**：框架 ``configs/`` 链 → 用户命名空间
+- ``MC_CONFIGS_INHERIT_ROOT``（实例快照运行）优先：该目录是框架继承根；
+- ``MC_CONFIGS_USERS_ROOT``：用户命名空间根。未设置且 ``MC_CONFIGS_INHERIT_ROOT``
+  也未设置时用活 hub（``workspace/hub/users``）；只设置框架根时用户链禁用，
+  ``@工号/`` 引用直接报错（快照不得读取实时 hub）；
+- **双根**：框架 ``configs/`` 链 → 用户命名空间
   ``workspace/hub/users/<工号>/<engine>/<scenario>/`` 同级链；
 - ``extends``：场景文件可声明一个或多个被派生配置（相对本文件目录，或
   ``@工号/<路径>``），基线合并完成后由派生文件覆盖；递归解析、环检测、限深
@@ -28,11 +31,28 @@ CONFIGS_DIR = os.path.join(ROOT, "configs")
 _EXTENDS_MAX_DEPTH = 16
 
 
-def expand_user_ref(value):
-    """``@工号/<路径>`` → 中心仓内绝对路径；其它值原样返回。
+def framework_root():
+    """框架继承根：快照 override 优先，否则仓库 ``configs/``。"""
+    override = os.environ.get("MC_CONFIGS_INHERIT_ROOT")
+    return os.path.normpath(override) if override else CONFIGS_DIR
 
-    工号只做文件名安全校验；越界（``..``）显式拒绝。共享根不存在时仍然
-    返回目标路径，由调用方按“文件不存在”报错（提示 ``mc-config sync``）。
+
+def users_root():
+    """用户命名空间根；``None`` = 用户链禁用（只设了框架 override）。"""
+    override = os.environ.get("MC_CONFIGS_USERS_ROOT")
+    if override:
+        return os.path.normpath(override)
+    if os.environ.get("MC_CONFIGS_INHERIT_ROOT"):
+        return None
+    return os.path.normpath(_core_paths.hub_users_dir())
+
+
+def expand_user_ref(value):
+    """``@工号/<路径>`` → 当前用户根内绝对路径；其它值原样返回。
+
+    工号只做文件名安全校验；越界（``..``）显式拒绝。用户链被快照禁用时
+    直接报错（不读活 hub）。共享根不存在时仍然返回目标路径，由调用方按
+    “文件不存在”报错（提示 ``mc-config sync``）。
     """
     if not value.startswith("@"):
         return value
@@ -45,7 +65,12 @@ def expand_user_ref(value):
         ident = _core_paths.normalize_user(ident)
     except ValueError as exc:
         raise _identity.ConfigError(str(exc))
-    root = os.path.normpath(os.path.join(_core_paths.hub_users_dir(), ident))
+    root = users_root()
+    if root is None:
+        raise _identity.ConfigError(
+            "用户链已禁用（实例快照只读冻结配置），不能用用户引用：{!r}"
+            .format(value))
+    root = os.path.normpath(os.path.join(root, ident))
     target = os.path.normpath(os.path.join(root, *rel.split("/")))
     if target != root and not target.startswith(root + os.sep):
         raise _identity.ConfigError("用户引用越界：{!r}".format(value))
@@ -67,22 +92,16 @@ def _namespace(cfg_dir):
     层，因此框架链与用户链可以对同一 parts 各合并一次）。
     """
     cfg_dir = os.path.normpath(cfg_dir)
-    override = os.environ.get("MC_CONFIGS_INHERIT_ROOT")
-    if override:
-        root = os.path.normpath(override)
-        parts = _rel_parts(cfg_dir, root)
-        if parts is None:
-            return None, None, None
-        return "framework", root, parts
-    users = os.path.normpath(_core_paths.hub_users_dir())
-    rel = _rel_parts(cfg_dir, users)
-    if rel:
-        try:
-            ident = _core_paths.normalize_user(rel[0])
-        except ValueError:
-            return None, None, None
-        return "user", os.path.join(users, ident), rel[1:]
-    root = os.path.normpath(CONFIGS_DIR)
+    users = users_root()
+    if users:
+        rel = _rel_parts(cfg_dir, users)
+        if rel:
+            try:
+                ident = _core_paths.normalize_user(rel[0])
+            except ValueError:
+                return None, None, None
+            return "user", os.path.join(users, ident), rel[1:]
+    root = framework_root()
     parts = _rel_parts(cfg_dir, root)
     if parts is not None:
         return "framework", root, parts
@@ -162,8 +181,8 @@ def _resolve(cfg_path, stack):
     merged = {}
     if kind == "user":
         # 用户命名空间继承框架同层默认（例如 configs/<engine>/_configs.json
-        # 的身份钉死），再叠用户自己的同层覆盖。
-        _apply_chain(merged, CONFIGS_DIR, parts)
+        # 的身份钉死），再叠用户自己的同层覆盖。框架根随快照 override 切换。
+        _apply_chain(merged, framework_root(), parts)
         _apply_chain(merged, root, parts)
     elif kind == "framework":
         _apply_chain(merged, root, parts)

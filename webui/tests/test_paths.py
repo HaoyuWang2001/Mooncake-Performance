@@ -32,6 +32,9 @@ def test_runs_dir_under_data():
 def test_conf_roots():
     assert any(os.path.basename(r) == "configs" for r in CONF_ROOTS)
     assert any(os.path.basename(r) == "schedule" for r in CONF_ROOTS)
+    # 多用户 workspace：hub 用户命名空间可读写
+    assert any(r.replace(os.sep, "/").endswith("workspace/hub/users")
+               for r in CONF_ROOTS)
 
 
 if __name__ == "__main__":

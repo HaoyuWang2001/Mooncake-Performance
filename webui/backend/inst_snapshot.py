@@ -24,6 +24,7 @@ import shutil
 import tempfile
 import time
 
+from moonperf.config import _identity as _a_identity
 from moonperf.config import _workload as _a_workload
 from moonperf.core import paths as _core_paths
 
@@ -61,6 +62,18 @@ def _require_inside_root(path, what):
     return full
 
 
+def _deploy_dir(deploy):
+    """部署三件套目录：workspace 模式取 hub 用户家目录，否则框架 configs/。"""
+    try:
+        home = _core_paths.user_config_home()
+    except ValueError as exc:
+        raise SnapshotError(str(exc))
+    if home is not None:
+        channel = "_ssh" if deploy == "ssh" else "_k8s"
+        return _as_ref(os.path.join(home, channel))
+    return DEPLOY_DIRS[deploy]
+
+
 def resolve_effective_flags(flags):
     """补全缺省 deploy/launch_mode/cluster/global/profile（不修改入参）。"""
     out = dict(flags or {})
@@ -74,7 +87,7 @@ def resolve_effective_flags(flags):
         raise SnapshotError("flags.launch_mode 必须是 'single' 或 'rank_recall'")
     if launch == "rank_recall" and deploy != "k8s":
         raise SnapshotError("rank_recall 启动方式目前只支持 k8s")
-    deploy_dir = DEPLOY_DIRS[deploy]
+    deploy_dir = _deploy_dir(deploy)
     out["deploy"] = deploy
     out["launch_mode"] = launch
     if launch == "rank_recall":
@@ -122,24 +135,30 @@ def _scenario_files(selector):
 
 
 def _chain_fragments(paths):
-    """场景配置 -> 其继承链上的每一级 _configs.json（存在才收）。"""
+    """场景配置 -> 继承链上每一级 _configs.json（存在才收）。
+
+    用户命名空间场景先收框架同层链，再收用户链（与运行时 ``_workload`` 一致）。
+    """
     out = []
     for path in paths:
         cfg_dir = os.path.dirname(os.path.realpath(path))
-        root = os.path.realpath(_core_paths.CONFIGS_DIR)
-        if not (cfg_dir == root or cfg_dir.startswith(root + os.sep)):
+        kind, root, parts = _a_workload._namespace(cfg_dir)
+        if kind is None:
             continue
-        chain = [root]
-        rel = os.path.relpath(cfg_dir, root)
-        if rel != ".":
-            acc = root
-            for part in rel.split(os.sep):
+        roots = []
+        if kind == "user":
+            roots.append((_a_workload.framework_root(), parts))
+        roots.append((root, parts))
+        for base, base_parts in roots:
+            acc = base
+            levels = [acc]
+            for part in base_parts or []:
                 acc = os.path.join(acc, part)
-                chain.append(acc)
-        for level in chain:
-            frag = os.path.join(level, "_configs.json")
-            if os.path.isfile(frag):
-                out.append(frag)
+                levels.append(acc)
+            for level in levels:
+                frag = os.path.join(level, "_configs.json")
+                if os.path.isfile(frag):
+                    out.append(frag)
     return out
 
 
@@ -160,6 +179,46 @@ def _template_sources(cluster_doc):
         if not os.path.isfile(full):
             raise SnapshotError("k8s 模板不存在（{}）：{}".format(key, raw))
         out[key] = os.path.realpath(full)
+    return out
+
+
+def _extends_sources(paths):
+    """场景配置 -> 递归 extends 基线的绝对路径（含跨用户 @ 引用）。
+
+    基线必须一起冻结：否则快照运行会去读活 hub（或直接找不到文件）。
+    """
+    out = []
+    seen = set()
+    stack = [(path, 0) for path in paths]
+    while stack:
+        path, depth = stack.pop()
+        real = os.path.realpath(path)
+        if real in seen:
+            continue
+        seen.add(real)
+        if depth > _a_workload._EXTENDS_MAX_DEPTH:
+            raise SnapshotError("extends 层级超过上限：{}".format(path))
+        try:
+            with open(path, "r", encoding="utf-8") as f:
+                doc = json.load(f)
+        except (OSError, ValueError):
+            continue
+        if not isinstance(doc, dict):
+            continue
+        try:
+            refs = _a_workload._extends_refs(doc.get("extends"), path)
+            targets = [(_a_workload._resolve_ref(
+                ref, os.path.dirname(os.path.abspath(path))), ref)
+                for ref in refs]
+        except _a_identity.ConfigError as exc:
+            raise SnapshotError(str(exc))
+        for target, ref in targets:
+            if not os.path.isfile(target):
+                raise SnapshotError(
+                    "extends 基线不存在：{}（来自 {}）；先 `mc-config sync`"
+                    .format(ref, _as_ref(path)))
+            out.append(target)
+            stack.append((target, depth + 1))
     return out
 
 
@@ -186,7 +245,8 @@ def build(iid, name, request):
     flags = resolve_effective_flags(request.get("flags"))
     dep_paths = _deployment_paths(flags)
     scenario_paths = _scenario_files(selector)
-    fragment_paths = _chain_fragments(scenario_paths)
+    extends_paths = _extends_sources(scenario_paths)
+    fragment_paths = _chain_fragments(scenario_paths + extends_paths)
 
     final_dir = snapshot_dir(iid)
     if os.path.exists(final_dir):
@@ -219,6 +279,8 @@ def build(iid, name, request):
             copy_one(p, "部署配置")
         for p in scenario_paths:
             copy_one(p, "场景配置")
+        for p in extends_paths:
+            copy_one(p, "extends 基线")
         for p in fragment_paths:
             copy_one(p, "继承碎片")
 
@@ -267,6 +329,13 @@ def build(iid, name, request):
             "dirs": [snap_ref(d) for d in (selector.get("dirs") or [])],
             "files": [snap_ref(f) for f in (selector.get("files") or [])],
         }
+        # 快照里是否存在用户命名空间：有才设 MC_CONFIGS_USERS_ROOT（运行期
+        # 双根都指向快照，不读活 hub）
+        users_root = None
+        users_rel = _as_ref(_core_paths.hub_users_dir())
+        if not os.path.isabs(users_rel) \
+                and os.path.isdir(os.path.join(files_dir, users_rel)):
+            users_root = _as_ref(os.path.join(files_final, users_rel))
 
         manifest = {
             "version": SNAPSHOT_VERSION,
@@ -278,6 +347,7 @@ def build(iid, name, request):
                        "bytes": os.path.getsize(src)}
                       for src, rel in copied],
             "templates": templates,
+            "users_root": users_root,
             "request": {"selector": snap_selector, "flags": snap_flags},
         }
         with open(os.path.join(tmp_dir, "snapshot.json"), "w",
@@ -298,6 +368,7 @@ def build(iid, name, request):
     meta = {
         "dir": dir_ref,
         "configs_root": _as_ref(os.path.join(final_dir, "files", "configs")),
+        "users_root": users_root,
         "manifest": _as_ref(os.path.join(final_dir, "snapshot.json")),
         "files": len(copied),
         "created": created,

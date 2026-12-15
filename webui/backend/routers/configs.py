@@ -9,6 +9,7 @@ import tempfile
 
 import benchmark as bm
 
+from moonperf.config import _workload as _a_workload
 from moonperf.core import paths as _core_paths
 from moonperf.engines import base as _engine_base
 from moonperf.engines.kvtest import plan as _kvtest_engine_plan
@@ -57,23 +58,39 @@ def _basic_k8s_numa_node(cfg):
     return node
 
 
+def _walk_chain(root, parts):
+    """[root, root/part1, root/part1/part2, ...]。"""
+    levels = [root]
+    acc = root
+    for part in parts:
+        acc = os.path.join(acc, part)
+        levels.append(acc)
+    return levels
+
+
 def _inheritance_chain(path):
-    """-> (root marker, [configs 根 -> 文件所在目录])；外部路径 -> (None, [])。"""
+    """-> (category marker, [(level_dir, source)], parts)。
+
+    只有 ``<engine>/...`` 场景路径有继承链；部署三件套等返回 (None, [], None)。
+    用户命名空间先列框架同层链（source=framework）再列用户链（source=user）。
+    根在调用时解析，与 ``moonperf.config._workload`` 完全一致（快照 override
+    也不会在这里静默读活 hub）。
+    """
     rp = os.path.realpath(path)
-    root = os.path.realpath(_core_paths.CONFIGS_DIR)
-    if not (rp == root or rp.startswith(root + os.sep)):
-        return None, []
-    rel = os.path.relpath(os.path.dirname(rp), root)
-    first = rel.split(os.sep)[0]
-    if first not in _engine_base.ENGINE_NAMES:
-        return None, []
-    chain = [root]
-    if rel != ".":
-        acc = root
-        for part in rel.split(os.sep):
-            acc = os.path.join(acc, part)
-            chain.append(acc)
-    return "configs", chain
+    kind, root, parts = _a_workload._namespace(os.path.dirname(rp))
+    if kind is None or not parts or parts[0] not in _engine_base.ENGINE_NAMES:
+        return None, [], None
+    levels = []
+    if kind == "user":
+        framework = _a_workload.framework_root()
+        levels.extend((d, "framework")
+                      for d in _walk_chain(framework, parts))
+        levels.extend((d, "user") for d in _walk_chain(root, parts))
+        cat = "users/" + os.path.basename(root)
+    else:
+        levels.extend((d, "framework") for d in _walk_chain(root, parts))
+        cat = "configs"
+    return cat, levels, parts
 
 
 def validate_config_content(path, content):
@@ -89,11 +106,11 @@ def validate_config_content(path, content):
     if base.startswith("_"):
         # shared-defaults fragment: syntax is all we can check
         return errors
-    root_marker, chain = _inheritance_chain(path)
-    if root_marker is None:
+    cat, levels, parts = _inheritance_chain(path)
+    if cat is None:
         return errors  # cluster/global/profile/external: syntax only
     merged = {}
-    for level in chain:
+    for level, _source in levels:
         frag = os.path.join(level, "_configs.json")
         if os.path.isfile(frag):
             try:
@@ -112,8 +129,6 @@ def validate_config_content(path, content):
         if scenario not in ("basic", "pipeline"):
             raise RuntimeError(
                 "scenario must be basic|pipeline (got {!r})".format(scenario))
-        parts = os.path.relpath(os.path.realpath(os.path.dirname(path)),
-                                os.path.realpath(_core_paths.CONFIGS_DIR)).split(os.sep)
         if parts and parts[0] in _engine_base.ENGINE_NAMES and parts[0] != engine:
             raise RuntimeError(
                 "config path pins engine={} but effective engine is {}".format(
@@ -208,6 +223,18 @@ def _tree_count(node):
     return len(node["files"]) + sum(_tree_count(d) for d in node["dirs"])
 
 
+def _user_home():
+    """当前工号的 hub 家目录；未启用 workspace / 工号非法 -> None。"""
+    try:
+        return _core_paths.user_config_home()
+    except ValueError:
+        return None
+
+
+def _repo_ref(path):
+    return os.path.relpath(path, ROOT).replace("\\", "/")
+
+
 def api_configs(handler, query):
     """Config inventory: `general` = every deployment json (configs root +
     _ssh/ + _k8s/ dirs) except *.example.json templates; `categories` = a
@@ -233,6 +260,28 @@ def api_configs(handler, query):
             continue
         tree = _config_tree(dpath, "configs/" + name + "/")
         out["categories"][name] = {"tree": tree, "config_count": _tree_count(tree)}
+    # 多用户 workspace：hub 用户家目录里的部署三件套与场景配置一并上架
+    home = _user_home()
+    if home and os.path.isdir(home):
+        ident = os.path.basename(home)
+        for sub in ("_ssh", "_k8s"):
+            dpath = os.path.join(home, sub)
+            if not os.path.isdir(dpath):
+                continue
+            for f in sorted(os.listdir(dpath)):
+                fp = os.path.join(dpath, f)
+                if os.path.isfile(fp) and f.endswith(".json") \
+                        and not f.endswith(".example.json"):
+                    out["general"].append(_repo_ref(fp))
+        for name in sorted(os.listdir(home)):
+            dpath = os.path.join(home, name)
+            if not os.path.isdir(dpath) or name.startswith("_") \
+                    or name.startswith("."):
+                continue
+            prefix = _repo_ref(dpath).rstrip("/") + "/"
+            tree = _config_tree(dpath, prefix)
+            out["categories"]["users/" + ident + "/" + name] = {
+                "tree": tree, "config_count": _tree_count(tree)}
     for p in out["general"]:
         base = os.path.basename(p)
         # tag the owning mode dir (_ssh / _k8s / root) so the run box can
@@ -263,14 +312,14 @@ def api_config_chain(handler, query):
     full = os.path.join(ROOT, path)
     if not real_under(full, CONF_ROOTS) or not os.path.isfile(full):
         raise ApiError(404, "config not found: {}".format(path))
-    cat, dirs = _inheritance_chain(full)
+    cat, chain, _parts = _inheritance_chain(full)
     levels = []
     merged = {}
-    for d in dirs:
+    for d, source in chain:
         frag = os.path.join(d, "_configs.json")
         rel = os.path.relpath(frag, ROOT).replace("\\", "/")
         item = {"kind": "defaults", "path": rel, "exists": False,
-                "content": "", "bytes": 0}
+                "content": "", "bytes": 0, "source": source}
         if os.path.isfile(frag):
             try:
                 with open(frag, "r", encoding="utf-8") as f:
@@ -295,25 +344,35 @@ def api_config_chain(handler, query):
                    "content": self_content,
                    "bytes": len(self_content.encode("utf-8"))})
     effective = ""
+    error = ""
     if cat is not None:
-        try:
-            doc = json.loads(self_content)
-            if isinstance(doc, dict):
-                _deep_merge(merged, doc)
-        except ValueError:
-            pass
-        if merged:
-            effective = json.dumps(merged, ensure_ascii=False, indent=2)
+        if os.path.basename(full).startswith("_"):
+            # 继承碎片不是可运行配置：只展示已合并的片段内容
+            try:
+                doc = json.loads(self_content)
+                if isinstance(doc, dict):
+                    _deep_merge(merged, doc)
+            except ValueError:
+                pass
+            if merged:
+                effective = json.dumps(merged, ensure_ascii=False, indent=2)
+        else:
+            # 生效配置统一交给 _workload（含 extends 基线），预览与运行一致
+            try:
+                doc = _a_workload._resolve(full, [])
+                effective = json.dumps(doc, ensure_ascii=False, indent=2)
+            except Exception as exc:      # 文件可能刚被改坏，显式回传错误
+                error = str(exc)
     return {"path": path, "inherits": cat is not None,
             "category": cat or "", "levels": levels,
-            "effective": effective}
+            "effective": effective, "error": error}
 
 
 def api_config_get(handler, query):
     path = jpath(query, "path")
     full = os.path.join(ROOT, path)
     if not real_under(full, CONF_ROOTS) or not os.path.isfile(full):
-        raise ApiError(404, "config not found (allowed roots: configs/, schedule/): {}".format(path))
+        raise ApiError(404, "config not found (allowed roots: configs/, schedule/, workspace/hub/users/): {}".format(path))
     with open(full, "r", encoding="utf-8", errors="replace") as f:
         return {"path": path, "content": f.read()}
 
@@ -324,7 +383,7 @@ def api_config_put(handler, query):
     content = body.get("content", "")
     full = os.path.join(ROOT, path)
     if not real_under(full, CONF_ROOTS):
-        raise ApiError(400, "path outside allowed roots (configs/, schedule/): {}".format(path))
+        raise ApiError(400, "path outside allowed roots (configs/, schedule/, workspace/hub/users/): {}".format(path))
     if not path.endswith(".json"):
         raise ApiError(400, "only .json files are editable")
     errors = validate_config_content(full, content)

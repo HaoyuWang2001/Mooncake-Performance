@@ -307,6 +307,12 @@ def api_instance_run(handler, query, iid):
                 snap["dir"] if os.path.isabs(snap["dir"])
                 else os.path.join(ROOT, snap["dir"])),
         }
+        users_root = snap.get("users_root")
+        if users_root:
+            # 双根同指快照：用户链也不读活 hub
+            env_extra["MC_CONFIGS_USERS_ROOT"] = (
+                users_root if os.path.isabs(users_root)
+                else os.path.join(ROOT, users_root))
     warnings = []
     sch = runmgr.MGR.scheduler
     if sch is not None and sch.state in ("waiting", "waiting_slot"):

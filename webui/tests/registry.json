@@ -8464,7 +8464,7 @@
   {
    "id": "E-510",
    "module": "benchmark",
-   "desc": "配置 workspace 状态机（批次 A/B0）：workspace/.user 或 MC_USER 解析工号；旧布局默认 configs/<channel>/ 不变，workspace 模式部署三件套取 hub 用户家目录 users/<工号>/<channel>/ 且缺失硬报错（不跨根回落）；@工号/ 引用展开为中心仓路径、越界拒绝；env.mooncake.sh 归 hub 用户家目录",
+   "desc": "配置 workspace 状态机（批次 A/B0）：workspace/.user 或 MC_USER 解析工号；旧布局默认 configs/<channel>/ 不变，workspace 模式部署三件套取 hub 用户家目录 users/<工号>/<channel>/ 且缺失硬报错（不跨根回落）；@工号/ 引用展开为用户根路径、越界拒绝；env.mooncake.sh 归 hub 用户家目录",
    "req": "",
    "unit": [
     "test_workspace_user_pointer_and_env_override",
@@ -8498,6 +8498,58 @@
     "test_extends_cycle_detected",
     "test_extends_depth_limit",
     "test_extends_identity_conflict_rejected"
+   ],
+   "e2e": []
+  },
+  {
+   "id": "E-512",
+   "module": "benchmark",
+   "desc": "mc-config 本地生命周期（批次 B1）：init 无远端可用（本地 git init + users/<工号>/ 骨架 + 首次提交），--remote 注入 CodeHub URL 并推送；init 幂等且不覆盖用户改动、工号绑定排他；sync 走 pull --ff-only，push 只提交 users/<工号>/ 且越界/落后/脏工作区显式拒绝；whoami 输出工号/origin/ahead-behind",
+   "req": "",
+   "unit": [
+    "test_init_offline_creates_repo_and_skeleton",
+    "test_init_is_idempotent_and_keeps_user_edits",
+    "test_init_refuses_rebinding",
+    "test_init_rejects_invalid_user",
+    "test_init_with_remote_pushes_skeleton",
+    "test_sync_pulls_other_users_and_own_updates",
+    "test_sync_refuses_dirty_workspace",
+    "test_push_rejects_paths_outside_user_namespace",
+    "test_push_refuses_when_behind",
+    "test_push_without_changes_is_noop",
+    "test_whoami_reports_binding_and_state"
+   ],
+   "e2e": []
+  },
+  {
+   "id": "E-513",
+   "module": "benchmark",
+   "desc": "CodeHub pre-receive 结构兜底（批次 B2）：只放行 users/<单段工号>/（仓根仅 README.md）、用户目录顶层条目白名单、JSON 可解析、禁符号链接与超大文件；服务端拿不到推送者身份，故只做结构校验",
+   "req": "",
+   "unit": [
+    "test_hook_allows_user_namespace",
+    "test_hook_allows_root_readme",
+    "test_hook_rejects_paths_outside_user_namespace",
+    "test_hook_rejects_unknown_user_entry",
+    "test_hook_rejects_bad_json",
+    "test_hook_rejects_oversized_file",
+    "test_hook_rejects_symlink",
+    "test_hook_allows_deleting_own_file"
+   ],
+   "e2e": []
+  },
+  {
+   "id": "E-514",
+   "module": "webui",
+   "desc": "WebUI 多用户 workspace（批次 B3）：配置清单上架 hub 用户家目录的部署三件套与场景配置；/api/config/chain 走 _workload 双根并展示 extends 后生效配置；实例缺省部署目录切到用户家目录，快照同时冻结框架链/用户链/extends 基线，manifest 记录 users_root，运行期双根环境变量都指向快照；只设框架 override 时用户链禁用且 @ 引用显式报错",
+   "req": "",
+   "unit": [
+    "test_deploy_defaults_follow_user_home",
+    "test_snapshot_freezes_both_roots_and_env",
+    "test_instance_run_sets_both_roots",
+    "test_config_inventory_lists_user_namespace",
+    "test_chain_preview_merges_framework_and_user",
+    "test_framework_only_override_disables_user_chain"
    ],
    "e2e": []
   }

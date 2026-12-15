@@ -29,8 +29,10 @@ API_MD = os.path.join(WEBUI_DIR, "API.md")
 OUTPUTS_DIR = os.path.join(ROOT, "outputs")
 # 文件读取白名单（/api/file、/api/csv）
 READ_ROOTS = [OUTPUTS_DIR, RUNS_DIR]
-# 配置读写白名单（/api/config*、schedule 计划）
-CONF_ROOTS = [os.path.join(ROOT, "configs"), SCHED_DIR]
+# 配置读写白名单（/api/config*、schedule 计划）：框架 configs/ + schedule +
+# 用户命名空间 workspace/hub/users/（多用户 workspace，见 core/paths.py）
+CONF_ROOTS = [os.path.join(ROOT, "configs"), SCHED_DIR,
+              os.path.join(ROOT, "workspace", "hub", "users")]
 
 MAX_TEXT_CHUNK = 512 * 1024
 TS_RE = re.compile(r"^[0-9A-Za-z._-]+$")

@@ -9,9 +9,10 @@
 - ``specs``    每个 workload 一个自足 RunSpec（engine/scenario/deploy +
                workload{name,path,cfg} + 共享区引用）。
 
-继承根在调用时解析：环境变量 ``MC_CONFIGS_INHERIT_ROOT``（实例快照）优先，
-否则框架 ``configs/`` 链 + 用户命名空间
-``workspace/hub/users/<工号>/<engine>/<scenario>/`` 同级链（见
+继承根在调用时解析：环境变量 ``MC_CONFIGS_INHERIT_ROOT``（框架快照根）与
+``MC_CONFIGS_USERS_ROOT``（用户快照根）优先；两个都未设置时用活的双根
+（框架 ``configs/`` 链 + 用户命名空间
+``workspace/hub/users/<工号>/<engine>/<scenario>/`` 同级链，见
 ``_workload``）。运行期事件（STOP/时钟）与下游执行结果不属于本契约。
 """
 import os
@@ -36,8 +37,8 @@ def _load_channel(path, what):
 def load_run_specs(argv=None):
     """argv（默认 ``sys.argv[1:]``）→ 冻结的 run 契约字典。
 
-    输入只有两路：``argv`` 与环境变量 ``MC_CONFIGS_INHERIT_ROOT``；
-    配置错误一律 ``ConfigError``。
+    输入只有两路：``argv`` 与继承根环境变量（``MC_CONFIGS_INHERIT_ROOT`` /
+    ``MC_CONFIGS_USERS_ROOT``）；配置错误一律 ``ConfigError``。
     """
     args, cfg_paths = _cli._parse(argv)
     flags = dict(vars(args))
