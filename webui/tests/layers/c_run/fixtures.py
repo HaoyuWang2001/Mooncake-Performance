@@ -71,6 +71,10 @@ class FakePort:
         self.events.append("teardown:" + trigger)
         self.calls.append(("teardown", trigger, globals_cfg))
 
+    def diagnostics(self, cluster, involved, **kwargs):
+        self.events.append("diagnostics")
+        self.calls.append(("diagnostics", list(involved), kwargs))
+
 
 class RecordingScenario(Scenario):
     def __init__(self, events, result=None, raises=None):
@@ -143,6 +147,10 @@ class RecordingDeploy(Deploy):
     def cleanup_workers(self, ctx, plan):
         self.events.append("deploy.cleanup_workers")
 
+    def report_failing(self, ctx, plan, exc):
+        self.events.append("deploy.report_failing")
+        self.calls.append(("report_failing", plan, exc))
+
 
 class RecordingCDeploy(Deploy):
     """引擎协议测试用记录式 deploy：exec/http 结果可编程。"""
@@ -190,6 +198,10 @@ class RecordingCDeploy(Deploy):
 
     def cleanup_workers(self, ctx, plan):
         self.events.append("cleanup_workers")
+
+    def report_failing(self, ctx, plan, exc):
+        self.events.append("report_failing")
+        self.calls.append(("report_failing", plan, exc))
 
 
 class FakeRunner(Runner):

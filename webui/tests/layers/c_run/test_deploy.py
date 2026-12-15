@@ -200,3 +200,120 @@ def test_http_connection_failure_is_not_ready(port):
     port.exec = boom
     assert fixtures.SshDeploy().http(
         fixtures.make_ctx(), "n1", 9101, "/health") is False
+
+
+def test_report_failing_delegates_failing_entries(port):
+    """带 .failing 的异常：把实例清单 + 计划坐标交给部署端口诊断。"""
+    d = fixtures.SshDeploy()
+    ctx = fixtures.make_ctx(ts="20261215-1541")
+    plan = {"name": "kvtest_rank_smoke", "workers": ["pod-a", "pod-b"],
+            "remote_log_dir": "/remote/logs"}
+    exc = RuntimeError("health gate timed out")
+    exc.failing = [{"iid": 0, "node": "pod-a", "port": 9101}]
+    d.report_failing(ctx, plan, exc)
+    assert port.events == ["diagnostics"]
+    involved = port.calls[0][1]
+    kw = port.calls[0][2]
+    assert involved == ["pod-a", "pod-b"]
+    assert kw["failing"] == [{"iid": 0, "node": "pod-a", "port": 9101}]
+    assert kw["remote_log_dir"] == "/remote/logs"
+    assert kw["ts"] == "20261215-1541"
+    assert kw["cfg_name"] == "kvtest_rank_smoke"
+
+
+def test_report_failing_falls_back_to_involved_nodes(port):
+    """无 .failing 的异常：failing 为空，退回 involved 节点日志目录。"""
+    fixtures.SshDeploy().report_failing(
+        fixtures.make_ctx(ts="t"),
+        {"name": "x", "workers": ["n1"], "remote_log_dir": "/r/logs"},
+        RuntimeError("boom"))
+    assert port.calls[0][2]["failing"] == []
+    assert port.calls[0][1] == ["n1"]
+
+
+def test_report_failing_swallows_diagnostics_error(port, monkeypatch):
+    """诊断自身失败绝不顶替原始异常：只打 WARN。"""
+    def boom(cluster, involved, **kwargs):
+        raise RuntimeError("diag down")
+    port.diagnostics = boom
+    logs = []
+    monkeypatch.setattr(fixtures.deploy_module, "log",
+                        lambda msg: logs.append(msg))
+    fixtures.SshDeploy().report_failing(
+        fixtures.make_ctx(), {"name": "x", "workers": ["n1"]},
+        RuntimeError("x"))
+    assert any("failure diagnostics failed" in m for m in logs)
+
+
+def test_report_failing_skips_dry_run(port):
+    fixtures.SshDeploy().report_failing(
+        fixtures.make_ctx(dry_run=True), {"name": "x"}, RuntimeError("x"))
+    assert port.events == []
+
+
+def test_k8s_diagnostics_reports_failing_instances(monkeypatch):
+    """k8s 诊断：failing 实例走 pinpoint（不拉全量 pod 表）。"""
+    calls = []
+
+    class FakeBM(object):
+        def _report_failing_instances(self, cluster, entries, rld, ts, k8s):
+            calls.append(("pinpoint", entries, rld, ts, k8s))
+            return True
+
+        def _k8s_pods_wide(self, cluster):
+            calls.append(("wide",))
+
+        def _raw_log_dirs(self, cluster, involved, rld, ts):
+            calls.append(("dirs", involved, rld, ts))
+
+    monkeypatch.setattr(fixtures.k8s_deployment_module, "_bm",
+                        lambda: FakeBM())
+    cluster = {"_deploy": "k8s", "nodes": {}}
+    entries = [{"iid": 0, "node": "pod-a", "port": 9101}]
+    out = fixtures.k8s_deployment_module.K8sDeployment(
+        cluster).diagnostics(cluster, ["pod-a"], ts="t",
+                             remote_log_dir="/r", failing=entries)
+    assert out is True
+    assert calls == [("pinpoint", entries, "/r", "t", True)]
+
+
+def test_k8s_diagnostics_falls_back_to_pods_wide_and_dirs(monkeypatch):
+    calls = []
+
+    class FakeBM(object):
+        def _report_failing_instances(self, *a):
+            raise AssertionError("pinpoint 不应被调用")
+
+        def _k8s_pods_wide(self, cluster):
+            calls.append("wide")
+
+        def _raw_log_dirs(self, cluster, involved, rld, ts):
+            calls.append(("dirs", list(involved), rld, ts))
+
+    monkeypatch.setattr(fixtures.k8s_deployment_module, "_bm",
+                        lambda: FakeBM())
+    cluster = {"_deploy": "k8s", "nodes": {}}
+    fixtures.k8s_deployment_module.K8sDeployment(cluster).diagnostics(
+        cluster, ["pod-a", "pod-b"], ts="t", remote_log_dir="/r",
+        failing=[])
+    assert calls == ["wide", ("dirs", ["pod-a", "pod-b"], "/r", "t")]
+
+
+def test_ssh_diagnostics_reports_failing_instances(monkeypatch):
+    calls = []
+
+    class FakeBM(object):
+        def _report_failing_instances(self, cluster, entries, rld, ts, k8s):
+            calls.append(("pinpoint", entries, rld, ts, k8s))
+            return True
+
+        def _raw_log_dirs(self, cluster, involved, rld, ts):
+            calls.append(("dirs", list(involved), rld, ts))
+
+    monkeypatch.setattr(fixtures.ssh_deployment_module, "_bm",
+                        lambda: FakeBM())
+    cluster = {"_deploy": "ssh", "nodes": {}}
+    entries = [{"iid": 0, "node": "n1", "port": 9301}]
+    fixtures.ssh_deployment_module.SSHDeployment(cluster).diagnostics(
+        cluster, ["n1"], ts="t", remote_log_dir="/r", failing=entries)
+    assert calls == [("pinpoint", entries, "/r", "t", False)]
