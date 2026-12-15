@@ -595,6 +595,10 @@ client 前也会 echo 同样的快照（实时进入编排日志）。
 mooncake store/SDK 级调优环境变量独立放在 `scripts/env.mooncake.sh`（git 跟踪，手工编辑），
 与编排器生成的 `env.sh` 分离——调优项可自由增删改而不会在每次运行时被覆盖。
 
+多用户 workspace 模式下实际读取的是 `workspace/hub/users/<工号>/env.mooncake.sh`
+（`mc-config init` 从模板复制，随 hub 共享）；该面板**运行时实时读取、不进实例快照**，
+改完对下一次 run 生效。仓库内 `scripts/env.mooncake.sh` 仅作为模板与旧布局默认值。
+
 当前面板启用 TENT（`MC_USE_TENT=1`），默认通过 `MC_TENT_CONF` 启用 UB，
 沿用 `SETUP_UB_DEVICE` 选择单个 UB 设备，并设置 1 MiB slice 和 2 个 worker。
 `MC_URMA_BONDING_MODE=BALANCE` / `MC_URMA_BONDING_LEVEL=PORT` 与 TE 共用；
@@ -683,6 +687,9 @@ grep -iE "connect|fail|refuse|timeout" <LOG_FILE>.ylt.log
 - `configs/basic/demo/` — 冒烟用例（simple-*，非主测试）
 - `configs/pipeline/` — 精排/召排场景（48 个正式场景）
 - `configs/pipeline/demo/` — 冒烟用例
+
+多用户 workspace 下个人场景配置放 `workspace/hub/users/<工号>/<engine>/<scenario>/`，
+必须镜像 `<engine>/<scenario>/` 布局（身份由路径钉死）；参见 7.8。
 
 basic 场景字段：
 
@@ -775,6 +782,36 @@ pipeline / kvtest 场景：
 正式数据：`mc_bench*{scenario}*{index:08d}`，例：`mc_bench*basic*00000000`（basic 各场景共享同一
 key 空间，靠 remove-keys 串行隔离）。
 预热数据：`mc_warmup*{scenario}*{pid}*{index:08d}`，测试结束即删除。
+
+### 7.8 多用户配置中心（workspace + CodeHub）
+
+个人部署三件套、手调面板与场景配置放在 CodeHub 配置仓的 `users/<工号>/` 下，
+本地 clone 到 `workspace/hub/`；框架模板/校验仍在 `configs/`。
+
+```
+workspace/.user                  # 工号（不存在 = 旧布局，存在 = 严格 workspace 模式）
+workspace/hub/users/<工号>/
+  _ssh|_k8s/{cluster,global,profile}.json
+  env.mooncake.sh                # 运行时实时读取，不进实例快照
+  <engine>/<scenario>/*.json
+```
+
+```bash
+./mc-config init --user <工号> --remote <CodeHub URL>   # 无 URL 也可本地 git init
+./mc-config sync                                        # pull --ff-only
+./mc-config push                                        # 只提交 users/<我的工号>/
+./mc-config whoami
+```
+
+- 场景继承：用户目录先继承框架同层 `_configs.json`，再叠用户链；`extends` 支持
+  `./base.json` 与 `@工号/<路径>`，递归解析、环检测；
+- 实例快照同时冻结框架根与用户根（`MC_CONFIGS_INHERIT_ROOT` +
+  `MC_CONFIGS_USERS_ROOT`），运行期不读活 hub；
+- CodeHub 服务端 `pre-receive` 只做结构兜底（只放行 `users/<单段工号>/`、JSON
+  可解析、禁符号链接/超大文件），推送者身份不可知，“只写自己”由 `mc-config push` 保证。
+
+完整说明（三层职责、状态机、建仓步骤、报错语义）见
+[docs/multi-user-config.md](docs/multi-user-config.md)。
 
 ## 8. 运行方式
 
