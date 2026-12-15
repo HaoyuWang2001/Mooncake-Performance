@@ -265,7 +265,11 @@ def build(iid, name, request):
         def copy_one(src, what):
             src = os.path.realpath(src)
             if not os.path.isfile(src):
-                raise SnapshotError("{} 不存在：{}".format(what, _as_ref(src)))
+                hint = ""
+                if what == "部署配置":
+                    hint = "；先 `mc-config init` / `mc-config sync`"
+                raise SnapshotError("{} 不存在：{}{}".format(
+                    what, _as_ref(src), hint))
             _require_inside_root(src, what)   # 源文件必须在仓库内
             rel = _as_ref(src)
             if rel in seen:
