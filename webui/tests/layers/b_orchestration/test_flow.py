@@ -297,3 +297,48 @@ def test_cleanup_on_stop_bypasses_stop_gate(tmp_path, monkeypatch):
     assert seen["stop"] is False
     # 收尾结束恢复门控
     assert fixtures.utils_module.stop_requested() is True
+
+
+def test_mainloop_logs_scenario_header_and_dry_complete(env, monkeypatch):
+    logs, phases = [], []
+    monkeypatch.setattr(fixtures.mainloop, "log",
+                        lambda msg: logs.append(msg))
+    monkeypatch.setattr(fixtures.mainloop, "log_phase",
+                        lambda name, level=1: phases.append(name))
+    runner = fixtures.FakeRunner(outcome=fixtures.make_outcome("w1"))
+    monkeypatch.setattr(fixtures.mainloop, "runner_for",
+                        lambda workload: runner)
+    env["dry_run"] = True
+
+    result = surface.run({"specs": [fixtures.make_workload("w1")]})
+    assert result["mode"] == "dry-run"
+    assert phases == ["场景 w1 (engine=python, scenario=basic)"]
+    assert "dry-run complete, no artifacts written" in logs
+
+
+def test_finalize_logs_wrap_phase_sweep_skipped_and_done(env, monkeypatch):
+    logs, phases = [], []
+    monkeypatch.setattr(fixtures.finalize, "log",
+                        lambda msg: logs.append(msg))
+    monkeypatch.setattr(fixtures.finalize, "log_phase",
+                        lambda name, level=1: phases.append(name))
+    ctx = env
+    ctx["reporter"] = fixtures.RecordingReporter()
+    outcome = fixtures.make_outcome("w1", sweep={"node": "n1"})
+    monkeypatch.setattr(fixtures.background, "join", lambda *a, **k: [])
+
+    class FakeDeploy:
+        def remove_keys(self, ctx, workload, scope, target=None):
+            return False
+
+        def cleanup_run_workers(self, ctx):
+            pass
+
+    monkeypatch.setattr(fixtures.finalize, "deploy_for",
+                        lambda name: FakeDeploy())
+    monkeypatch.setattr(fixtures.lifecycle, "cleanup_on_exit", lambda ctx: None)
+
+    fixtures.finalize.finalize(ctx, [outcome], [], outcome)
+    assert phases == ["运行收尾"]
+    assert "sweep-end remove-keys skipped (store already clean)" in logs
+    assert any(msg.startswith("done. results in ") for msg in logs)

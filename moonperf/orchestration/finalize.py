@@ -1,6 +1,6 @@
 """B · 收尾：后台汇合 → run 级报表 → sweep-end → 部署拆除 → 中间产物清理
 → 整集群清理 → keep-debug 等待。"""
-from utils import log
+from utils import log, log_phase
 
 from moonperf.execution import deploy_for
 from moonperf.orchestration import background, lifecycle
@@ -28,12 +28,15 @@ def finalize(ctx, outcomes, failed, last_success):
     #    write_run_report 内，B 不单独提交画图任务）
     ctx["reporter"].write_run_report(ctx, final)
 
+    log_phase("运行收尾")
     # c) sweep-end：最后成功者坐标上的全量清库（方案甲：其工作单元仍活）。
     #    条件回拉由 remove_keys 依 target["pull_to"] 完成（C 侧原语）。
     deploy = deploy_for(ctx["deploy"])
     if last_success is not None and last_success.sweep_target:
-        deploy.remove_keys(ctx, last_success.workload, "full",
-                           target=last_success.sweep_target)
+        ran = deploy.remove_keys(ctx, last_success.workload, "full",
+                                 target=last_success.sweep_target)
+        if not ran:
+            log("sweep-end remove-keys skipped (store already clean)")
 
     # c2) run 级工作单元删除：清库完成后统一删（方案甲）
     deploy.cleanup_run_workers(ctx)
@@ -44,6 +47,7 @@ def finalize(ctx, outcomes, failed, last_success):
 
     # e) 报表验证后清理中间产物（失败者保留；report/ 与 profiling/ 永远保留）
     ctx["reporter"].cleanup_intermediates(ctx, failed)
+    log("done. results in {}".format(ctx["ts_dir"]))
 
     # f) --clean-up：先杀台账进程（脚本/二进制随后才随目录消失）
     if ctx["flags"].get("clean_up"):

@@ -317,3 +317,30 @@ def test_ssh_diagnostics_reports_failing_instances(monkeypatch):
     fixtures.ssh_deployment_module.SSHDeployment(cluster).diagnostics(
         cluster, ["n1"], ts="t", remote_log_dir="/r", failing=entries)
     assert calls == [("pinpoint", entries, "/r", "t", False)]
+
+
+def test_k8s_deploy_log_settings_lines(monkeypatch):
+    logs = []
+    monkeypatch.setattr(fixtures.deploy_module, "log",
+                        lambda msg: logs.append(msg))
+    cluster = {"k8s": {
+        "namespace": "ns", "image": "img:tag",
+        "controller_workspace": "/ws", "pod_workspace": "/pw",
+        "template": "configs/_k8s/templates/benchmark-pod.lab.yaml.tpl"}}
+    fixtures.K8sDeploy().log_settings(fixtures.make_ctx(cluster=cluster))
+    assert logs[0].startswith("[k8s] namespace=ns | image=img:tag | yaml=")
+    assert logs[0].endswith("benchmark-pod.lab.yaml.tpl")
+    assert logs[1] == "[k8s] workspace: controller=/ws pod=/pw"
+
+
+def test_remove_keys_stage_logs_running_and_done(port, monkeypatch):
+    logs = []
+    monkeypatch.setattr(fixtures.remove_keys_module, "log",
+                        lambda msg: logs.append(msg))
+    ctx = fixtures.make_ctx()
+    target = {"worker": "n1", "runner": "/r/run.sh", "log_dir": "/r/logs",
+              "log_name": "cfg", "when": "pre-run", "pull_to": None}
+    fixtures.SshDeploy().remove_keys(
+        ctx, fixtures.make_workload("cfg"), "pre-run", target)
+    assert logs[0] == "[basic] remove-keys running..."
+    assert logs[1].startswith("[basic] remove-keys done rc=0 elapsed=")

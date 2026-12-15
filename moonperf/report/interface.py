@@ -70,7 +70,11 @@ class Reporter:
         flags = _impl.Flags(dict(ctx.get("flags") or {},
                                  deploy=ctx.get("deploy")))
         if not getattr(flags, "no_report", False):
-            _impl._render_run_overview(ctx["ts_dir"], ctx.get("deploy") or "")
+            ov = _impl._render_run_overview(
+                ctx["ts_dir"], ctx.get("deploy") or "")
+            if ov:
+                log("[report] overview -> {}".format(
+                    os.path.relpath(ov, _impl.ROOT)))
         if getattr(flags, "png", False):
             log_dir = os.path.join(ctx["ts_dir"], "logs")
             has_logs = bool(glob.glob(os.path.join(

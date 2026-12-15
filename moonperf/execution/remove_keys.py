@@ -38,14 +38,18 @@ def run(port, ctx, workload, scope, target):
     globals_cfg = ctx.get("globals") or {}
     cfg_name = workload["workload"]["name"]
     when = target.get("when") or scope
+    cfg = (workload.get("workload") or {}).get("cfg") or {}
+    engine = workload.get("engine") or cfg.get("engine") or ""
+    scenario = workload.get("scenario") or cfg.get("scenario") or ""
+    tag = "kvtest" if engine == "kvtest" else scenario
     if ctx.get("dry_run"):
-        _stage(port, ctx, cfg_name, scope, target)
+        _stage(port, ctx, cfg_name, scope, target, tag)
         return True
     if _precheck(cluster, globals_cfg, cfg_name, when):
         return False
     res = _service_call(cluster, globals_cfg, _keyscope(scope), when)
     if res is None:
-        _stage(port, ctx, cfg_name, scope, target)
+        _stage(port, ctx, cfg_name, scope, target, tag)
     if scope == "full":
         _wait_released(ctx, cluster, globals_cfg, cfg_name, when)
     return True
@@ -57,7 +61,7 @@ def _keyscope(scope):
     return "key-prefix" if scope == "config-end" else "full"
 
 
-def _stage(port, ctx, cfg_name, scope, target):
+def _stage(port, ctx, cfg_name, scope, target, tag=None):
     node = get_node(ctx["cluster"], target["worker"])
     log_dir = target.get("log_dir") or ""
     name = target.get("log_name") or cfg_name
@@ -65,7 +69,20 @@ def _stage(port, ctx, cfg_name, scope, target):
         "{}/{}.remove-keys.log".format(log_dir, name), node)
     command = "bash {} remove-keys {} --scope {}".format(
         target.get("runner", ""), remote_log, _keyscope(scope))
-    port.exec(target["worker"], command, dry_run=ctx.get("dry_run", False))
+    label = "[{}] remove-keys".format(tag) if tag else "remove-keys"
+    dry = bool(ctx.get("dry_run"))
+    t0 = time.time()
+    if not dry:
+        log("{} running...".format(label))
+    try:
+        port.exec(target["worker"], command, dry_run=ctx.get("dry_run", False))
+    except Exception:
+        if not dry:
+            log("{} done rc=1 elapsed={:.1f}s".format(
+                label, time.time() - t0))
+        raise
+    if not dry:
+        log("{} done rc=0 elapsed={:.1f}s".format(label, time.time() - t0))
     if target.get("pull_to"):
         try:
             port.pull(target["worker"], remote_log, target["pull_to"])
@@ -284,7 +301,8 @@ def _fetch_master_metrics_text(cluster, globals_cfg):
         cache = cluster.setdefault("_metrics_resolved", {})
         if url not in cache:
             try:
-                cache[url] = _resolve_addr(url)
+                from moonperf.deployments import session as _session
+                cache[url] = _session.resolve_k8s_addr(url, cluster)
             except Exception:
                 cache[url] = url
         text = _controller_curl_get(cluster, cache[url] or url)

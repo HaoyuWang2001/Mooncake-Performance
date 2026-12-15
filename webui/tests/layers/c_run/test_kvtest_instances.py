@@ -159,3 +159,48 @@ def test_basic_instances_validate_key_count():
         instances._basic_key_range({"key_count": 2}, 0, 3)
     with pytest.raises(RuntimeError, match="outside"):
         instances._basic_key_range({"key_count": 4}, 4, 4)
+
+
+def test_log_plan_summary_lines(monkeypatch):
+    logs = []
+    monkeypatch.setattr(instances, "log", lambda msg: logs.append(msg))
+    cfg = dict(
+        CFG, data_size=["8MB"], duration=30, warmup={"duration": 5},
+        notify_count=10,
+        writer={"operation": "put", "count_per_node": 2, "num_threads": 4,
+                "port_base": 9101},
+        reader={"operation": "get_buffer", "count_per_node": 2,
+                "num_threads": 12, "port_base": 9201},
+        kvtest={"key_pool_size": 256, "local_port_base": 12345})
+    plan = {"name": "pl", "cfg": cfg, "sizes": ["8MB"], "node_count": 2,
+            "writers": [{}, {}], "readers": [{}, {}],
+            "base": {"per_node_qps": 105.0, "total_qps": 210.0}}
+    instances.log_plan_summary(_ctx(), plan)
+    assert logs[0] == (
+        "[kvtest] params: N=2 writers=2 readers=2 notify_count=10 "
+        "total_qps=210 per_node_qps=105.0 binary=mooncake_kvtest "
+        "warmup=5.0s duration=30.0s health_timeout=120s sizes=8MB "
+        "NUMA/bind=off")
+    assert logs[1] == (
+        "key pool: 8MB 256 keys/writer × 2 writers = 4.00 GiB "
+        "(capacity source=configured)")
+
+
+def test_log_plan_summary_k8s_numa_container(monkeypatch):
+    logs = []
+    monkeypatch.setattr(instances, "log", lambda msg: logs.append(msg))
+    cfg = dict(CFG, data_size=["8MB"], duration=30,
+               writer={"operation": "put", "count_per_node": 1},
+               reader={"operation": "get_buffer", "count_per_node": 1},
+               kvtest={"key_pool_size": 0})
+    plan = {"name": "pl", "cfg": cfg, "sizes": ["8MB"], "node_count": 1,
+            "writers": [{}], "readers": [{}],
+            "base": {"per_node_qps": 105.0, "total_qps": 105.0}}
+    instances.log_plan_summary(
+        _ctx(deploy="k8s",
+             cluster={"nodes": {"n1": {"ip": "10.0.0.1"}},
+                      "_deploy": "k8s", "_controller": {"ip": "10.0.0.1"}}),
+        plan)
+    assert "NUMA/bind=off (container)" in logs[0]
+    assert logs[1] == ("key pool: 8MB unbounded per writer "
+                       "(key_pool_size=0)")

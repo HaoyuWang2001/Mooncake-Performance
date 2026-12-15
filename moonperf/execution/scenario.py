@@ -12,6 +12,8 @@ ctx 钩子（B 装配时接线；未接线则跳过）：
 import os
 import posixpath
 
+from utils import log_phase
+
 from moonperf.core import paths as core_paths
 from moonperf.scenarios import base as _scenario_base
 from moonperf.scenarios.basic import scenario as _basic
@@ -30,6 +32,10 @@ class Scenario:
     def execute(self, ctx, workload, plan, engine, deploy):
         """本场景的流程脚本；返回执行结果（sweep_target / report_kwargs）。"""
         ...
+
+    def collect_phase(self):
+        """收集阶段分隔线名（场景专属；默认无）。"""
+        return None
 
 
 def _hook(ctx, name, payload):
@@ -131,7 +137,7 @@ def _remove_target(plan, when=None, ds=None):
 
 
 def _sweep_target(ctx, plan):
-    target = _remove_target(plan)
+    target = _remove_target(plan, when="sweep end")
     target["pull_to"] = os.path.join(ctx.get("ts_dir") or "", "logs")
     return target
 
@@ -166,19 +172,25 @@ class Basic(Scenario):
 
     def execute(self, ctx, workload, plan, engine, deploy):
         plan["sweep_target"] = _sweep_target(ctx, plan)
+        log_phase("清库 remove-keys", level=2)
         deploy.remove_keys(ctx, workload, "pre-run", _remove_target(plan))
-        engine.gen_data(ctx, plan, deploy)
         managed = [p for p in plan.get("processes") or []
                    if p.get("kind") == "managed"]
         if managed or plan.get("instances"):
+            engine.gen_data(ctx, plan, deploy)
             _execute_managed_windows(ctx, plan, engine, deploy)
         else:
+            log_phase("基准测试", level=2)
+            engine.gen_data(ctx, plan, deploy)
             _execute_batch_windows(ctx, plan, engine, deploy)
         return _result(plan)
 
 
 class Pipeline(Scenario):
     """多角色负载：按 size 交错，会合与栅栏，writers 先退出。"""
+
+    def collect_phase(self):
+        return "收集"
 
     def plan(self, workload):
         cfg = (workload.get("workload") or {}).get("cfg") or {}
@@ -207,8 +219,10 @@ class Pipeline(Scenario):
         sizes = plan.get("sizes") or []
         processes = plan.get("processes") or []
         for ds in sizes:
+            log_phase("清库 remove-keys", level=2)
             deploy.remove_keys(ctx, workload, "pre-run",
-                               _remove_target(plan, ds=ds))
+                               _remove_target(plan, when="{} start".format(ds),
+                                              ds=ds))
             engine.gen_data(ctx, dict(plan, sizes=[ds]), deploy)
             window = []
             cfg = plan.get("cfg") or {}
@@ -233,6 +247,7 @@ class Pipeline(Scenario):
                         plan.get("name") or "",
                         item.get("iid", item.get("gid", item.get("index", 0))))
             plan_for_window = dict(plan, processes=window, pids=[])
+            log_phase("启动实例", level=2)
             engine.launch(ctx, plan_for_window, deploy, role="reader")
             if getattr(engine, "needs_rendezvous", True):
                 _rendezvous(ctx, plan_for_window, "readers", ds)
@@ -240,6 +255,7 @@ class Pipeline(Scenario):
             if getattr(engine, "needs_rendezvous", True):
                 _rendezvous(ctx, plan_for_window, "writers", ds)
             engine.start(ctx, plan_for_window, deploy)
+            log_phase("测量", level=2)
             _hook(ctx, "on_measure_start", {"size": ds})
             engine.wait(ctx, plan_for_window, deploy)
             engine.stop(ctx, plan_for_window, deploy)
@@ -276,8 +292,10 @@ def _execute_managed_windows(ctx, plan, engine, deploy):
             window.append(item)
         plan_for_window = dict(plan, instances=window, pids=[])
         plan_for_window.pop("processes", None)
+        log_phase("启动实例", level=2)
         engine.launch(ctx, plan_for_window, deploy)
         engine.start(ctx, plan_for_window, deploy)
+        log_phase("测量", level=2)
         _hook(ctx, "on_measure_start", {"size": ds})
         engine.wait(ctx, plan_for_window, deploy)
         engine.stop(ctx, plan_for_window, deploy)

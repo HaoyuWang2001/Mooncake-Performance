@@ -8572,6 +8572,27 @@
     "test_failure_handler_diagnostics_error_does_not_break"
    ],
    "e2e": []
+  },
+  {
+   "id": "E-516",
+   "module": "benchmark",
+   "desc": "新架构日志对齐 legacy 契约：阶段分隔线（run 参数与环境/run 初始化/场景/资源创建/清库 remove-keys/启动实例/测量/收集/清理收尾/运行收尾）、参数与键池汇总、k8s 设置行与 master dns 解析行、健康门 launched/healthy 行、停止进度与退出汇总、overview/done/dry-run 收尾行、remove-keys 阶段 running/done 行",
+   "req": "",
+   "unit": [
+    "test_kvtest_pipeline_log_alignment",
+    "test_runner_emits_stage_dividers",
+    "test_kvtest_health_gate_logs_launched_and_healthy",
+    "test_kvtest_stop_logs_stop_and_exit_lines",
+    "test_log_plan_summary_lines",
+    "test_log_plan_summary_k8s_numa_container",
+    "test_k8s_deploy_log_settings_lines",
+    "test_remove_keys_stage_logs_running_and_done",
+    "test_write_run_report_logs_overview_path",
+    "test_pre_run_logs_phase_dividers",
+    "test_mainloop_logs_scenario_header_and_dry_complete",
+    "test_finalize_logs_wrap_phase_sweep_skipped_and_done"
+   ],
+   "e2e": []
   }
  ]
 }

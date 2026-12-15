@@ -168,3 +168,16 @@ def test_golden_kvtest_basic_reader_prefills_before_start():
     assert "/health" in paths and "/start" in paths and "/stop" in paths
     assert outcome.sweep_target is not None
     assert rec.events.count("remove_keys:config-end") == 1
+
+
+def test_kvtest_pipeline_log_alignment(capsys):
+    """新架构控制台日志对齐旧契约：参数/键池汇总 + 阶段分隔线顺序。"""
+    _run("kvtest", "pipeline", "ssh", PIPE_CFG)
+    out = capsys.readouterr().out
+    order = ["[kvtest] params:", "key pool:", "── 资源创建 ──",
+             "── 清库 remove-keys ──", "── 启动实例 ──",
+             "── 测量 ──", "── 收集 ──", "── 清理收尾 ──"]
+    pos = [out.index(x) for x in order]
+    assert pos == sorted(pos), out
+    assert "sizes=1MB" in out
+    assert "NUMA/bind=off" in out

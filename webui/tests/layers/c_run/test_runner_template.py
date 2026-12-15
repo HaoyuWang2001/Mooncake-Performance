@@ -144,3 +144,17 @@ def test_runner_failure_passes_plan_to_scenario_failed():
     with pytest.raises(surface.ScenarioFailed) as ei:
         runner.run(fixtures.make_ctx(), fixtures.make_workload("w1"))
     assert ei.value.plan is runner.engine.plan
+
+
+def test_runner_emits_stage_dividers(capsys):
+    """Runner 按阶段输出 资源创建/收集/清理收尾 分隔线（pipeline）。"""
+    events = []
+    workload = {"engine": "kvtest", "scenario": "pipeline", "deploy": "ssh",
+                "workload": {"name": "w1", "path": "", "cfg": {}}}
+    runner = fixtures.FakeRunner(events)
+    runner.scenario.collect_phase = lambda: "收集"
+    runner.run(fixtures.make_ctx(), workload)
+    out = capsys.readouterr().out
+    order = ["── 资源创建 ──", "── 收集 ──", "── 清理收尾 ──"]
+    pos = [out.index(x) for x in order]
+    assert pos == sorted(pos), out

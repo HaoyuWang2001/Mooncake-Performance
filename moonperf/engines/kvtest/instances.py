@@ -141,6 +141,63 @@ def _ensure_plan_fields(cfg, plan):
     plan.setdefault("total_qps", base.get("total_qps"))
 
 
+def _fmt_gib(n):
+    if n is None:
+        return "<unset>"
+    return "{:.2f} GiB".format(n / 1024.0 ** 3)
+
+
+def log_plan_summary(ctx, plan):
+    """参数/键池摘要（对齐 legacy run_kvtest_scenario 的控制台行）。"""
+    cfg = plan.get("cfg") or {}
+    globals_cfg = ctx.get("globals") or {}
+    _ensure_plan_fields(cfg, plan)
+    sizes = [str(s) for s in (plan.get("sizes") or [])]
+    writers = plan.get("writers") or []
+    readers = plan.get("readers") or []
+    n_nodes = int(plan.get("node_count") or 1)
+    binary = (cfg.get("kvtest") or {}).get("binary", "mooncake_kvtest")
+    warmup = 0.0
+    if not (ctx.get("flags") or {}).get("no_warmup"):
+        warmup = float((cfg.get("warmup") or {}).get("duration", 0) or 0)
+    duration = float(cfg.get("duration", 30))
+    timeout_s = int(plan.get("health_timeout_s") or 120)
+    cluster = ctx.get("cluster") or {}
+    is_k8s = cluster.get("_controller") is not None
+    numa_bind = cfg.get("numa_bind")
+    if numa_bind is None:
+        numa_bind = globals_cfg.get("numa_bind")
+    numa_bind = True if numa_bind is None else bool(numa_bind)
+    if int(cfg.get("cpu_shard", 0) or 0) > 0:
+        numa_bind = True
+    if is_k8s:
+        numa_bind = False
+    log("[kvtest] params: N={} writers={} readers={} notify_count={} "
+        "total_qps={} per_node_qps={} binary={} warmup={}s duration={}s "
+        "health_timeout={}s sizes={} NUMA/bind={}".format(
+            n_nodes, len(writers), len(readers),
+            plan.get("notify_count"), int(plan.get("total_qps") or 0),
+            plan.get("per_node_qps"), binary, warmup, duration, timeout_s,
+            ",".join(sizes),
+            ("off (container)" if is_k8s
+             else ("on" if numa_bind else "off"))))
+    if plan.get("role") or not writers:
+        return
+    _a, _b, _eff, src = capacity_mod.store_capacity_resolution(globals_cfg)
+    for ds in sizes:
+        pool = key_pool(cfg, globals_cfg, plan, len(writers),
+                        parse_size_bytes(ds), ds)
+        if pool == 0:
+            log("key pool: {} unbounded per writer (key_pool_size=0)"
+                .format(ds))
+        else:
+            log("key pool: {} {} keys/writer × {} writers = {} "
+                "(capacity source={})".format(
+                    ds, pool, len(writers),
+                    _fmt_gib(len(writers) * pool * parse_size_bytes(ds)),
+                    src))
+
+
 def prepare_instances(ctx, plan, binder):
     """为 plan 的实例生产载荷/坐标（幂等；launch 只消费）。"""
     if plan.get("role") in ("writer", "reader"):

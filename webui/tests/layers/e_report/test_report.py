@@ -258,3 +258,16 @@ def test_write_scenario_csv_kvtest_pipeline_rows_stay_kvtest(tmp_path):
         assert "key_count" not in r
     head = open(str(tmp_path / "w1.csv"), encoding="utf-8").readline()
     assert head.strip().split(",") == _impl.KVTEST_CSV_HEADER
+
+
+def test_write_run_report_logs_overview_path(monkeypatch, tmp_path):
+    logs = []
+    monkeypatch.setattr("moonperf.report.interface.log",
+                        lambda msg: logs.append(msg))
+    monkeypatch.setattr(_impl, "_write_detail_csv", lambda *a: "csv")
+    ov = tmp_path / "report" / "overview.html"
+    monkeypatch.setattr(_impl, "_render_run_overview", lambda *a, **k: str(ov))
+    Reporter().write_run_report(_ctx(ts_dir=str(tmp_path)), [])
+    assert len(logs) == 1
+    assert logs[0].startswith("[report] overview -> ")
+    assert logs[0].endswith("overview.html")

@@ -26,7 +26,8 @@ import shutil
 import sys
 import time
 
-from utils import apply_parallel_knobs, close_detail_log, log, set_detail_log
+from utils import (apply_parallel_knobs, close_detail_log, log, log_phase,
+                   set_detail_log)
 
 from moonperf.config import ConfigError
 from moonperf.core import paths as core_paths
@@ -38,6 +39,7 @@ from moonperf.orchestration import lifecycle
 
 def pre_run(run_specs):
     """RunSpec → 运行上下文（ctx）。"""
+    log_phase("run 参数与环境")
     flags = run_specs["flags"]
     lifecycle.setup_stop(flags)                 # 停止文件 + verbose
 
@@ -48,6 +50,9 @@ def pre_run(run_specs):
     deploy.wipe_rendezvous_tree(ctx)            # 上次崩溃遗留的会合树（WARN-only）
     deploy.probe_store_capacity(ctx)            # store 容量探测（WARN-only）
     _log_summary(ctx)
+    hook = getattr(deploy, "log_settings", None)
+    if hook is not None:
+        hook(ctx)
     _validate_master_mode(ctx["globals"])
     lifecycle.check_stop()
 
@@ -66,6 +71,7 @@ def pre_run(run_specs):
             core_paths.remote_layout(ctx["globals"], ctx["ts"])[0])
     except RuntimeError as exc:                  # venv/地址配置错误 → A 错误类型
         raise ConfigError(str(exc))
+    log_phase("run 初始化")
     deploy.prepare_environment(ctx)
     ctx["store_nodes"] = _store_nodes(ctx)
     ctx["cluster_snapshot"] = cluster_snapshot(ctx["cluster"])
