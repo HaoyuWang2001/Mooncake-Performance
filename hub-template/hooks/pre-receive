@@ -1,0 +1,112 @@
+#!/usr/bin/env python3
+"""CodeHub pre-receive：配置仓结构兜底（无推送者身份可用）。
+
+CodeHub 不提供推送者身份，所以这里**不能**校验“只写自己工号”；该约束由
+客户端 ``mc-config push`` 保证。本 hook 只保证仓库结构不被破坏：
+
+- 改动路径必须在 ``users/<单段工号>/`` 下；仓根只放行 ``README.md``；
+- ``users/<工号>/`` 顶层只允许已知条目（部署三件套目录、env 面板、场景目录）；
+- 新增/修改的 ``*.json`` 必须可解析；
+- 拒绝符号链接与超过 ``MC_HUB_MAX_BYTES``（默认 4 MiB）的文件。
+
+安装：把本文件复制为 ``<repo>.git/hooks/pre-receive`` 并 ``chmod +x``。
+"""
+import json
+import os
+import subprocess
+import sys
+
+ZERO = "0" * 40
+MAX_BYTES = int(os.environ.get("MC_HUB_MAX_BYTES") or 4 * 1024 * 1024)
+ROOT_FILES = {"README.md"}
+USER_ENTRIES = {
+    "_configs.json",
+    "env.mooncake.sh",
+    "README.md",
+    "_ssh",
+    "_k8s",
+    "python",
+    "kvtest",
+}
+
+
+def _git(repo, *args):
+    proc = subprocess.run(["git", "-C", repo, *args],
+                          capture_output=True, text=True)
+    if proc.returncode != 0:
+        raise RuntimeError((proc.stderr or proc.stdout).strip())
+    return proc.stdout
+
+
+def _changed_paths(repo, old, new):
+    if old == ZERO:
+        return [p for p in _git(repo, "ls-tree", "-r", "--name-only",
+                                new).splitlines() if p.strip()]
+    return [p for p in _git(repo, "diff", "--no-commit-id", "--name-only",
+                            "-r", old, new).splitlines() if p.strip()]
+
+
+def _is_user_path(path):
+    parts = path.split("/")
+    if len(parts) < 3 or parts[0] != "users":
+        return False
+    ident = parts[1]
+    if not ident or ident.startswith(".") or ident in ("..",):
+        return False
+    if parts[2] not in USER_ENTRIES:
+        return False
+    return not any(p in ("", ".", "..") for p in parts[2:])
+
+
+def _check_blob(repo, rev, path, problems):
+    full = "{}:{}".format(rev, path)
+    try:
+        size = int(_git(repo, "cat-file", "-s", full).strip())
+    except (RuntimeError, ValueError):
+        return                       # 删除的路径没有 blob
+    if size > MAX_BYTES:
+        problems.append("{}: 文件过大（{} > {} 字节）".format(
+            path, size, MAX_BYTES))
+        return
+    mode = _git(repo, "ls-tree", rev, "--", path).split()
+    if mode and mode[0] == "120000":
+        problems.append("{}: 不允许符号链接".format(path))
+        return
+    if path.endswith(".json"):
+        try:
+            json.loads(_git(repo, "cat-file", "-p", full))
+        except (RuntimeError, ValueError) as exc:
+            problems.append("{}: JSON 无法解析（{}）".format(path, exc))
+
+
+def main():
+    repo = os.getcwd()
+    problems = []
+    checked = set()
+    for line in sys.stdin.read().splitlines():
+        if not line.strip():
+            continue
+        old, new, _ref = line.split()
+        if new == ZERO:
+            continue                 # 删除分支：无新内容
+        for path in _changed_paths(repo, old, new):
+            if path in ROOT_FILES:
+                continue
+            if not _is_user_path(path):
+                problems.append(
+                    "{}: 只允许写 users/<工号>/（仓根仅 README.md）".format(path))
+                continue
+            if (new, path) in checked:
+                continue
+            checked.add((new, path))
+            _check_blob(repo, new, path, problems)
+    if problems:
+        sys.stderr.write("推送被拒绝（配置仓结构校验）：\n")
+        for item in problems:
+            sys.stderr.write("  - {}\n".format(item))
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
