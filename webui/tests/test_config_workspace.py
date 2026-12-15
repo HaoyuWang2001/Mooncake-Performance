@@ -7,7 +7,7 @@
 - 用户场景双根继承：框架 configs/ 同级链 -> 用户命名空间同级链 -> 文件；
 - `extends` 相对路径 / `@工号/` 引用 / 列表顺序 / 环检测 / 限深 / 身份冲突；
 - `@工号/<路径>` 展开为中心仓内路径，越界显式拒绝；
-- `env.mooncake.sh` 优先取 workspace 用户副本。
+- `env.mooncake.sh` 优先取 hub 用户家目录副本（users/<工号>/）。
 """
 import json
 import os
@@ -49,11 +49,21 @@ def _user_file(ws, ident, engine, scenario, name, obj):
                                name), obj)
 
 
-def _deploy(ws, channel, names=("cluster", "global", "profile")):
+def _deploy(base, channel, names=("cluster", "global", "profile")):
     out = {}
     for name in names:
-        out[name] = _write(os.path.join(ws, channel, name + ".json"), {})
+        out[name] = _write(os.path.join(base, channel, name + ".json"), {})
     return out
+
+
+def _home(ws, ident="u1"):
+    """hub 用户家目录：所有个人配置（三件套/面板/场景）都在这里。"""
+    return os.path.join(ws, "hub", "users", ident)
+
+
+def _user_deploy(ws, ident="u1", channel="_ssh",
+                 names=("cluster", "global", "profile")):
+    return _deploy(_home(ws, ident), channel, names)
 
 
 def _pointer(ws, ident="u1"):
@@ -105,30 +115,32 @@ def test_legacy_mode_keeps_configs_defaults(workspace, tmp_path, monkeypatch):
 
 def test_workspace_mode_defaults_under_workspace(workspace, tmp_path):
     _pointer(workspace)
-    _deploy(workspace, "_ssh")
+    _user_deploy(workspace)
     leaf = _user_file(workspace, "u1", "python", "basic", "leaf.json", {})
     args, cfg_paths = _cli._parse(_argv_config(leaf))
-    assert args.deploy_dir == os.path.join(workspace, "_ssh")
-    assert args.cluster == os.path.join(workspace, "_ssh", "cluster.json")
+    home = _home(workspace)
+    assert args.deploy_dir == os.path.join(home, "_ssh")
+    assert args.cluster == os.path.join(home, "_ssh", "cluster.json")
     assert cfg_paths == [leaf]
 
 
 def test_workspace_mode_respects_channel(workspace, tmp_path):
     _pointer(workspace)
-    _deploy(workspace, "_k8s")
+    _user_deploy(workspace, channel="_k8s")
     leaf = _write(os.path.join(str(tmp_path), "leaf.json"), {})
     args, _ = _cli._parse(["--k8s", "--config", leaf])
-    assert args.deploy_dir == os.path.join(workspace, "_k8s")
+    assert args.deploy_dir == os.path.join(_home(workspace), "_k8s")
 
 
 def test_workspace_missing_deploy_config_is_hard_error(workspace, tmp_path):
     _pointer(workspace)
-    _deploy(workspace, "_ssh", names=("global", "profile"))
+    _user_deploy(workspace, names=("global", "profile"))
     leaf = _write(os.path.join(str(tmp_path), "leaf.json"), {})
     with pytest.raises(ConfigError) as exc:
         _cli._parse(_argv_config(leaf))
     msg = str(exc.value)
-    assert "workspace" in msg and "mc-config sync" in msg
+    assert "user namespace" in msg and "mc-config sync" in msg
+    assert os.path.join("hub", "users", "u1", "_ssh", "cluster.json") in msg
     # 模板仍在仓库 configs/ 下（只借模板路径，不跨根读取旧配置）
     assert os.path.join("configs", "_ssh", "cluster.example.json") in msg
 
@@ -253,16 +265,16 @@ def test_extends_identity_conflict_rejected(workspace):
 # ---------------------------------------------------------------------------
 def test_user_reference_expands_to_hub_path(workspace):
     _pointer(workspace)
-    _deploy(workspace, "_ssh")
+    _user_deploy(workspace)
     shared = _user_file(workspace, "u2", "python", "basic", "x.json", {})
     args, cfg_paths = _cli._parse(["--config", "@u2/python/basic/x.json"])
     assert cfg_paths == [shared]
-    assert args.deploy_dir == os.path.join(workspace, "_ssh")
+    assert args.deploy_dir == os.path.join(_home(workspace), "_ssh")
 
 
 def test_user_reference_dir_is_expanded(workspace):
     _pointer(workspace)
-    _deploy(workspace, "_ssh")
+    _user_deploy(workspace)
     _user_file(workspace, "u2", "python", "basic", "a.json", {})
     _user_file(workspace, "u2", "python", "basic", "b.json", {})
     _, cfg_paths = _cli._parse(["--config-dir", "@u2/python/basic"])
@@ -283,7 +295,7 @@ def test_user_reference_traversal_rejected(workspace):
 
 def test_missing_user_reference_hints_sync(workspace):
     _pointer(workspace)
-    _deploy(workspace, "_ssh")
+    _user_deploy(workspace)
     with pytest.raises(ConfigError) as exc:
         _cli._parse(["--config", "@u9/python/basic/x.json"])
     assert "@u9/python/basic/x.json" in str(exc.value)
@@ -297,6 +309,6 @@ def test_env_panel_prefers_workspace_copy(workspace):
     legacy = os.path.join(ROOT, "scripts", "env.mooncake.sh")
     assert paths.env_mooncake_path() == legacy
     _pointer(workspace)
-    expected = os.path.join(workspace, "env.mooncake.sh")
+    expected = os.path.join(_home(workspace), "env.mooncake.sh")
     assert paths.env_mooncake_path() == expected
     assert payloads.env_mooncake_path() == expected

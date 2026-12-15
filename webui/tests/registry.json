@@ -8464,7 +8464,7 @@
   {
    "id": "E-510",
    "module": "benchmark",
-   "desc": "配置 workspace 状态机（批次 A）：workspace/.user 或 MC_USER 解析工号；旧布局默认 configs/<channel>/ 不变，workspace 模式部署三件套取 workspace/<channel>/ 且缺失硬报错（不跨根回落）；@工号/ 引用展开为中心仓路径、越界拒绝；env.mooncake.sh 归用户 workspace 副本",
+   "desc": "配置 workspace 状态机（批次 A/B0）：workspace/.user 或 MC_USER 解析工号；旧布局默认 configs/<channel>/ 不变，workspace 模式部署三件套取 hub 用户家目录 users/<工号>/<channel>/ 且缺失硬报错（不跨根回落）；@工号/ 引用展开为中心仓路径、越界拒绝；env.mooncake.sh 归 hub 用户家目录",
    "req": "",
    "unit": [
     "test_workspace_user_pointer_and_env_override",

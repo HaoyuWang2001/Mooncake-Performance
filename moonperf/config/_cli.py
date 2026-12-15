@@ -131,7 +131,8 @@ def _parse(argv=None):
     args.deploy = "k8s" if args.k8s else "ssh"
     channel = "_k8s" if args.k8s else "_ssh"
     # 状态机：workspace/.user（或 MC_USER）存在 = 严格 workspace 模式，部署三件套
-    # 从 workspace/<channel>/ 取，缺失硬报错、不回落到 configs/；不存在 = 原行为。
+    # 从 hub 用户家目录 `users/<工号>/<channel>/` 取，缺失硬报错、不回落到
+    # configs/；不存在 = 原行为。
     try:
         workspace_user = _core_paths.workspace_user()
     except ValueError as exc:
@@ -139,7 +140,8 @@ def _parse(argv=None):
     if workspace_user is None:
         args.deploy_dir = os.path.join(_workload.CONFIGS_DIR, channel)
     else:
-        args.deploy_dir = os.path.join(_core_paths.workspace_dir(), channel)
+        home = _core_paths.user_config_home(workspace_user)
+        args.deploy_dir = os.path.join(home, channel)
     if args.cluster is None:
         args.cluster = os.path.join(args.deploy_dir, "cluster.json")
     if args.global_cfg is None:
@@ -167,9 +169,9 @@ def _parse(argv=None):
                 example = os.path.join(_workload.CONFIGS_DIR, channel,
                                        name + ".example.json")
                 raise _identity.ConfigError(
-                    "{} config not found in workspace: {}\n"
+                    "{} config not found in user namespace: {}\n"
                     "       copy {} to {} and edit it first (or run "
-                    "`mc-config sync` to refresh workspace/).".format(
+                    "`mc-config init` / `mc-config sync`).".format(
                         name, path, example, target))
             raise _identity.ConfigError(
                 "{} config not found: {}\n"

@@ -19,10 +19,14 @@ RESULTS_DIR = os.path.join(ROOT, "outputs")
 #
 #   workspace/
 #     .user                      # 工号（一行文本；MC_USER 覆盖）
-#     env.mooncake.sh            # optional hand-tuned panel
-#     _ssh/, _k8s/               # cluster/global/profile per channel
 #     hub/                       # clone of the internal config hub
-#       users/<工号>/<engine>/<scenario>/*.json
+#       users/<工号>/
+#         env.mooncake.sh        # hand-tuned panel (runtime only)
+#         _ssh/, _k8s/           # cluster/global/profile per channel
+#         <engine>/<scenario>/*.json
+#
+# 个人的部署三件套、手调面板、场景配置全部住在 hub 用户家目录，workspace 本身
+# 只剩 `.user` 指针与 hub clone。
 # ---------------------------------------------------------------------------
 WORKSPACE_DIR = os.path.join(ROOT, "workspace")
 
@@ -45,6 +49,14 @@ def hub_dir():
 def hub_users_dir():
     """中心仓内的共享根：`hub/users/<工号>/...`。"""
     return os.path.join(hub_dir(), "users")
+
+
+def user_config_home(ident=None):
+    """个人配置家目录：`hub/users/<工号>/`（ident 缺省取当前工号）。"""
+    ident = ident or workspace_user()
+    if ident is None:
+        return None
+    return os.path.join(hub_users_dir(), ident)
 
 
 def normalize_user(raw):
@@ -83,13 +95,14 @@ def workspace_user():
 
 
 def env_mooncake_path():
-    """手调面板路径：workspace 模式用用户副本，否则仓库模板。
+    """手调面板路径：workspace 模式用 hub 用户家目录副本，否则仓库模板。
 
     返回值可能不存在（面板是可选项，调用方按 `os.path.exists` 跳过）。
-    workspace 模式下不回落到仓库模板：用户拥有自己的面板。
+    workspace 模式下不回落到仓库模板：用户拥有自己的面板（随 hub 共享）。
     """
-    if workspace_user() is not None:
-        return os.path.join(WORKSPACE_DIR, "env.mooncake.sh")
+    home = user_config_home()
+    if home is not None:
+        return os.path.join(home, "env.mooncake.sh")
     return os.path.join(ROOT, "scripts", "env.mooncake.sh")
 
 
