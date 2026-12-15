@@ -8593,6 +8593,24 @@
     "test_finalize_logs_wrap_phase_sweep_skipped_and_done"
    ],
    "e2e": []
+  },
+  {
+   "id": "E-517",
+   "module": "benchmark",
+   "desc": "rank+recall 跨子进程 /start 对齐栅栏（legacy _parallel_start_barrier 迁移）：原子发布 <role>.ready 等对端（600s/0.2s/check_stop）、one-shot、dry-run/无标志跳过、两行 [parallel] 日志；Kvtest.start 健康门后与 Python.start writer /start 前调用；pipeline rendezvous 补 launched/registered 两行日志",
+   "req": "",
+   "unit": [
+    "test_parallel_barrier_waits_for_peer",
+    "test_parallel_barrier_noop_states",
+    "test_parallel_barrier_timeout_raises",
+    "test_parallel_barrier_invalid_role",
+    "test_scenario_rendezvous_logs_launched_and_registered",
+    "test_scenario_rendezvous_dry_logs_only_launched",
+    "test_python_start_barrier_before_writers_start",
+    "test_kvtest_start_barrier_after_health_gate",
+    "test_kvtest_start_two_children_align_at_barrier"
+   ],
+   "e2e": []
   }
  ]
 }
