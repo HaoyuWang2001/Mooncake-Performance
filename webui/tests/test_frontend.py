@@ -115,6 +115,10 @@ def test_perf_page_is_instance_management():
     assert 'v-for="it in instances"' in src
     assert "runInstance(it)" in src and "stopInstance(it)" in src
     assert "deleteInstance(it)" in src and "openInstance(it)" in src
+    # 实例卡片行内按钮统一 tooltip+span 包裹（运行/删除垂直对齐，禁用给出原因）
+    assert "function instanceDeleteHint" in src
+    assert src.count('<el-tooltip :disabled="!instanceRunHint(it)"') == 1
+    assert src.count('<el-tooltip :disabled="!instanceDeleteHint(it)"') == 1
     assert "/api/instances" in src and "/run" in src and "/stop" in src
 
 

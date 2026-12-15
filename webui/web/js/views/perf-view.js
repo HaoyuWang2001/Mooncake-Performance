@@ -387,15 +387,23 @@ const PerfView = {
                            @click="runInstance(it)">运行</el-button>
               </span>
             </el-tooltip>
-            <el-button size="small" link type="warning" v-if="it.status === 'running'"
-                       :loading="busy[it.id] === 'stop'"
-                       :disabled="busy[it.id] === 'stop'"
-                       @click="stopInstance(it)">停止</el-button>
-            <el-button size="small" link type="danger"
-                       :disabled="it.status === 'running'"
-                       @click="deleteInstance(it)">删除</el-button>
+            <span v-if="it.status === 'running'">
+              <el-button size="small" link type="warning"
+                         :loading="busy[it.id] === 'stop'"
+                         :disabled="busy[it.id] === 'stop'"
+                         @click="stopInstance(it)">停止</el-button>
+            </span>
+            <el-tooltip :disabled="!instanceDeleteHint(it)" :content="instanceDeleteHint(it)" placement="top">
+              <span>
+                <el-button size="small" link type="danger"
+                           :disabled="it.status === 'running'"
+                           @click="deleteInstance(it)">删除</el-button>
+              </span>
+            </el-tooltip>
             <span class="spacer"></span>
-            <el-button size="small" link type="primary" @click="openInstance(it)">详情</el-button>
+            <span>
+              <el-button size="small" link type="primary" @click="openInstance(it)">详情</el-button>
+            </span>
           </div>
         </div>
       </div>
@@ -801,6 +809,11 @@ const PerfView = {
       return "";
     }
 
+    function instanceDeleteHint(it) {
+      if (it.status === "running") return "该实例正在运行，先停止再删除";
+      return "";
+    }
+
     function scrollToForm() {
       window.scrollTo({ top: 0, behavior: "smooth" });
     }
@@ -1014,7 +1027,7 @@ const PerfView = {
              modeCandidates, onModeChange, flags, warnings, creating, cleaning,
              clusterImage, clearSel, loadConfigs, cfgLoading, runHint, cleanupHint, schedulerBusy,
              statusType, statusText, fmtTimeRel, fmtTimeAbs,
-             instanceRunHint, scrollToForm,
+             instanceRunHint, instanceDeleteHint, scrollToForm,
              instances, instLoading, busy, loadInstances, createInstance, runInstance,
              stopInstance, deleteInstance, openInstance, openSnapshot, openResults,
              runs, drawerOpen, onHistoryClick, cleanup };
