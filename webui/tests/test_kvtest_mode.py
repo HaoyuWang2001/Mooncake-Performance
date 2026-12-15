@@ -147,7 +147,7 @@ def test_kvtest_warmup_duration_and_no_warmup_override():
 
     inherited = bm.load_scenario_config(os.path.join(
         ROOT, "configs", "kvtest", "pipeline", "smoke",
-        "kvtest_smoke.json"))
+        "kvtest_rank_smoke.json"))
     assert inherited["warmup"]["duration"] == 5
 
 
@@ -579,7 +579,7 @@ def test_kvtest_loader_inherits_fragment():
     # the shipped smoke scenario sits under configs/kvtest/pipeline/ and must pick up
     # the category root defaults (scenario/protocol/duration/kvtest block)
     path = os.path.join(ROOT, "configs", "kvtest", "pipeline", "smoke",
-        "kvtest_smoke.json")
+        "kvtest_rank_smoke.json")
     if not os.path.isfile(path):        # tolerate trimmed checkouts
         import pytest
         pytest.skip("configs/kvtest/pipeline/smoke not present")
@@ -591,9 +591,9 @@ def test_kvtest_loader_inherits_fragment():
     assert merged["kvtest"]["notify_queue_max"] == 65536  # YuanRong baseline
     plan = bm.kvtest_plan(merged, node_count=4)
     assert plan["process_mode"] == "split"
-    assert len(plan["clients"]) == 4
-    assert len(plan["writers"]) == len(plan["readers"]) == 4
-    assert plan["notify_count"] == 1
+    assert len(plan["clients"]) == 8          # rank smoke: 2 pairs/node
+    assert len(plan["writers"]) == len(plan["readers"]) == 8
+    assert plan["notify_count"] == 10
 
 
 def test_webui_validate_and_inventory():
@@ -601,7 +601,7 @@ def test_webui_validate_and_inventory():
     # valid kvtest content passes the kvtest_plan shape validation
     smoke = json.load(open(os.path.join(
         ROOT, "configs", "kvtest", "pipeline", "smoke",
-        "kvtest_smoke.json"),
+        "kvtest_rank_smoke.json"),
         encoding="utf-8"))
     errs = cfg_router.validate_config_content(
         os.path.join(bm.CONFIGS_DIR, "kvtest", "pipeline", "smoke",

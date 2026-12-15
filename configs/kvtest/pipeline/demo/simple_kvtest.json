@@ -20,5 +20,6 @@
     "operation": "get_buffer",
     "num_threads": 4,
     "port_base": 9201
-  }
+  },
+  "duration": 30
 }

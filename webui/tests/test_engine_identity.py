@@ -93,7 +93,7 @@ def test_repo_configs_use_engine_scenario_layout():
 
 def test_cli_engine_must_agree_with_config_pin():
     path = os.path.join(ROOT, "configs", "kvtest", "pipeline",
-                        "smoke", "kvtest_smoke.json")
+                        "smoke", "kvtest_rank_smoke.json")
     if not os.path.isfile(path):
         pytest.skip("仓库未包含 kvtest smoke 配置")
     cfg = bm.load_scenario_config(path)

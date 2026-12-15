@@ -13,7 +13,7 @@ Python 请求路径），用于对照 Python client 的 pipeline（rank/recall�
 
 ```bash
 # k8s 通道
-python benchmark.py --k8s -f configs/kvtest/pipeline/smoke/kvtest_smoke.json
+python benchmark.py --k8s -f configs/kvtest/pipeline/smoke/kvtest_rank_smoke.json
 # ssh 通道
 python benchmark.py --ssh -f configs/kvtest/pipeline/demo/simple_kvtest.json
 # WebUI：配置树选 configs/kvtest/pipeline/ 下任一场景，launch mode = single
