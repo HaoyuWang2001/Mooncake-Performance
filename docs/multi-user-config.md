@@ -3,6 +3,11 @@
 目标：每个人保留自己的部署三件套、手调面板与场景配置，互相可引用但互不覆盖；
 框架（代码、schema、校验、脱敏模板）仍在本仓库，配置本体在 CodeHub 配置仓。
 
+> 命令写法：Linux/WSL 用 `./mc-config ...`；Windows 原生 Python 用
+> `python mc-config ...`（`py mc-config ...` 等价）。两种写法调用同一实现、参数
+> 完全一致；下文统一写 `./mc-config`。`./mc-config` 依赖 shebang，在 Windows
+> PowerShell/cmd 下不可用。
+
 ## 1. 三层职责
 
 | 层 | 位置 | 内容 | 生命周期 |

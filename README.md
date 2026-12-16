@@ -803,6 +803,10 @@ workspace/hub/users/<工号>/
 ./mc-config whoami
 ```
 
+Windows 原生环境（PowerShell / cmd）用 `python mc-config ...`（`py mc-config ...`
+等价）；`./mc-config` 依赖 shebang，仅 Linux/WSL（及 PATH 里有 `python3` 的 Git
+Bash）可用。
+
 - 场景继承：用户目录先继承框架同层 `_configs.json`，再叠用户链；`extends` 支持
   `./base.json` 与 `@工号/<路径>`，递归解析、环检测；
 - 实例快照同时冻结框架根与用户根（`MC_CONFIGS_INHERIT_ROOT` +

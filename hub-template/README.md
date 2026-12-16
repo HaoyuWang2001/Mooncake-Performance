@@ -35,6 +35,10 @@ README.md                    # 本文件（仓根只允许它）
 ./mc-config whoami
 ```
 
+Windows 原生环境（PowerShell / cmd）把 `./mc-config` 换成 `python mc-config`
+（或 `py mc-config`）；参数与 Linux/WSL 完全一致。`./mc-config` 的 shebang
+仅在 Linux/WSL（以及 PATH 里有 `python3` 的 Git Bash）生效。
+
 运行时：
 
 ```bash
