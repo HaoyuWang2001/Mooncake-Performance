@@ -25,28 +25,35 @@ def _csv(value):
     return [x.strip() for x in (value or "").split(",") if x.strip()]
 
 
-def _load_cfg(path, configs_root=None):
+def _load_cfg(path, configs_root=None, users_root=None):
     """A 层唯一入口的配置加载（与 webui/tests/conftest.py 的兼容桥同语义）。
 
     本脚本既被 WebUI 后端在预检时 import，也被 spawn 成独立子进程运行——
     两者都**没有** pytest 的 benchmark 兼容桥（L1b 已删除 re-export），
-    所以这里直接接 A 层实现；configs_root（实例快照继承根）经
-    MC_CONFIGS_INHERIT_ROOT 在调用时切换。
+    所以这里直接接 A 层实现；configs_root / users_root（实例快照双根继承根）
+    经 MC_CONFIGS_INHERIT_ROOT / MC_CONFIGS_USERS_ROOT 在调用时切换。
     """
-    if not configs_root:
+    if not configs_root and not users_root:
         return _a_workload._load(path)
-    old = os.environ.get("MC_CONFIGS_INHERIT_ROOT")
-    os.environ["MC_CONFIGS_INHERIT_ROOT"] = configs_root
+    old_inherit = os.environ.get("MC_CONFIGS_INHERIT_ROOT")
+    old_users = os.environ.get("MC_CONFIGS_USERS_ROOT")
+    if configs_root:
+        os.environ["MC_CONFIGS_INHERIT_ROOT"] = configs_root
+    if users_root:
+        os.environ["MC_CONFIGS_USERS_ROOT"] = users_root
     try:
         return _a_workload._load(path)
     finally:
-        if old is None:
-            os.environ.pop("MC_CONFIGS_INHERIT_ROOT", None)
-        else:
-            os.environ["MC_CONFIGS_INHERIT_ROOT"] = old
+        for key, old in (("MC_CONFIGS_INHERIT_ROOT", old_inherit),
+                         ("MC_CONFIGS_USERS_ROOT", old_users)):
+            if old is None:
+                os.environ.pop(key, None)
+            else:
+                os.environ[key] = old
 
 
-def partition_configs(config_dirs, config_files, configs_root=None):
+def partition_configs(config_dirs, config_files, configs_root=None,
+                      users_root=None):
     """Expand selectors, resolve inheritance, then split by effective work_mode."""
     paths = []
     for directory in config_dirs:
@@ -66,7 +73,8 @@ def partition_configs(config_dirs, config_files, configs_root=None):
         if full in seen:
             continue
         seen.add(full)
-        cfg = _load_cfg(path, configs_root)
+        cfg = (_load_cfg(path, configs_root, users_root) if users_root
+               else _load_cfg(path, configs_root))
         work_mode = cfg.get("work_mode", cfg.get("mode", ""))
         if work_mode not in groups:
             raise ValueError(

@@ -8680,6 +8680,18 @@
     "test_k8s_pod_ready_lines_fold_to_one_console_summary"
    ],
    "e2e": []
+  },
+  {
+   "id": "E-521",
+   "module": "webui",
+   "desc": "个人账户配置快照 rank_recall 启动预检双根（issue #46）：run_rank_recall.partition_configs/_load_cfg 接受 users_root 并临时设置/还原 MC_CONFIGS_INHERIT_ROOT+MC_CONFIGS_USERS_ROOT；runs._build_run_argv 接收 users_root 传入 partition_configs；api_instance_run 从快照 manifest 取 users_root 传给预检（与子进程 env 同根，修复 engine is required）；image_tag 覆盖兼容用户命名空间快照路径（_snapshot_flag_file，只改快照副本）",
+   "req": "",
+   "unit": [
+    "test_partition_configs_accepts_users_root",
+    "test_rank_recall_instance_run_precheck_uses_snapshot_users_root",
+    "test_apply_image_tag_user_snapshot_patches_snapshot_copy"
+   ],
+   "e2e": []
   }
  ]
 }

@@ -39,7 +39,7 @@ def _deploy_dir(deploy, user=None):
     return "configs/_k8s" if deploy == "k8s" else "configs/_ssh"
 
 
-def _build_run_argv(body, configs_root=None, user=None):
+def _build_run_argv(body, configs_root=None, user=None, users_root=None):
     sel = body.get("selector") or {}
     flags = body.get("flags") or {}
     if user is None:
@@ -89,9 +89,13 @@ def _build_run_argv(body, configs_root=None, user=None):
             if configs_root:
                 _root = (configs_root if os.path.isabs(configs_root)
                          else os.path.join(ROOT, configs_root))
+            _users_root = None
+            if users_root:
+                _users_root = (users_root if os.path.isabs(users_root)
+                               else os.path.join(ROOT, users_root))
             partition_configs([os.path.join(ROOT, d) for d in dirs],
                               [os.path.join(ROOT, f) for f in files],
-                              configs_root=_root)
+                              configs_root=_root, users_root=_users_root)
         except Exception as exc:
             raise ApiError(400, "invalid rank_recall selection: {}".format(exc))
         profile = flags.get("profile") or (deploy_dir + "/profile.json")

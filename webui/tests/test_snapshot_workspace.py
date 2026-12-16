@@ -201,3 +201,98 @@ def test_framework_only_override_disables_user_chain(ws, monkeypatch):
     # 活 hub 里的用户链不参与合并
     cfg = _workload._load(leaf)
     assert cfg.get("protocol") is None
+
+
+def _write_rank_recall_user_cfgs(home):
+    """用户命名空间的 rank/recall 配置：不钉 engine（靠框架链继承）。"""
+    for wm in ("rank", "recall"):
+        _write(os.path.join(home, "kvtest", "pipeline", "smoke", wm + ".json"),
+               {"scenario": "pipeline", "work_mode": wm})
+
+
+def _user_rank_recall_req(home):
+    return {
+        "selector": {"files": [
+            _ref(os.path.join(home, "kvtest", "pipeline", "smoke",
+                              "rank.json")),
+            _ref(os.path.join(home, "kvtest", "pipeline", "smoke",
+                              "recall.json"))]},
+        "flags": {
+            "deploy": "k8s", "launch_mode": "rank_recall",
+            "rank_cluster": _ref(home) + "/_k8s/cluster.json",
+            "rank_global": _ref(home) + "/_k8s/global.json",
+            "recall_cluster": _ref(home) + "/_k8s/cluster.json",
+            "recall_global": _ref(home) + "/_k8s/global.json",
+            "profile": _ref(home) + "/_k8s/profile.json"},
+        "user": "u1",
+    }
+
+
+def test_partition_configs_accepts_users_root(ws):
+    """partition_configs 带 users_root 时用户命名空间继承生效（框架链供
+    engine 钉死）；调用后 env 还原不残留。"""
+    _base, home = ws
+    _write_rank_recall_user_cfgs(home)
+    from scripts.run_rank_recall import partition_configs
+    files = [os.path.join(home, "kvtest", "pipeline", "smoke", wm + ".json")
+             for wm in ("rank", "recall")]
+    groups = partition_configs(
+        [], files, configs_root=os.path.join(WEB_ROOT, "configs"),
+        users_root=core_paths.hub_users_dir())
+    assert groups == {"rank": [files[0]], "recall": [files[1]]}
+    assert "MC_CONFIGS_INHERIT_ROOT" not in os.environ
+    assert "MC_CONFIGS_USERS_ROOT" not in os.environ
+
+
+def test_rank_recall_instance_run_precheck_uses_snapshot_users_root(ws,
+                                                                    monkeypatch):
+    """个人账户配置快照 + rank_recall：运行预检必须同时传框架根与用户根，
+    否则用户配置找不到框架 _configs.json 的 engine 钉死 → engine is required。"""
+    _base, home = ws
+    _write_rank_recall_user_cfgs(home)
+    req = _user_rank_recall_req(home)
+    iid = instances.new_id()
+    snap = inst_snapshot.build(iid, "ws-rr", req)
+    created = instances.create(req, "ws-rr", iid=iid, snapshot=snap)
+    captured = {}
+
+    class _FakeRun(object):
+        def to_dict(self):
+            return {"id": "rRR", "status": "running"}
+
+    class _FakeMgr(object):
+        active = {}
+        scheduler = None
+
+        def start_benchmark(self, argv, meta=None, identities=None,
+                            env_extra=None):
+            captured.update(argv=argv, env=env_extra)
+            return _FakeRun()
+
+    monkeypatch.setattr(ir.runmgr, "MGR", _FakeMgr())
+    ir.api_instance_run(None, {}, created["id"])
+    assert captured["env"]["MC_CONFIGS_USERS_ROOT"].endswith(
+        "/files/{}/hub/users".format(WS_NAME))
+    assert any("rank.json" in a for a in captured["argv"])
+    assert any("recall.json" in a for a in captured["argv"])
+
+
+def test_apply_image_tag_user_snapshot_patches_snapshot_copy(ws):
+    """个人账户配置快照的 cluster（workspace/hub/users/<工号>/_k8s/...）也要
+    被 image_tag 覆盖命中，且只改快照副本、不动活文件。"""
+    _base, home = ws
+    _write(os.path.join(home, "_k8s", "cluster.json"),
+           {"k8s": {"image": "mooncake-runtime-x:oldtag"}})
+    _write_rank_recall_user_cfgs(home)
+    req = _user_rank_recall_req(home)
+    iid = instances.new_id()
+    snap = inst_snapshot.build(iid, "ws-tag", req)
+    ir._apply_image_tag_override(snap, req, "fresh")
+    snap_cluster = os.path.join(
+        str(inst_snapshot.INSTANCES_DIR), iid, "files",
+        _ref(os.path.join(home, "_k8s", "cluster.json")))
+    out = json.load(open(snap_cluster, encoding="utf-8"))
+    assert out["k8s"]["image"] == "mooncake-runtime-x:fresh"
+    live = json.load(open(os.path.join(home, "_k8s", "cluster.json"),
+                          encoding="utf-8"))
+    assert live["k8s"]["image"] == "mooncake-runtime-x:oldtag"
