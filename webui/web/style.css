@@ -145,8 +145,35 @@ html, body, #app {
 .badge-dot.ok { background: var(--el-color-success); }
 .badge-dot.err { background: var(--el-color-danger); }
 
-.menu { border-right: none; flex: 1; overflow-y: auto; }
-/* 侧边栏徽标：全局可见的 API 操作观察点（实例数/运行中、调度状态） */
+/* 配置用户选择器（侧边栏）：与菜单分区，始终可见 */
+.ws-picker {
+  padding: var(--mc-space-3) var(--mc-space-3) var(--mc-space-2);
+  border-bottom: 1px solid var(--el-border-color-lighter);
+  display: flex; flex-direction: column; gap: var(--mc-space-2);
+}
+.ws-picker-label {
+  display: flex; align-items: center; gap: var(--mc-space-1);
+  font-size: 12px; color: var(--el-text-color-secondary);
+}
+.ws-picker-hint {
+  display: inline-flex; align-items: center; justify-content: center;
+  width: 14px; height: 14px; border-radius: 50%;
+  border: 1px solid var(--el-border-color); cursor: help;
+  font-size: 11px; line-height: 1;
+}
+.ws-picker-row { display: flex; align-items: center; gap: var(--mc-space-2); }
+.ws-select { flex: 1; min-width: 0; }
+.ws-manage { flex: none; padding: 5px 7px; }
+.ws-dlg { display: flex; flex-direction: column; gap: var(--mc-space-3); }
+.ws-form { margin-top: var(--mc-space-1); }
+.ws-actions { display: flex; align-items: center; flex-wrap: wrap; gap: var(--mc-space-2); }
+.ws-output {
+  max-height: 180px; overflow-y: auto;
+  background: var(--el-fill-color-light); border-radius: var(--mc-radius);
+  padding: var(--mc-space-2) var(--mc-space-3); font-size: 12px;
+  white-space: pre-wrap; word-break: break-all;
+}
+.menu { border-right: none; flex: 1; overflow-y: auto; }/* 侧边栏徽标：全局可见的 API 操作观察点（实例数/运行中、调度状态） */
 .menu-badge {
   margin-left: auto; padding: 0 var(--mc-space-2);
   font-size: 12px; line-height: 18px; border-radius: 9px;

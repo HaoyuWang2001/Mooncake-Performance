@@ -285,9 +285,13 @@ const NodesView = {
              "&global=" + encodeURIComponent(globalPath.value);
     }
 
+    function _nodesWsQuery() {
+      return "?user=" + encodeURIComponent(store.wsUser || "local");
+    }
+
     async function loadConfigs() {
       try {
-        const cfg = await api("GET", "/api/configs");
+        const cfg = await api("GET", "/api/configs" + _nodesWsQuery());
         const cs = (cfg.cluster_candidates || []).filter(_sshCandidate);
         const gs = (cfg.global_candidates || []).filter(_sshCandidate);
         clusterCandidates.value = cs;
@@ -443,6 +447,15 @@ const NodesView = {
     Vue.onActivated(() => {
       if (!clusterCandidates.value.length) loadConfigs();
       else loadNodes();
+    });
+
+    /* 切换配置用户：cluster/global 候选与所选路径都按新用户重置。 */
+    Vue.watch(() => store.wsUser, () => {
+      clusterPath.value = "";
+      globalPath.value = "";
+      clusterCandidates.value = [];
+      globalCandidates.value = [];
+      loadConfigs();
     });
 
     /* ---- 集群 mooncake 套件（跨命名空间，controller kubectl） ---- */

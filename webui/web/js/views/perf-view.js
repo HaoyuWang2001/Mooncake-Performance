@@ -17,6 +17,11 @@ function _perfModeCandidates(list, mode) {
   });
 }
 
+/* 当前配置用户（local | 工号）：/api/configs 排他视图参数。 */
+function _perfWsQuery() {
+  return "?user=" + encodeURIComponent(store.wsUser || "local");
+}
+
 /* 默认只选精确同名配置（如 cluster.json）；变体（cluster.2node.json）
    仍保留在候选里，但不自动选中。没有同名文件则返回 ""。 */
 function _perfPickDefault(list, fileName) {
@@ -743,7 +748,7 @@ const PerfView = {
       _cfgLoad = (async () => {
         try {
           const checked = _perfCheckedPaths(treeRoots.value);
-          const cfg = await api("GET", "/api/configs");
+          const cfg = await api("GET", "/api/configs" + _perfWsQuery());
           candidates.value = {
             cluster: cfg.cluster_candidates,
             global: cfg.global_candidates,
@@ -784,6 +789,21 @@ const PerfView = {
       Object.keys(paramDocs).forEach(k => { delete paramDocs[k]; });
       loadConfigs();
     }
+
+    /* 切换配置用户：清空上一用户的候选/勾选，重新按新用户加载并重填默认值。 */
+    Vue.watch(() => store.wsUser, () => {
+      _cfgLoad = null;
+      Object.keys(paramDocs).forEach(k => { delete paramDocs[k]; });
+      treeRoots.value = [];
+      candidates.value = { cluster: [], global: [], profile: [] };
+      flags.cluster = ""; flags.global = ""; flags.profile = "";
+      flags.rankCluster = ""; flags.rankGlobal = "";
+      flags.recallCluster = ""; flags.recallGlobal = "";
+      clusterImage.value = "";
+      _selRestored = true;      // 不把上一用户的存档勾选套到新用户
+      servedDefaults = false;
+      loadConfigs().then(loadClusterImage);
+    });
 
     function clearSel() {
       const walk = (n) => { n.checked = false; (n.children || []).forEach(walk); };
@@ -890,6 +910,7 @@ const PerfView = {
           name: name,
           selector: { dirs: acc.dirs, files: acc.files },
           flags: _instFlags(),
+          user: store.wsUser || "local",
         });
         ElementPlus.ElMessage.success("实例已创建");
         await loadInstances();
@@ -998,6 +1019,7 @@ const PerfView = {
       warnings.value = [];
       try {
         const r = await api("POST", "/api/cleanup", {
+          user: store.wsUser || "local",
           flags: { deploy: mode.value, cluster: flags.cluster,
                    global: flags.global },
         });

@@ -813,6 +813,9 @@ Bash）可用。
   `MC_CONFIGS_USERS_ROOT`），运行期不读活 hub；
 - CodeHub 服务端 `pre-receive` 只做结构兜底（只放行 `users/<单段工号>/`、JSON
   可解析、禁符号链接/超大文件），推送者身份不可知，“只写自己”由 `mc-config push` 保证。
+- WebUI 侧边栏「配置用户」可在 `local`（框架配置）与各工号之间切换；用户管理
+  对话框支持网页内初始化（工号 + CodeHub URL）与一键同步/推送。选其他用户时
+  配置维护只读（后端 `users/<别人>/` 返回 403）。
 
 完整说明（三层职责、状态机、建仓步骤、报错语义）见
 [docs/multi-user-config.md](docs/multi-user-config.md)。

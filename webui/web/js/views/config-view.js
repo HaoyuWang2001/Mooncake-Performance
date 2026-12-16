@@ -39,8 +39,10 @@ const ConfigView = {
   <div class="page">
     <div class="mc-page-head">
       <div>
-        <h1 class="title">配置维护</h1>
-        <p class="desc">编辑 cluster/global/profile 与测试场景配置；打开运行配置即可看到各级 _configs.json 继承链与合并后的生效配置，每级 _configs.json 需点「编辑」才进入修改。</p>
+        <h1 class="title">配置维护
+          <el-tag v-if="readOnly" size="small" type="warning" class="ml-2">只读</el-tag>
+        </h1>
+        <p class="desc">编辑 cluster/global/profile 与测试场景配置；打开运行配置即可看到各级 _configs.json 继承链与合并后的生效配置，每级 _configs.json 需点「编辑」才进入修改。<template v-if="readOnly">当前查看的是其他用户的配置，仅可浏览。</template></p>
       </div>
     </div>
     <el-row :gutter="14">
@@ -48,7 +50,7 @@ const ConfigView = {
         <el-card shadow="never">
           <template #header><b>通用配置</b>
             <span class="card-hint">configs/_ssh、_k8s 及根目录</span></template>
-          <div class="newcfg-row">
+          <div v-if="!readOnly" class="newcfg-row">
             <el-input v-model="newCfgName" placeholder="新文件名，如 cluster.3nodes.json"
                       size="small" style="width: 220px"></el-input>
             <el-select v-model="newCfgSource" size="small" style="width: 230px" filterable
@@ -57,7 +59,7 @@ const ConfigView = {
             </el-select>
             <el-button size="small" type="primary" plain @click="newConfig">新建</el-button>
           </div>
-          <div class="newcfg-hint">
+          <div v-if="!readOnly" class="newcfg-hint">
             命名前缀约定：<code>cluster*</code> 进运行框 cluster 下拉，<code>global*</code>/<code>profile*</code> 同理
           </div>
           <div v-for="p in general" :key="p" class="leaf general-item" @click="openFile(p)">
@@ -114,15 +116,11 @@ const ConfigView = {
                 <el-button size="small" text @click="toggleLevel(lv)">
                   {{ openLevels[lv.path] ? '收起' : '展开' }}
                 </el-button>
-                <el-tooltip :disabled="!dirty" placement="top"
-                            content="先保存或取消当前修改，再切换编辑目标">
-                  <span>
-                    <el-button size="small" link type="primary" :disabled="dirty"
-                               @click="editChainLevel(lv)">
-                      {{ lv.exists ? '编辑' : '新建' }}
-                    </el-button>
-                  </span>
-                </el-tooltip>
+                <el-button v-if="!readOnly" size="small" link type="primary"
+                           title="先保存或取消当前修改，再切换编辑目标"
+                           :disabled="dirty" @click="editChainLevel(lv)">
+                  {{ lv.exists ? '编辑' : '新建' }}
+                </el-button>
               </template>
             </div>
             <div v-if="lv.kind !== 'self' && openLevels[lv.path]">
@@ -145,16 +143,19 @@ const ConfigView = {
           </div>
         </div>
         <div class="cfg-editor-pane">
-          <el-input type="textarea" :rows="22" v-model="editContent" class="editor" ref="editInput"></el-input>
+          <el-input type="textarea" :rows="22" v-model="editContent" class="editor"
+                    ref="editInput" :readonly="readOnly"></el-input>
           <el-alert v-if="editMsg.text" :type="editMsg.ok ? 'success' : 'error'"
                     :title="editMsg.text" :closable="false" show-icon class="mt-2" />
         </div>
       </div>
       <template #footer>
-        <el-button size="small" @click="askClose">取消</el-button>
-        <el-button size="small" :disabled="!editPath" @click="validate">校验</el-button>
-        <el-button size="small" type="primary" :disabled="!dirty" :loading="saving"
-                   @click="save">保存</el-button>
+        <el-button size="small" @click="askClose">{{ readOnly ? '关闭' : '取消' }}</el-button>
+        <template v-if="!readOnly">
+          <el-button size="small" :disabled="!editPath" @click="validate">校验</el-button>
+          <el-button size="small" type="primary" :disabled="!dirty" :loading="saving"
+                     @click="save">保存</el-button>
+        </template>
       </template>
     </el-dialog>
   </div>
@@ -162,6 +163,7 @@ const ConfigView = {
   setup() {
     const treeRoots = Vue.ref([]);
     const general = Vue.ref([]);
+    const readOnly = Vue.ref(false);
 
     // 新建配置：默认基于 cluster.example.json 模板；候选 = 三个模板 + 现有通用配置
     const newCfgName = Vue.ref("");
@@ -211,7 +213,7 @@ const ConfigView = {
 
     // 显式入口：只有点该级「编辑/新建」才进入 _configs.json 修改
     function editChainLevel(lv) {
-      if (lv.kind === "self") return;
+      if (readOnly.value || lv.kind === "self") return;
       if (dirty.value) {
         ElementPlus.ElMessage.warning(
           "当前有未保存的修改：先保存或取消后再切换编辑目标");
@@ -234,6 +236,10 @@ const ConfigView = {
       await openFile(chainRoot.value);
     }
 
+    function _cfgWsQuery() {
+      return "?user=" + encodeURIComponent(store.wsUser || "local");
+    }
+
     function toNode(treeNode) {
       const children = [
         ...treeNode.dirs.map(toNode),
@@ -248,8 +254,9 @@ const ConfigView = {
 
     async function loadAll() {
       try {
-        const cfg = await api("GET", "/api/configs");
+        const cfg = await api("GET", "/api/configs" + _cfgWsQuery());
         store.cfgTree = cfg;
+        readOnly.value = cfg.view ? !cfg.view.writable : false;
         general.value = cfg.general;
         newCfgSources.value = ["configs/_ssh/cluster.example.json",
                                "configs/_ssh/global.example.json",
@@ -308,6 +315,7 @@ const ConfigView = {
     // 新建配置：拉取复制源内容，以新文件名打开未保存的编辑会话；
     // 保存走现有 PUT /api/config（校验后原子写回，不备份）
     async function newConfig() {
+      if (readOnly.value) return;
       const name = newCfgName.value.trim();
       if (!name.endsWith(".json")) {
         ElementPlus.ElMessage.warning("新文件名必须以 .json 结尾");
@@ -344,6 +352,7 @@ const ConfigView = {
     }
 
     async function save() {
+      if (readOnly.value) return;
       saving.value = true;
       try {
         const savedPath = editPath.value;
@@ -383,12 +392,17 @@ const ConfigView = {
       }
     }
     Vue.provide("openConfigFile", openFile);
+    Vue.watch(() => store.wsUser, () => {
+      if (dirty.value) { dlgOpen.value = false; }   // 切用户：放弃上一用户的草稿
+      chainRoot.value = "";
+      loadAll();
+    });
     Vue.onMounted(() => { loadAll(); window.addEventListener("keydown", onEditorKey); });
     // 每次切入页签都重新拉取：手动创建/修改的配置文件切回即自动可见
     Vue.onActivated(loadAll);
     Vue.onUnmounted(() => window.removeEventListener("keydown", onEditorKey));
 
-    return { treeRoots, general, openFile, newCfgName, newCfgSource, newCfgSources,
+    return { treeRoots, general, readOnly, openFile, newCfgName, newCfgSource, newCfgSources,
              newConfig, dlgOpen, editInput, editPath, editContent, editMsg, saving, dirty,
              isNew, askClose, validate, save, loadAll,
              chain, chainRoot, openLevels, effOpen, editingFragment,

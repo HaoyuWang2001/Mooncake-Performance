@@ -43,6 +43,18 @@ function loadInitialView() {
   return "perf";
 }
 
+/* 配置用户选择（local | 工号）：WebUI 的配置视图上下文，与机器绑定的
+   workspace 工号解耦。空串 = 尚未决定（拿到 /api/workspace/status 后按
+   绑定工号或 local 落地）。 */
+const WS_USER_KEY = "mcweb-ws-user";
+function _loadWsUser() {
+  try { return localStorage.getItem(WS_USER_KEY) || ""; }
+  catch (e) { return ""; }
+}
+function _saveWsUser(v) {
+  try { localStorage.setItem(WS_USER_KEY, v); } catch (e) { /* ignore */ }
+}
+
 function _loadInstanceTabs() {
   try {
     const raw = sessionStorage.getItem("mcweb-instance-tabs");
@@ -61,6 +73,8 @@ const store = reactive({
   instancesOpen: _loadInstanceTabs(),   // 实例详情页已打开的实例（浏览器式页签）
   instancesTarget: null,        // 当前激活的实例详情
   cfgTree: null,                // /api/configs 缓存（config 视图刷新）
+  wsUser: _loadWsUser(),        // 当前查看的配置用户：local | <工号> | ""
+  wsStatus: { bound: null, users: [], hub: null },  // /api/workspace/status
 });
 
 watch(() => store.instancesOpen, v => {
@@ -205,6 +219,28 @@ const App = {
         <span class="brand-mark" aria-hidden="true"></span>
         <span class="brand-text">Mooncake<span>Performance</span></span>
       </div>
+      <div class="ws-picker">
+        <div class="ws-picker-label">
+          配置用户
+          <el-tooltip content="local = 框架配置；工号 = 该用户的 CodeHub 配置套件" placement="right">
+            <span class="ws-picker-hint">?</span>
+          </el-tooltip>
+        </div>
+        <div class="ws-picker-row">
+          <el-select v-model="wsSelected" size="small" class="ws-select"
+                     :disabled="!wsReady" placeholder="选择用户">
+            <el-option label="local（框架配置）" value="local"></el-option>
+            <el-option v-for="u in wsUsers" :key="u" :value="u"
+                       :label="u + (u === wsBound ? '（我）' : '')"></el-option>
+          </el-select>
+          <el-tooltip content="用户管理：初始化 / 同步 / 推送" placement="right">
+            <el-button size="small" class="ws-manage" aria-label="用户管理"
+                       @click="openWsDialog">
+              <el-icon><component is="User"/></el-icon>
+            </el-button>
+          </el-tooltip>
+        </div>
+      </div>
       <el-menu :default-active="store.view" class="menu" @select="go">
         <el-menu-item index="perf">
           <el-icon><component is="Monitor"/></el-icon><span>性能测试</span>
@@ -245,6 +281,75 @@ const App = {
         <component :is="viewComp"/>
       </keep-alive>
     </el-main>
+
+    <el-dialog v-model="wsDlg" title="用户管理（workspace / CodeHub）" width="640px"
+               :close-on-click-modal="false">
+      <div class="ws-dlg">
+        <el-descriptions :column="2" border size="small">
+          <el-descriptions-item label="绑定工号">
+            <el-tag v-if="wsBound" size="small" type="success">{{ wsBound }}</el-tag>
+            <span v-else class="mc-muted">未初始化（当前只能用 local）</span>
+          </el-descriptions-item>
+          <el-descriptions-item label="工作区">
+            <span class="mc-mono">{{ wsHub.path || '-' }}</span>
+          </el-descriptions-item>
+          <el-descriptions-item label="origin" :span="2">
+            <span class="mc-mono">{{ wsHub.origin || '（未配置）' }}</span>
+          </el-descriptions-item>
+          <el-descriptions-item label="分支">{{ wsHub.branch || '-' }}</el-descriptions-item>
+          <el-descriptions-item label="ahead / behind">
+            {{ wsHub.is_repo ? (wsHub.ahead + ' / ' + wsHub.behind) : '-' }}
+          </el-descriptions-item>
+          <el-descriptions-item label="工作区状态">
+            <el-tag v-if="wsHub.is_repo" size="small"
+                    :type="wsHub.dirty ? 'warning' : 'success'">
+              {{ wsHub.dirty ? '有未提交改动' : 'clean' }}
+            </el-tag>
+            <span v-else class="mc-muted">不是 git 仓库</span>
+          </el-descriptions-item>
+        </el-descriptions>
+
+        <template v-if="!wsBound">
+          <el-alert type="info" :closable="false" show-icon
+                    title="初始化会绑定工号、clone/初始化 CodeHub 仓并生成个人配置骨架（等价 mc-config init）。"></el-alert>
+          <el-form label-width="110px" size="small" class="ws-form">
+            <el-form-item label="工号" required>
+              <el-input v-model="wsForm.user" placeholder="如 w00921547"
+                        @keyup.enter="wsInit"></el-input>
+            </el-form-item>
+            <el-form-item label="CodeHub URL">
+              <el-input v-model="wsForm.remote"
+                        placeholder="留空 = 本地 git init（之后可再绑定远端）"></el-input>
+            </el-form-item>
+            <el-form-item>
+              <el-button type="primary" :loading="wsBusy === 'init'" @click="wsInit">
+                开始初始化
+              </el-button>
+            </el-form-item>
+          </el-form>
+        </template>
+        <template v-else>
+          <div class="ws-actions">
+            <el-button :loading="wsBusy === 'sync'" @click="wsSync">
+              <el-icon><component is="Download"/></el-icon> 一键同步
+            </el-button>
+            <el-button type="primary" :loading="wsBusy === 'push'" @click="wsPush">
+              <el-icon><component is="Upload"/></el-icon> 一键推送
+            </el-button>
+            <span class="mc-muted">推送只提交 users/{{ wsBound }}/，提交信息用缺省格式</span>
+          </div>
+        </template>
+
+        <el-alert v-if="wsError" type="error" :title="wsError" :closable="false"
+                  show-icon class="mt-2"></el-alert>
+        <div v-if="wsOutput.length" class="ws-output">
+          <div v-for="(ln, i) in wsOutput" :key="i" class="mc-mono">{{ ln }}</div>
+        </div>
+      </div>
+      <template #footer>
+        <el-button size="small" @click="wsDlg = false">关闭窗口</el-button>
+      </template>
+    </el-dialog>
   </el-container>`,
   setup() {
     const VIEWS = { perf: "perf-view", instances: "instance-view",
@@ -263,6 +368,74 @@ const App = {
       try { Object.assign(store.status, await api("GET", "/api/status")); }
       catch (e) { /* server down */ }
     }
+
+    /* ---- 配置用户选择器（local / 工号） ---- */
+    const wsUsers = computed(() => store.wsStatus.users || []);
+    const wsBound = computed(() => store.wsStatus.bound || "");
+    const wsReady = computed(() =>
+      !!store.wsStatus.bound || (store.wsStatus.users || []).length > 0);
+    const wsSelected = computed({
+      get: () => store.wsUser || "local",
+      set: (v) => { store.wsUser = v; _saveWsUser(v); },
+    });
+    async function refreshWsStatus() {
+      try {
+        const st = await api("GET", "/api/workspace/status");
+        store.wsStatus = st;
+        const opts = ["local", ...(st.users || [])];
+        if (!store.wsUser || !opts.includes(store.wsUser)) {
+          // 首次进入：有绑定工号就以自己为默认；否则 local
+          const pick = st.bound || "local";
+          store.wsUser = pick; _saveWsUser(pick);
+        }
+      } catch (e) { /* server down：保持 local */ }
+    }
+
+    /* ---- 用户管理对话框：初始化 / 一键同步 / 一键推送 ---- */
+    const wsDlg = Vue.ref(false);
+    const wsForm = reactive({ user: "", remote: "" });
+    const wsBusy = Vue.ref("");
+    const wsOutput = Vue.ref([]);
+    const wsError = Vue.ref("");
+    function openWsDialog() {
+      wsForm.user = wsBound.value || "";
+      wsForm.remote = "";
+      wsOutput.value = [];
+      wsError.value = "";
+      wsDlg.value = true;
+      refreshWsStatus();
+    }
+    async function _wsCall(kind, url, body) {
+      wsBusy.value = kind;
+      wsError.value = "";
+      wsOutput.value = [];
+      try {
+        const r = await api("POST", url, body || {});
+        wsOutput.value = r.output || [];
+        if (kind === "init" && r.user) {
+          await refreshWsStatus();
+          // 初始化成功 -> 自动切到新工号（需求 7）
+          store.wsUser = r.user; _saveWsUser(r.user);
+          ElementPlus.ElMessage.success("已初始化并切换到 " + r.user);
+        } else {
+          await refreshWsStatus();
+          ElementPlus.ElMessage.success(
+            kind === "sync" ? "同步完成" : "推送完成");
+        }
+      } catch (e) {
+        wsError.value = e.message;
+      } finally {
+        wsBusy.value = "";
+      }
+    }
+    function wsInit() {
+      const user = (wsForm.user || "").trim();
+      if (!user) { ElementPlus.ElMessage.warning("先填工号"); return; }
+      _wsCall("init", "/api/workspace/init",
+              { user, remote: (wsForm.remote || "").trim() || null });
+    }
+    function wsSync() { _wsCall("sync", "/api/workspace/sync"); }
+    function wsPush() { _wsCall("push", "/api/workspace/push", {}); }
 
     /* 实例/运行状态全局轮询（与 status 同拍，runs 每 3 拍 ~9s 一次）：
        任意页签都能实时反映 agent 经 API 创建实例 / 启动 / 停止 / 结束。 */
@@ -286,11 +459,18 @@ const App = {
     const schedBadgeClass = computed(() =>
       (schedState.value === "executing" || schedState.value === "stopping") ? "warn" : "on");
 
-    onMounted(() => { tick(); timer = setInterval(tick, 3000); });
+    onMounted(() => {
+      refreshWsStatus();
+      tick();
+      timer = setInterval(tick, 3000);
+    });
     onUnmounted(() => clearInterval(timer));
 
     return { store, theme, toggleDark, go, viewComp,
-             instTotal, instRunning, schedState, schedBadgeClass, schedulerText };
+             instTotal, instRunning, schedState, schedBadgeClass, schedulerText,
+             wsUsers, wsBound, wsReady, wsSelected, wsDlg, wsForm, wsBusy,
+             wsOutput, wsError, openWsDialog, wsInit, wsSync, wsPush,
+             wsHub: computed(() => store.wsStatus.hub || {}) };
   },
 };
 

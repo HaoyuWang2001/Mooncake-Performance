@@ -127,3 +127,39 @@ webui/data/instances/<iid>/files/workspace/hub/users/...    # 用户根
 
 缺文件、无 origin、脏工作区、非快进、越界引用、非法工号、路径/身份不一致，
 全部硬报错并给出下一步；不存在“猜一个默认值继续跑”的静默回退。
+
+## 10. WebUI 用户管理
+
+WebUI 的配置视图不再只看当前机器绑定的工号，而是按「配置用户」选择：
+
+- **local**：只显示框架 `configs/` 套件；未初始化 workspace 时这是唯一选项（默认）。
+- **<工号>**：只显示 `workspace/hub/users/<工号>/` 下的部署三件套与场景配置；
+  自己和其他用户一视同仁（local 配置同时隐藏）。
+- 初始化（`workspace/.user` 存在）后默认选自己；`local` 仍保留，显式选择即用框架
+  三件套创建实例。
+
+侧边栏「配置用户」下拉即切换视图；旁边的用户管理按钮：
+
+| 状态 | 可执行操作 |
+| --- | --- |
+| 未初始化 | 填工号 + CodeHub URL（留空 = 本地 `git init`）→ 开始初始化；成功后自动切到该工号 |
+| 已初始化 | 一键同步（`pull --ff-only`）/ 一键推送（只提交 `users/<工号>/`，缺省提交信息） |
+
+配置维护页跟随所选用户：
+
+- 选自己（或 local）：可正常新建/编辑/保存；
+- 选其他用户：整页只读（隐藏新建/保存/校验，后端对 `users/<别人>/` 返回 403）。
+
+实例创建请求带 `user` 字段（`local` 或工号），决定缺省部署三件套目录；实例快照
+仍按双根冻结（框架根 + 用户根），运行期不读活 hub。性能测试页与集群节点页的
+cluster/global/profile 候选同样只来自所选用户。
+
+对应 API：
+
+```
+GET  /api/workspace/status
+POST /api/workspace/init    {user, remote?}
+POST /api/workspace/sync
+POST /api/workspace/push
+GET  /api/configs?user=local|<工号>
+```
