@@ -207,6 +207,47 @@ def test_kvtest_health_gate_logs_launched_and_healthy(monkeypatch):
         "[kvtest] health gate: 1/1 instances healthy (")
 
 
+def test_kvtest_health_gate_logs_progress_every_10s(monkeypatch):
+    """健康门等待期间每 10s 打一行进度（已就绪/总数 + 耗时），对齐 legacy。"""
+    logs = []
+    monkeypatch.setattr(fixtures.engine_module, "log",
+                        lambda msg: logs.append(msg))
+
+    class _Clock:
+        t = 100.0
+
+    clock = _Clock()
+
+    class _FakeTime:
+        @staticmethod
+        def time():
+            return clock.t
+
+        @staticmethod
+        def sleep(s):
+            clock.t += s
+
+    monkeypatch.setattr(fixtures.engine_module, "time", _FakeTime)
+    entries = [
+        {"iid": 0, "node": "n1", "port": 9301},
+        {"iid": 1, "node": "n2", "port": 9301},
+    ]
+
+    class _Deploy:
+        def http(self, ctx, worker, port, path, method="GET"):
+            return worker == "n1" and clock.t >= 115.0
+
+    with pytest.raises(fixtures.engine_module.InstanceGateError):
+        fixtures.engine_module._health_gate(
+            fixtures.make_ctx(), _Deploy(), entries, 45)
+    assert logs[0] == ("[kvtest] launched 2 instances, waiting health gate "
+                       "(timeout 45s)")
+    assert "[kvtest] 实例正在就绪: 0/2 (10s)" in logs
+    assert "[kvtest] 实例正在就绪: 1/2 (20s)" in logs
+    assert "[kvtest] 实例正在就绪: 1/2 (30s)" in logs
+    assert "[kvtest] 实例正在就绪: 1/2 (40s)" in logs
+
+
 def test_kvtest_stop_logs_stop_and_exit_lines(monkeypatch):
     logs = []
     monkeypatch.setattr(fixtures.engine_module, "log",

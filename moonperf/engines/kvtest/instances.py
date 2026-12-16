@@ -7,7 +7,7 @@
 import base64
 import json
 
-from utils import log, parse_size_bytes
+from utils import log, log_detail, parse_size_bytes
 
 from moonperf.engines.kvtest import config as kvtest_config
 from moonperf.execution import capacity as capacity_mod
@@ -270,7 +270,7 @@ def prepare_instances(ctx, plan, binder):
                 "parallel_ready_role"))
         proc["payload"] = base64.b64encode(
             json.dumps(inst_cfg).encode("utf-8")).decode("ascii")
-        log("[kvtest] i{} {} on {}: qps={} numa={} out={}".format(
+        log_detail("[kvtest] i{} {} on {}: qps={} numa={} out={}".format(
             iid, role, proc.get("node"), proc["_qps"], numa_node,
             proc["_out_dir"]))
         prepared[(role, iid)] = {k: v for k, v in proc.items()
@@ -363,7 +363,7 @@ def _prepare_basic_instances(ctx, plan, binder):
             kvtest_config.build_basic_instance_config(
                 cfg, globals_cfg, proc, plan_role, ds, key_start, key_end,
                 count, targets)).encode("utf-8")).decode("ascii")
-        log("[kvtest] i{} client on {}: keys=[{},{}) out={}".format(
+        log_detail("[kvtest] i{} client on {}: keys=[{},{}) out={}".format(
             iid, proc.get("node"), key_start, key_end, proc["_out_dir"]))
         prepared[iid] = {k: v for k, v in proc.items()
                          if k.startswith("_") or k in (

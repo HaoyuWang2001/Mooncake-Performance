@@ -109,6 +109,7 @@ def _settle_on_stop(ctx, failed):
             failed.append(name)
             log("[FAIL] scenario {}: {}".format(name, err))
     # 【接缝】在途 workload 的拉日志 + 早报表：随 C 运行层设计落定
+    log_phase("运行收尾")
     lifecycle.cleanup_on_stop(ctx)
     lifecycle.unregister_cleanup()
 

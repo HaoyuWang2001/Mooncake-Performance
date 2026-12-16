@@ -2,6 +2,8 @@
 
 P2/P3 会把这里委托的函数逐步内移；本阶段先建立端口与唯一分派点。
 """
+from utils import flush_agg
+
 from ..base import Deployment, DeploymentError
 
 
@@ -74,6 +76,8 @@ def _bind_split_pods(cluster, plan, run_label, specs, dry_run, workers):
         writer["port"] = writer_port
         reader["port"] = reader_port
         workers.register_pod(cluster, pod, "client", run_label, dry_run)
+    flush_agg("k8s.pods", "[k8s] pods ready: {}/{} (role=client)".format(
+        len(pods), len(pods)))
     by_pair = {index: pod for index, pod in enumerate(pods)}
     for proc in processes:
         pair = proc.get("pair_index")
@@ -124,6 +128,8 @@ def _bind_worker_pods(cluster, plan, ts, cfg_name, specs, dry_run):
         for entry, pod in zip(entries, pods):
             entry["node"] = pod
             workers.register_pod(cluster, pod, role, run_label, dry_run)
+        flush_agg("k8s.pods", "[k8s] pods ready: {}/{} (role={})".format(
+            len(pods), len(pods), role))
     plan["workers"] = sorted(
         {p.get("node") for p in processes if p.get("node")})
 
