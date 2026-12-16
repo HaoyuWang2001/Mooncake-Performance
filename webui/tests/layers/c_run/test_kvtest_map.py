@@ -78,6 +78,24 @@ def test_kvtest_partial_dry_run_noop():
     assert map_mod._kvtest_partial(_ctx(dry_run=True), PLAN, [ENTRY]) is None
 
 
+def test_kvtest_trace_uses_flat_log_file_for_glog_dir():
+    """glog 目录由 wrapper 紧贴真实 LOG_FILE 命名（run_kvtest.sh）；
+    场景层把 log 覆盖为扁平名（_instance_log）后，trace 收集必须从
+    entry["log"] 推导，不能再用实例目录 log_base 拼路径（找不到时静默空）。"""
+    flat_log = ("/r/logs/kvtest_rank_smoke.benchmark_c1_t12_8MB."
+                "reader_mc-pod-a_rNone_p9201.log")
+    glog_dir = flat_log[:-len(".log")] + ".glog.d"
+    info = glog_dir + "/mooncake_kvtest.INFO.20261216"
+    entry = dict(ENTRY, log=flat_log)
+    d = fixtures.RecordingCDeploy(exec_result=info)
+    out = map_mod._kvtest_trace(_ctx(), d, entry, "/r/scripts", "python3", 0)
+    cmds = [c[2] for c in d.calls if c[0] == "exec"]
+    assert cmds[0].split()[1] == glog_dir
+    assert "--log " + info in cmds[1]
+    assert "--out " + ENTRY["log_base"] + ".trace.json" in cmds[1]
+    assert out == [ENTRY["log_base"] + ".trace.json"]
+
+
 def test_client_role_uses_union_op_library():
     """basic 的 client 单进程：put(upsert)/get(get_buffer) 均可收集。"""
     import logstats as ls

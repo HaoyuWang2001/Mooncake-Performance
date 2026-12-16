@@ -184,7 +184,13 @@ def _kvtest_map(ctx, deploy, entry, scripts, plan, globals_cfg,
 def _kvtest_trace(ctx, deploy, entry, scripts, py, warmup):
     """pod 内 tracestats：glog 分段合并成一个 trace 产物（失败为空）。"""
     log_base = entry.get("log_base") or entry["log"]
-    glog_dir = log_base + ".glog.d"
+    # glog 目录由 wrapper 紧贴真实 LOG_FILE 命名（run_kvtest.sh：
+    # dirname(LOG_FILE)/basename(LOG_FILE .log).glog.d）；场景层把 log
+    # 覆盖为扁平 legacy 名后与实例目录布局的 log_base 脱节，必须从 log 推导。
+    log_file = entry.get("log") or log_base
+    if log_file.endswith(".log"):
+        log_file = log_file[:-len(".log")]
+    glog_dir = log_file + ".glog.d"
     try:
         out = deploy.exec(
             ctx, entry["worker"],
