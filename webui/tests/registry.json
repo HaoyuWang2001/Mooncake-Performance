@@ -2400,16 +2400,6 @@
    "e2e": []
   },
   {
-   "id": "C19.V3",
-   "module": "report",
-   "desc": "节点日志量卡（节点/客户端数/字节）",
-   "req": "R-OV-1",
-   "unit": [
-    "test_render_overview"
-   ],
-   "e2e": []
-  },
-  {
    "id": "C19.V4",
    "module": "report",
    "desc": "监控摘要随 run 展示",

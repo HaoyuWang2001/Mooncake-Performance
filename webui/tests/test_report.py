@@ -184,14 +184,14 @@ def test_render_overview(tmp_path):
     data = rp.reduce_scenario(rp.load([a]),
                               {"config": "rank_smoke", "mode": "pipeline", "scenario": "pipeline", "engine": "python"})
     ov = rp.render_overview(
-        {"run": "20261112-1000", "mode": "ssh",
-         "nodes": [{"node": "n1", "pods": 1, "bytes": 4096}]},
+        {"run": "20261112-1000", "mode": "ssh"},
         [dict(data, report_rel="logs/x/report/report.html")],
         str(tmp_path / "ov"))
     src = open(ov, encoding="utf-8").read()
     assert "运行总览" in src and "rank_smoke" in src
     assert "report/report.html" in src
-    assert "节点日志量" in src
+    # 「节点日志量」卡已删除（C19.V3 移除后不再回潮）
+    assert "节点日志量" not in src
     # pipeline：计数行在上，随后 写路径 一行（吞吐/avg/p99/p9999）；
     # 无 reader 数据不凭空造行
     assert '<div class="grid minor">' in src
@@ -970,7 +970,7 @@ def test_overview_sums_all_data_sizes(tmp_path):
     b["meta"]["size"] = "64MB"
     sc = rp.reduce_scenario([a, b], {"config": "multi", "mode": "basic", "scenario": "basic", "engine": "python"})
     assert set(sc["sizes"]) == {"8MB", "64MB"}
-    ov = rp.render_overview({"run": "r", "mode": "ssh", "nodes": []},
+    ov = rp.render_overview({"run": "r", "mode": "ssh"},
                             [dict(sc, report_rel="logs/m/report/report.html")],
                             str(tmp_path / "ov"))
     src = open(ov, encoding="utf-8").read()
@@ -1105,8 +1105,7 @@ def test_render_overview_has_rel_base_and_adapter(tmp_path):
     a = _stats(tmp_path, "a.writer", "writer")
     data = rp.reduce_scenario(rp.load([a]), {"config": "cfg", "scenario": "basic", "engine": "python"})
     ov = rp.render_overview(
-        {"run": "t1", "mode": "ssh", "nodes": [{"node": "n1", "pods": 1,
-                                                "bytes": 100}]},
+        {"run": "t1", "mode": "ssh"},
         [dict(data, report_rel="logs/x/report/report.html")],
         str(tmp_path / "ov"), rel_base="outputs/t1")
     src = open(ov, encoding="utf-8").read()
@@ -1835,7 +1834,7 @@ def test_overview_links_open_new_tab(tmp_path):
     a = _stats(tmp_path, "a.writer", "writer")
     data = rp.reduce_scenario(rp.load([a]), {"config": "cfg", "scenario": "basic", "engine": "python"})
     ov = rp.render_overview(
-        {"run": "t1", "mode": "ssh", "nodes": []},
+        {"run": "t1", "mode": "ssh"},
         [dict(data, report_rel="../logs/x/report/report.html")],
         str(tmp_path / "ov"), rel_base="outputs/t1/report")
     src = open(ov, encoding="utf-8").read()
