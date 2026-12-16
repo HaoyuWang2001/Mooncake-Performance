@@ -89,3 +89,19 @@ function confirmDanger(message, title) {
     confirmButtonClass: "el-button--danger",
   });
 }
+
+/* 运行结束原因文案（end_reason + 操作人/时间）：解释终态为什么结束。
+   历史记录无 end_reason 时返回 ""（UI 不显示该行）。 */
+function endReasonText(run) {
+  const r = run && run.end_reason;
+  if (!r) return "";
+  const who = run.end_by ? " · " + run.end_by : "";
+  const at = run.end_at ? "（" + fmtTimeAbs(run.end_at) + "）" : "";
+  if (r === "completed") return "正常完成" + at;
+  if (r === "failed") return "运行失败" + at;
+  if (r === "user") return "用户停止" + who + at;
+  if (r === "signal") return "被信号终止（外部 kill / Ctrl+C 等）" + at;
+  if (r === "lost_after_restart")
+    return "重启后进程已不在（非经 WebUI 停止，原因未知）" + at;
+  return r + at;
+}

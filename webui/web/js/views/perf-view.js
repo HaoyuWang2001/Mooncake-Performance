@@ -358,6 +358,12 @@ const PerfView = {
               </template>
             </el-popover>
             <el-tag v-else size="small" :type="statusType(it.status)">{{ statusText(it.status) }}</el-tag>
+            <el-tooltip v-if="it.status === 'running' && it.tracked === false" placement="top"
+                        content="运行中但 MP 重启后尚未接管：到实例详情点「重连」确认进程是否仍存活">
+              <el-tag size="small" type="warning" effect="plain">未接管</el-tag>
+            </el-tooltip>
+            <el-tag v-if="it.status === 'running' && it.tracked && it.reattached_at"
+                    size="small" type="success" effect="plain">已重连</el-tag>
             <span class="spacer"></span>
             <span class="inst-id mono">{{ it.id }}</span>
           </div>
@@ -378,6 +384,7 @@ const PerfView = {
             <span><b>最近运行</b> <span class="mc-mono">{{ it.last_run.id }}</span></span>
             <span><b>耗时</b> <span class="mc-num">{{ Math.round(it.last_run.elapsed || 0) }}s</span></span>
             <span><b>rc</b> <span class="mc-num">{{ (it.last_run.rc === null || it.last_run.rc === undefined) ? "-" : it.last_run.rc }}</span></span>
+            <span v-if="endReasonText(it)"><b>结束</b> {{ endReasonText(it) }}</span>
             <span v-if="it.last_run.ts_dir">
               <b>产物</b>
               <a href="#" class="mono inst-link" @click.prevent="openResults(it.last_run.ts_dir)">{{ it.last_run.ts_dir }}</a>
@@ -394,9 +401,9 @@ const PerfView = {
             </el-tooltip>
             <span v-if="it.status === 'running'">
               <el-button size="small" link type="warning"
-                         :loading="busy[it.id] === 'stop'"
-                         :disabled="busy[it.id] === 'stop'"
-                         @click="stopInstance(it)">停止</el-button>
+                         :loading="busy[it.id] === 'stop' || it.stopping"
+                         :disabled="busy[it.id] === 'stop' || it.stopping"
+                         @click="stopInstance(it)">{{ it.stopping ? '停止中' : '停止' }}</el-button>
             </span>
             <el-tooltip :disabled="!instanceDeleteHint(it)" :content="instanceDeleteHint(it)" placement="top">
               <span>
@@ -824,7 +831,11 @@ const PerfView = {
     });
 
     function instanceRunHint(it) {
-      if (it.status === "running") return "该实例正在运行，先停止再运行";
+      if (it.status === "running") {
+        if (it.tracked === false)
+          return "运行中但未被接管（MP 可能重启过）：到实例详情点「重连」确认";
+        return "该实例正在运行，先停止再运行";
+      }
       if (schedulerBusy.value) return "定时任务执行中，暂不能启动实例";
       return "";
     }
@@ -937,7 +948,8 @@ const PerfView = {
     async function stopInstance(it) {
       busy[it.id] = "stop";
       try {
-        await api("POST", "/api/instances/" + it.id + "/stop");
+        await api("POST", "/api/instances/" + it.id + "/stop?by=" +
+                          encodeURIComponent(store.wsUser || "local"));
         ElementPlus.ElMessage.success("已请求停止");
         await loadInstances();
       } catch (e) {
@@ -1049,7 +1061,7 @@ const PerfView = {
              modeCandidates, onModeChange, flags, warnings, creating, cleaning,
              clusterImage, clearSel, loadConfigs, cfgLoading, runHint, cleanupHint, schedulerBusy,
              statusType, statusText, fmtTimeRel, fmtTimeAbs,
-             instanceRunHint, instanceDeleteHint, scrollToForm,
+             instanceRunHint, instanceDeleteHint, endReasonText, scrollToForm,
              instances, instLoading, busy, loadInstances, createInstance, runInstance,
              stopInstance, deleteInstance, openInstance, openSnapshot, openResults,
              runs, drawerOpen, onHistoryClick, cleanup };

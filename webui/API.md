@@ -197,7 +197,7 @@ standalone clean-up（不跑场景；不需要 profile）：
 
 ### GET /api/runs
 历史运行列表（最多 60 条，新→旧）：`{"runs":[<run meta>...]}`。
-run meta 字段：`id/kind/cmd/argv/log/status/stopping/rc/t0/t1/elapsed/ts_dir/meta`；`ts_dir` 如 `outputs/20261029-2230`（dry-run 无）。
+run meta 字段：`id/kind/cmd/argv/log/status/stopping/stopping_by/stopping_at/rc/t0/t1/elapsed/ts_dir/meta`，以及结束原因 `end_reason`（`completed` 正常完成 / `failed` 运行失败 / `user` 用户停止 / `signal` 被信号终止 / `lost_after_restart` 重启后进程已不在（非经 WebUI 停止）/ `unknown`）、`end_by`（停止操作人，仅 user）、`end_at`、`reattached_at`；`ts_dir` 如 `outputs/20261029-2230`（dry-run 无）。
 
 ### POST /api/cleanup
 standalone clean-up（不跑场景；不需要 profile）：
@@ -233,8 +233,8 @@ standalone clean-up（不跑场景；不需要 profile）：
 `[rank] `/`[recall] ` 前缀；分页始终停在行边界（跨块残行留到下一页），默认 `all` 为原始日志。
 
 ### POST /api/runs/{id}/reattach
-与实例级重连同语义（幂等）：确认进程仍存活后修复状态并重新纳入 active。
-→ `{"ok":true,"reattached":true|false,"status":"running","run":{...}}`
+与实例级重连同语义（幂等）：确认进程仍存活后修复状态并重新纳入 active；**找不到进程则立即收敛终态**（按停止意图/日志证据判定并落盘 `end_reason`）并触发远端残留清理。
+→ `{"ok":true,"reattached":true|false,"status":"running|done|failed|stopped|aborted","run":{...}}`
 
 ### POST /api/runs/{id}/stop
 **优雅停止**：写 `webui/data/runs/<id>.stop` 并向进程组发送 SIGINT/CTRL_BREAK，
@@ -263,14 +263,14 @@ client/stage/profiling 进程，reader 先 HTTP /shutdown）。默认 grace 60s
 `webui/data/instances/<iid>/`（部署配置、selector 展开后的场景配置、各级
 `_configs.json`、以及 k8s 的三个部署模板且快照版 cluster.json 内模板路径已改写）；
 之后修改实时配置**不影响**该实例的任何后续运行。
-→ `{"instance":{"id":"i...","name":...,"status":"created","launch_mode":"single","mode":"k8s",
+→ `{"instance":{"id":"i...","name":...,"status":"created","tracked":false,"launch_mode":"single","mode":"k8s",
    "flags":{...},"selection":{"dirs":[],"files":[]},"last_run":null,
    "snapshot":{"files":12,"created":1760000000.0}}}`
 （无 snapshot 的旧实例按实时配置运行）
 
 ### GET /api/instances
 `{"instances":[<instance summary>, ...]}`（新→旧）。`status` 派生自活跃 run 或最近持久化 run
-（`created|running|stopping|done|failed|stopped`），`last_run` 含 `id/status/rc/elapsed/ts_dir/cmd`；
+（`created|running|stopping|done|failed|stopped|aborted`），另带 `tracked`（是否被当前进程接管；running 且 tracked=false 即「未接管」，可点「重连」确认）、`end_reason/end_by/end_at/reattached_at/stopping_by`；`last_run` 含 `id/status/rc/elapsed/ts_dir/cmd` 及同上原因字段；
 `snapshot` 为 `{"files":N,"created":ts}`（旧实例为 `null`）。
 
 ### GET /api/instances/{iid}
@@ -305,14 +305,16 @@ client/stage/profiling 进程，reader 先 HTTP /shutdown）。默认 grace 60s
 （rank+recall 为 `outputs/<parent>/snapshot/`；dry-run 不产生）。
 → `{"run":{...},"warnings":[]}`；同实例已在运行或共享资源冲突 → 409。
 
-### POST /api/instances/{iid}/stop
+### POST /api/instances/{iid}/stop?by=<配置用户>
 停止该实例当前的活跃 run（优雅停止语义同 `POST /api/runs/{id}/stop`）；未在运行 → 409。
+`by` = 停止操作人（前端传当前配置用户；缺省/`local` 回退绑定工号），写入 run 的 `stopping_by`（终止后为 `end_by`，`end_reason=user`）。
 
 ### POST /api/instances/{iid}/reattach
 重新连接仍在运行的实例（webui 重启 / 网络中断后的「重连」）。后端按落盘 pid
 （校验存活）或 `--stop-file` 扫描确认进程仍在后，把被误判为终态的 run 修回
-`running`、重新纳入 active（恢复并发守卫）；找不到进程则**不改状态**。
-→ `{"ok":true,"reattached":true|false,"status":"running","run":{...}}`
+`running`、重新纳入 active（恢复并发守卫）并记 `reattached_at`；**找不到进程则立即收敛终态**
+（按停止意图/日志证据判定 done/failed/stopped/aborted 并落盘 `end_reason`），同时清理远端残留。
+→ `{"ok":true,"reattached":true|false,"status":"running|done|failed|stopped|aborted","end_reason":...,"run":{...}}`
 
 ### POST /api/instances/{iid}/rename
 ```json

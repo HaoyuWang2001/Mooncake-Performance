@@ -86,6 +86,10 @@ sandbox.refreshInstances = async () => {};
 sandbox.refreshRuns = async () => {};
 
 vm.runInContext(
+  fs.readFileSync(path.join(ROOT, "webui", "web", "js", "status.js"),
+                 "utf8"),
+  ctx, { filename: "status.js" });
+vm.runInContext(
   fs.readFileSync(path.join(ROOT, "webui", "web", "js", "views",
                              "perf-view.js"), "utf8"),
   ctx, { filename: "perf-view.js" });

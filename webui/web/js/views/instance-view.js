@@ -54,11 +54,11 @@ const InstanceLogPane = {
     <!-- 行内紧凑工具栏 -->
     <div v-if="!fs" class="log-toolbar">
       <el-button size="small" @click="copyLog">复制</el-button>
-      <el-tooltip placement="top" content="重新连接日志（webui 重启 / 断网后从当前进度续接）">
-        <el-button size="small" :disabled="!rid" @click="reconnect">重连</el-button>
+      <el-tooltip placement="top" content="续接日志（webui 重启 / 断网后从当前进度续接）">
+        <el-button size="small" :disabled="!rid" @click="reconnect">续接日志</el-button>
       </el-tooltip>
       <el-tag v-if="connLost" size="small" type="danger" effect="plain"
-              class="ilog-conn" title="日志连接中断：可点「重连」继续">连接断开</el-tag>
+              class="ilog-conn" title="日志连接中断：可点「续接日志」继续">连接断开</el-tag>
       <span class="log-wrap-toggle">
         <el-switch v-model="logWrap" size="small" />
         <span class="log-wrap-label" @click="logWrap = !logWrap">自动换行</span>
@@ -86,11 +86,11 @@ const InstanceLogPane = {
       <div class="log-toolbar">
         <el-button size="small" @click="copyLog">复制</el-button>
         <el-button size="small" @click="downloadLog">下载</el-button>
-        <el-tooltip placement="top" content="重新连接日志（webui 重启 / 断网后从当前进度续接）">
-          <el-button size="small" :disabled="!rid" @click="reconnect">重连</el-button>
+        <el-tooltip placement="top" content="续接日志（webui 重启 / 断网后从当前进度续接）">
+          <el-button size="small" :disabled="!rid" @click="reconnect">续接日志</el-button>
         </el-tooltip>
         <el-tag v-if="connLost" size="small" type="danger" effect="plain"
-                class="ilog-conn" title="日志连接中断：可点「重连」继续">连接断开</el-tag>
+                class="ilog-conn" title="日志连接中断：可点「续接日志」继续">连接断开</el-tag>
         <el-button size="small" @click="clearLog">清屏</el-button>
         <span class="log-wrap-toggle">
           <el-switch v-model="autoScroll" size="small" />
@@ -341,7 +341,7 @@ const InstanceLogPane = {
     Vue.watch(() => props.rid, () => { reset(); poll(); });
     Vue.watch(() => props.stream, () => { reset(); poll(); });
     Vue.watch(() => props.ticket, () => { reset(); poll(); });
-    // 实例详情「重连运行」/自动重连：只续接，不重置已读进度
+    // 实例详情「重连」/自动重连：只续接，不重置已读进度
     Vue.watch(() => props.resync, () => { reconnect(); });
     // 状态从终态回到 running（被 reattach 修复）时自动恢复轮询
     Vue.watch(() => props.live, (now) => { if (now) { eof.value = false; poll(); } });
@@ -429,6 +429,13 @@ const InstanceView = {
           <el-tag v-else size="small" :type="statusType(detail.instance.status)">
             {{ statusText(detail.instance.status) }}
           </el-tag>
+          <el-tooltip v-if="detail.instance.status === 'running' && detail.instance.tracked === false"
+                      placement="top"
+                      content="运行中但 MP 重启后尚未接管：点「重连」确认进程是否仍存活">
+            <el-tag size="small" type="warning" effect="plain">未接管</el-tag>
+          </el-tooltip>
+          <el-tag v-if="detail.instance.status === 'running' && detail.instance.tracked && detail.instance.reattached_at"
+                  size="small" type="success" effect="plain">已重连</el-tag>
           <span class="spacer"></span>
           <span class="inst-id mc-mono">{{ detail.instance.id }}</span>
         </div>
@@ -453,6 +460,9 @@ const InstanceView = {
             </el-descriptions-item>
             <el-descriptions-item label="耗时"><span class="mc-num">{{ Math.round(latestRun.elapsed || 0) }}s</span></el-descriptions-item>
             <el-descriptions-item label="返回码"><span class="mc-num">{{ (latestRun.rc === null || latestRun.rc === undefined) ? "-" : latestRun.rc }}</span></el-descriptions-item>
+            <el-descriptions-item v-if="endReasonText(latestRun || {})" label="结束原因" :span="2">
+              {{ endReasonText(latestRun || {}) }}
+            </el-descriptions-item>
             <el-descriptions-item label="产物" :span="2">
               <span class="mc-mono">{{ latestRun.ts_dir || "-" }}</span>
             </el-descriptions-item>
@@ -467,17 +477,19 @@ const InstanceView = {
             </span>
           </el-tooltip>
           <el-button size="small" type="warning" plain v-if="detail.instance.status === 'running'"
-                     :loading="busyStop" :disabled="busyStop" @click="stop">停止</el-button>
-          <el-tooltip placement="top"
-                      content="重新连接仍在运行的实例（webui 重启或网络中断后：修复状态并续接日志）">
-            <span>
-              <el-button size="small" :loading="reconnecting" :disabled="!latestRun"
-                         @click="reconnectRun">重连运行</el-button>
-            </span>
-          </el-tooltip>
+                     :loading="busyStop || detail.instance.stopping"
+                     :disabled="busyStop || detail.instance.stopping"
+                     @click="stop">{{ detail.instance.stopping ? '停止中' : '停止' }}</el-button>
           <el-button size="small" type="danger" plain
                      :disabled="detail.instance.status === 'running'" @click="remove">删除</el-button>
           <el-button size="small" @click="rename">改名</el-button>
+          <el-tooltip placement="top"
+                      content="重新接管仍在运行的实例（webui 重启或网络中断后：确认进程存活并恢复状态；进程已不在则判定终态）">
+            <span>
+              <el-button size="small" :loading="reconnecting" :disabled="!latestRun"
+                         @click="reconnectRun">重连</el-button>
+            </span>
+          </el-tooltip>
           <span class="spacer"></span>
           <el-checkbox v-if="isCombined" v-model="merged" class="mc-ml-3">
             合并日志
@@ -596,7 +608,7 @@ const InstanceView = {
     const busyStop = Vue.ref(false);
     const merged = Vue.ref(false);
     const ticket = Vue.ref(0);
-    const resync = Vue.ref(0);         // 「重连运行」/自动重连：日志续接信号
+    const resync = Vue.ref(0);         // 「重连」/自动重连：日志续接信号
     const reconnecting = Vue.ref(false);
     const missing = Vue.ref(false);   // 实例已被删除（API 操作后仍开着页签）
     // ---- 配置快照查看器 ----
@@ -645,7 +657,11 @@ const InstanceView = {
 
     const runHint = Vue.computed(() => {
       if (!detail.value) return "";
-      if (detail.value.instance.status === "running") return "该实例正在运行，先停止再运行";
+      if (detail.value.instance.status === "running") {
+        if (detail.value.instance.tracked === false)
+          return "运行中但未被接管（MP 可能重启过）：先点「重连」确认进程是否仍存活";
+        return "该实例正在运行，先停止再运行";
+      }
       if (schedulerBusy.value) return "定时任务执行中，暂不能启动实例";
       return "";
     });
@@ -691,7 +707,8 @@ const InstanceView = {
       load();
     }
 
-    // 「重连运行」：webui 重启/断网后重新吸附仍在跑的 run（修复被误判的状态）
+    // 「重连」：webui 重启/断网后重新吸附仍在跑的 run（修复被误判的状态）；
+    // 找不到存活进程时后端立即收敛终态并给出原因
     async function reconnectRun() {
       const iid = active.value; if (!iid) return;
       reconnecting.value = true;
@@ -701,7 +718,11 @@ const InstanceView = {
         if (r.reattached) {
           ElementPlus.ElMessage.success("已重连运行中的实例，日志继续续接");
         } else {
-          ElementPlus.ElMessage.info("未检测到存活进程：运行可能已结束");
+          const why = endReasonText(r.run || {});
+          ElementPlus.ElMessage.warning(
+            "未找到存活进程，已判定为「" +
+            statusText(r.status || "aborted") + "」" +
+            (why ? "（" + why + "）" : ""));
         }
         await load();
         resync.value++;
@@ -750,7 +771,8 @@ const InstanceView = {
       const iid = active.value; if (!iid) return;
       busyStop.value = true;
       try {
-        await api("POST", "/api/instances/" + iid + "/stop");
+        await api("POST", "/api/instances/" + iid + "/stop?by=" +
+                          encodeURIComponent(store.wsUser || "local"));
         ElementPlus.ElMessage.success("已请求停止");
         await load();
       } catch (e) { ElementPlus.ElMessage.error("停止失败: " + e.message); }
@@ -945,7 +967,7 @@ const InstanceView = {
              resync, reconnecting, missing,
              latestRun, isCombined, schedulerBusy, runHint, pairCluster,
              pairGlobal, nameOf, tabDot, goPerf, closeMissingTab, activate, closeTab,
-             statusType, statusText, fmtTimeAbs, run, stop, remove, rename,
+             statusType, statusText, fmtTimeAbs, endReasonText, run, stop, remove, rename,
              reconnectRun, gotoResults, openReport, openCombinedReport,
              snapOpen, snapLoading, snapFiles, snapSel, snapContent, snapMsg,
              snapWrap, snapInstance, snapGroups, selectSnapFile,

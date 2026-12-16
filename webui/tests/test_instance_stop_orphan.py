@@ -32,8 +32,9 @@ def test_stop_falls_back_to_orphan(monkeypatch):
     class _FakeMgr(object):
         active = {}
 
-        def stop_orphan(self, rid):
+        def stop_orphan(self, rid, by=None):
             calls["rid"] = rid
+            calls["by"] = by
             return _FakeRun(), None
 
     class _FakeInstances(object):
@@ -47,10 +48,11 @@ def test_stop_falls_back_to_orphan(monkeypatch):
 
     monkeypatch.setattr(router, "instances", _FakeInstances)
     monkeypatch.setattr(runmgr, "MGR", _FakeMgr())
-    out = router.api_instance_stop(None, {}, "i1")
+    out = router.api_instance_stop(None, {"by": ["alice"]}, "i1")
     assert out["ok"] is True
     assert out["run"]["id"] == "rORPH"
     assert calls["rid"] == "rORPH"
+    assert calls["by"] == "alice"
 
 
 def test_instance_reattach_route(monkeypatch):

@@ -54,7 +54,8 @@ def _wait(run, want, tries=60):
 
 def _fake_run_argv(monkeypatch, sec=30):
     monkeypatch.setattr(ir, "_build_run_argv",
-                        lambda body, configs_root=None: _sleep_argv(sec))
+                        lambda body, configs_root=None, users_root=None:
+                        _sleep_argv(sec))
 
 
 def _req(flags=None):
@@ -159,13 +160,21 @@ def test_rename_and_detail_include_runs(tmp_path, monkeypatch):
     runs_dir = str(tmp_path / "runs")
     with open(os.path.join(runs_dir, "r20260101-0000-001.json"), "w",
               encoding="utf-8") as f:
-        json.dump({"id": "r20260101-0000-001", "status": "done", "rc": 0,
+        json.dump({"id": "r20260101-0000-001", "status": "stopped", "rc": 130,
                    "t0": 1, "t1": 2, "elapsed": 1.0, "ts_dir": "outputs/x",
+                   "end_reason": "user", "end_by": "alice", "end_at": 3.0,
+                   "stopping_by": "alice",
                    "meta": {"instance": iid}}, f)
     d = ir.api_instance_get(_H(), {}, iid)
     assert d["instance"]["name"] == "rank-8MB"
-    assert d["instance"]["status"] == "done"
+    assert d["instance"]["status"] == "stopped"
+    assert d["instance"]["tracked"] is False
+    assert d["instance"]["end_reason"] == "user"
+    assert d["instance"]["end_by"] == "alice"
+    assert d["instance"]["end_at"] == 3.0
+    assert d["instance"]["stopping_by"] == "alice"
     assert d["runs"] and d["runs"][0]["id"] == "r20260101-0000-001"
+    assert d["runs"][0]["end_reason"] == "user"
 
 
 def test_missing_instance_404(tmp_path, monkeypatch):

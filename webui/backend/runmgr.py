@@ -193,20 +193,31 @@ def _signal_pid(pid, sig):
         pass
 
 
-def _terminal_status_from_log(log_path, stopping):
-    """无进程句柄（webui 重启接管）时按运行日志推断终态。"""
+def _terminal_from_log(log_path, stopping, stopping_by=None):
+    """无进程句柄（webui 重启接管 / 重连找不到进程）时按运行日志推断
+    (status, end_reason, end_by)。"""
     if stopping:
-        return "stopped"
+        # 停止流程已发起（WebUI 停止）：原因记 user，操作人可能未知
+        return "stopped", "user", stopping_by
     try:
         with open(log_path, "r", encoding="utf-8", errors="replace") as f:
             tail = f.read()[-200000:]
     except OSError:
-        return "aborted"
+        return "aborted", "unknown", None
     if "SUMMARY: all " in tail:
-        return "done"
+        return "done", "completed", None
     if "SUMMARY: " in tail and "FAILED" in tail:
-        return "failed"
-    return "aborted"
+        return "failed", "failed", None
+    if "[STOP]" in tail:
+        # benchmark 收到停止信号（stop 文件 / Ctrl+C / SIGTERM）走了 STOP 流程
+        return "stopped", "signal", None
+    # 进程不见了且没有收尾痕迹：非经 WebUI 停止（外部 kill / 容器被删 / 节点故障）
+    return "aborted", "lost_after_restart", None
+
+
+def _terminal_status_from_log(log_path, stopping):
+    """无进程句柄（webui 重启接管）时按运行日志推断终态（兼容旧调用）。"""
+    return _terminal_from_log(log_path, stopping)[0]
 
 
 def load_run_schedule():
@@ -239,6 +250,14 @@ class Run(object):
         self.rc = None
         self.status = "running"       # running|done|failed|stopped|failed_spawn
         self.stopping = False
+        self.stopping_by = None       # 发起停止的操作人（配置用户 / 绑定工号）
+        self.stopping_at = None
+        # 结束原因（解释终态）：completed|failed|user|signal|
+        # lost_after_restart|unknown；end_by 仅 user 时记录操作人
+        self.end_reason = None
+        self.end_by = None
+        self.end_at = None
+        self.reattached_at = None     # 被「重连」接管的时间
         self.ts_dir = None            # outputs/<ts>, parsed from the log
 
     def to_dict(self):
@@ -247,9 +266,24 @@ class Run(object):
                 "log": os.path.relpath(self.log_path, ROOT),
                 "status": self.status, "rc": self.rc,
                 "stopping": self.stopping,
+                "stopping_by": self.stopping_by,
+                "stopping_at": self.stopping_at,
+                "end_reason": self.end_reason, "end_by": self.end_by,
+                "end_at": self.end_at,
+                "reattached_at": self.reattached_at,
                 "t0": self.t0, "t1": self.t1,
                 "elapsed": (self.t1 or time.time()) - self.t0,
                 "ts_dir": self.ts_dir, "meta": self.meta}
+
+    def mark_end(self, status, reason, by=None, rc=None):
+        """记录终态与结束原因（统一入口，保证 end_at/end_by 一致）。"""
+        self.status = status
+        self.end_reason = reason
+        self.end_by = by
+        self.end_at = self.end_at or time.time()
+        self.t1 = self.t1 or self.end_at
+        if rc is not None:
+            self.rc = rc
 
     def save(self):
         with open(os.path.join(RUNS_DIR, self.id + ".json"), "w",
@@ -354,6 +388,13 @@ class RunManager(object):
                 run.t1 = d.get("t1")
                 run.ts_dir = d.get("ts_dir")
                 run.pid = d.get("pid")
+                run.stopping = bool(d.get("stopping"))
+                run.stopping_by = d.get("stopping_by")
+                run.stopping_at = d.get("stopping_at")
+                run.end_reason = d.get("end_reason")
+                run.end_by = d.get("end_by")
+                run.end_at = d.get("end_at")
+                run.reattached_at = d.get("reattached_at")
                 # 重启后停止/接管需要这些路径（原先只活在启动进程的内存里）
                 run.stop_path = os.path.join(RUNS_DIR, run.id + ".stop")
                 run.state_path = os.path.join(RUNS_DIR, run.id + ".state")
@@ -368,6 +409,24 @@ class RunManager(object):
                     break
             except Exception:
                 continue
+
+    def _converge_lost(self, run):
+        """确认 run 没有存活进程：按停止意图/日志证据收敛终态并落盘。
+
+        原因区分：stopping 发起的 → stopped/user（保留操作人）；日志有完整
+        SUMMARY → done/failed；[STOP] 痕迹 → stopped/signal；否则
+        aborted/lost_after_restart（非经 WebUI 停止，进程已不在）。
+        """
+        st, reason, by = _terminal_from_log(
+            run.log_path, run.stopping, run.stopping_by)
+        run.mark_end(st, reason, by)
+        run.pid = None
+        run.stopping = False
+        try:
+            run.save()
+        except Exception:
+            pass
+        return run
 
     def _recover_active(self):
         """接管上一条 webui 进程遗留的 benchmark（start_new_session 使其在
@@ -393,7 +452,8 @@ class RunManager(object):
                         run.id, pid))
                 continue
             # 找不到进程：日志仍新鲜（近期还在写）→ 可能只是识别失败，
-            # 保持 running 交给「重连 / 停止」处理，绝不误判为已停止
+            # 保持 running 但**不进 active**（UI 显示「未接管」），交给
+            # 「重连 / 停止」处理，绝不误判为已停止
             age = None
             try:
                 age = time.time() - os.path.getmtime(run.log_path)
@@ -402,18 +462,12 @@ class RunManager(object):
             if age is not None and age <= RECOVER_FRESH_LOG_S:
                 sys.stderr.write(
                     "[webui] WARN run {}: no pid but log active "
-                    "({:.0f}s ago); leaving running (use 重连/停止)\n".format(
-                        run.id, age))
+                    "({:.0f}s ago); leaving running untracked (use 重连/停止)\n"
+                    .format(run.id, age))
                 continue
-            run.status = _terminal_status_from_log(run.log_path,
-                                                   run.stopping)
-            run.t1 = run.t1 or time.time()
-            try:
-                run.save()
-            except Exception:
-                pass
-            sys.stderr.write("[webui] stale run {} -> {}\n".format(
-                run.id, run.status))
+            self._converge_lost(run)
+            sys.stderr.write("[webui] stale run {} -> {} ({})\n".format(
+                run.id, run.status, run.end_reason))
 
     def get_run(self, rid):
         for r in self.history:
@@ -501,7 +555,7 @@ class RunManager(object):
             run.save()
             return run
 
-    def stop_run(self, rid):
+    def stop_run(self, rid, by=None):
         with self.lock:
             run = self.get_run(rid)
             if run is None:
@@ -509,6 +563,15 @@ class RunManager(object):
             if run.status != "running" or (run.proc is None and not run.pid):
                 return run, None  # already finished; not an error
             run.stopping = True
+            if by and not run.stopping_by:
+                run.stopping_by = by
+            if run.stopping_at is None:
+                run.stopping_at = time.time()
+            # 立即落盘停止意图与操作人：MP 重启后仍能恢复「停止中」与操作人
+            try:
+                run.save()
+            except Exception:
+                pass
             if not run.stop_path:
                 run.stop_path = os.path.join(RUNS_DIR, run.id + ".stop")
             _write_stop_file(run.stop_path)
@@ -520,7 +583,7 @@ class RunManager(object):
                              daemon=True).start()
             return run, None
 
-    def stop_orphan(self, rid):
+    def stop_orphan(self, rid, by=None):
         """停止未接管的持久化 running run（webui 重启后遗留的 benchmark）。
 
         仅写 stop 文件即可让 benchmark 的 hold/清理循环退出并删 k8s
@@ -537,6 +600,14 @@ class RunManager(object):
             if not run.state_path:
                 run.state_path = os.path.join(RUNS_DIR, run.id + ".state")
             run.stopping = True
+            if by and not run.stopping_by:
+                run.stopping_by = by
+            if run.stopping_at is None:
+                run.stopping_at = time.time()
+            try:
+                run.save()
+            except Exception:
+                pass
             _write_stop_file(run.stop_path)
             pid = run.pid or _find_run_pid(run.stop_path)
             if pid:
@@ -550,12 +621,13 @@ class RunManager(object):
                 # 无 pid 可发信号：stop 文件是唯一通道（benchmark 自己轮询并
                 # 做远端清理）；先把卡片/实例状态收敛，stop 文件保留待下次
                 # 启动时清除。
-                run.status = "stopped"
-                run.t1 = run.t1 or time.time()
+                run.mark_end("stopped", "user", run.stopping_by)
+                run.stopping = False
                 try:
                     run.save()
                 except Exception:
                     pass
+                self._reap_remote_async(run)
             return run, None
 
     def reattach(self, rid):
@@ -565,7 +637,8 @@ class RunManager(object):
         - 用落盘 pid（校验存活）或 `--stop-file` 扫描定位进程：
           找到 → 修复被误判的终态（running），恢复 identities/ts_dir、
           放回 active 并落盘；若 stop 文件已存在（停止中）则继续完成停止
-        - 找不到 → 不改状态，返回 reattached=False
+        - 找不到 → **立即收敛终态**（按停止意图/日志证据判定并落盘原因），
+          同时清理远端残留；返回的 run 即为判定后的终态
         """
         with self.lock:
             run = self.get_run(rid)
@@ -584,12 +657,23 @@ class RunManager(object):
             if pid is None:
                 pid = _find_run_pid(run.stop_path)
             if not pid:
+                if run.status == "running":
+                    # 确认无存活进程：收敛终态并清理远端残留
+                    self._converge_lost(run)
+                    self._reap_remote_async(run)
+                    sys.stderr.write(
+                        "[webui] reattach {}: no live process -> {} ({})\n"
+                        .format(run.id, run.status, run.end_reason))
                 return run, None
             run.pid = pid
             run.status = "running"
             run.rc = None
             run.t1 = None
             run.stopping = os.path.exists(run.stop_path)
+            run.end_reason = None
+            run.end_by = None
+            run.end_at = None
+            run.reattached_at = time.time()
             run.parse_ts_dir()
             if not run.identities:
                 try:
@@ -851,12 +935,20 @@ class RunManager(object):
                         run.rc = rc
                         run.t1 = time.time()
                         if run.stopping:
-                            run.status = "stopped"
+                            run.mark_end("stopped", "user", run.stopping_by,
+                                         rc=rc)
                         elif rc is None:
-                            run.status = _terminal_status_from_log(
+                            st, reason, by = _terminal_from_log(
                                 run.log_path, False)
+                            run.mark_end(st, reason, by)
+                        elif rc == 0:
+                            run.mark_end("done", "completed", rc=rc)
+                        elif rc < 0:
+                            # 被信号终止（外部 kill / OOM 等），非 WebUI 停止
+                            run.mark_end("aborted", "signal", rc=rc)
                         else:
-                            run.status = "done" if rc == 0 else "failed"
+                            run.mark_end("failed", "failed", rc=rc)
+                        run.stopping = False
                         run.pid = None
                         run.save()
                         self.active.pop(rid, None)

@@ -6577,18 +6577,20 @@
    "req": "",
    "unit": [
     "test_restart_marks_processless_running_terminal",
-    "test_recover_keeps_fresh_log_running_then_finalizes_stale"
+    "test_recover_keeps_fresh_log_running_then_finalizes_stale",
+    "test_restart_converges_stop_and_signal_reasons"
    ],
    "e2e": []
   },
   {
    "id": "E-366",
    "module": "webui",
-   "desc": "reattach 依进程存在修回运行态或保持终态",
+   "desc": "reattach 依进程存在修回运行态；找不到进程立即收敛终态并写原因",
    "req": "",
    "unit": [
     "test_reattach_repairs_wrongly_finalized_run",
-    "test_reattach_without_process_keeps_status"
+    "test_reattach_without_process_keeps_status",
+    "test_reattach_without_process_converges_running"
    ],
    "e2e": []
   },
@@ -8700,6 +8702,22 @@
    "req": "",
    "unit": [
     "test_kvtest_trace_uses_flat_log_file_for_glog_dir"
+   ],
+   "e2e": []
+  },
+  {
+   "id": "E-523",
+   "module": "webui",
+   "desc": "实例运行结束原因与未接管状态：停止记录操作人、退出码/日志定因、重连找不到进程立即收敛；停止中按钮禁用；重连/续接日志改名",
+   "req": "",
+   "unit": [
+    "test_stop_records_operator_and_end_reason",
+    "test_poll_finalize_reasons",
+    "test_restart_converges_stop_and_signal_reasons",
+    "test_reattach_without_process_converges_running",
+    "test_perf_page_is_instance_management",
+    "test_instance_reconnect_after_webui_restart",
+    "test_shared_status_module"
    ],
    "e2e": []
   }

@@ -221,7 +221,118 @@ def test_restart_marks_processless_running_terminal(tmp_path, monkeypatch):
     mgr = runmgr.RunManager()
     assert not mgr.active
     assert json.load(open(d / "rDEAD1.json"))["status"] == "aborted"
+    assert json.load(open(d / "rDEAD1.json"))["end_reason"] == "lost_after_restart"
     assert json.load(open(d / "rDEAD2.json"))["status"] == "done"
+    assert json.load(open(d / "rDEAD2.json"))["end_reason"] == "completed"
+
+
+def test_restart_converges_stop_and_signal_reasons(tmp_path, monkeypatch):
+    """重启收敛原因：停止中（保留操作人）→ stopped/user；[STOP] 痕迹 → stopped/signal。"""
+    d = tmp_path / "runs"
+    runtime = 3600
+    old = time.time() - runtime
+    # 停止流程已发起（落盘 stopping + 操作人）→ 已停止 · user · bob
+    _orphan_json(d, "rUSER")
+    with open(d / "rUSER.json", encoding="utf-8") as f:
+        doc = json.load(f)
+    doc.update({"stopping": True, "stopping_by": "bob",
+                "stopping_at": old})
+    json.dump(doc, open(d / "rUSER.json", "w", encoding="utf-8"))
+    (d / "rUSER.log").write_text("[benchmark] ticking\n", encoding="utf-8")
+    # 日志有 STOP 痕迹（信号/Ctrl+C）→ stopped · signal
+    _orphan_json(d, "rSIG")
+    (d / "rSIG.log").write_text(
+        "[STOP] requested (StopRequested); collecting a partial report ...\n",
+        encoding="utf-8")
+    for n in ("rUSER.log", "rSIG.log"):
+        os.utime(str(d / n), (old, old))
+    mgr = runmgr.RunManager()
+    assert not mgr.active
+    u = json.load(open(d / "rUSER.json"))
+    assert u["status"] == "stopped" and u["end_reason"] == "user"
+    assert u["end_by"] == "bob" and u["end_at"]
+    s = json.load(open(d / "rSIG.json"))
+    assert s["status"] == "stopped" and s["end_reason"] == "signal"
+
+
+def test_poll_finalize_reasons(tmp_path, monkeypatch):
+    """正常退出 → done/completed；非零退出 → failed/failed；被信号杀 → aborted/signal。"""
+    d = tmp_path / "runs"
+    monkeypatch.setattr(runmgr, "RUNS_DIR", str(d))
+    mgr = runmgr.RunManager()
+    runs = []
+    for code in (0, 3):
+        r = mgr.start_benchmark(
+            [sys.executable, "-c", "import sys; sys.exit({})".format(code)],
+            meta={"instance": "i{}".format(code)})
+        runs.append(r)
+    sig = mgr.start_benchmark(
+        [sys.executable, "-c", "import time; time.sleep(30)"],
+        meta={"instance": "isig"})
+    try:
+        deadline = time.time() + 15
+        while time.time() < deadline and len(mgr.active) > 1:
+            time.sleep(0.2)
+        assert len(mgr.active) == 1 and sig.id in mgr.active
+        os.kill(sig.proc.pid, 9)
+        deadline = time.time() + 15
+        while time.time() < deadline and mgr.active:
+            time.sleep(0.2)
+        assert not mgr.active
+        saved = {rid: json.load(open(d / (rid + ".json")))
+                 for rid in (runs[0].id, runs[1].id, sig.id)}
+        ok = saved[runs[0].id]
+        assert ok["status"] == "done" and ok["end_reason"] == "completed"
+        bad = saved[runs[1].id]
+        assert bad["status"] == "failed" and bad["end_reason"] == "failed"
+        killed = saved[sig.id]
+        assert killed["status"] == "aborted"
+        assert killed["end_reason"] == "signal" and killed["rc"] == -9
+    finally:
+        for r in runs + [sig]:
+            if r.proc is not None and r.proc.poll() is None:
+                r.proc.kill()
+                r.proc.wait(timeout=5)
+
+
+def test_stop_records_operator_and_end_reason(tmp_path, monkeypatch):
+    """停止发起即落盘 stopping_by/at；poll 收敛为 stopped/user/操作人。"""
+    d = tmp_path / "runs"
+    monkeypatch.setattr(runmgr, "RUNS_DIR", str(d))
+    mgr = runmgr.RunManager()
+    monkeypatch.setattr(runmgr, "_send_graceful_stop", lambda proc: None)
+    monkeypatch.setattr(mgr, "_reap_remote_async", lambda run: None)
+
+    class _Proc(object):
+        pid = 424242
+        done = False
+
+        def poll(self):
+            return 0 if self.done else None
+
+    proc = _Proc()
+    rid = "rSTOPBY"
+    run = runmgr.Run(rid, "benchmark", "x", [], str(d / (rid + ".log")),
+                     meta={"instance": "i1"},
+                     stop_path=str(d / (rid + ".stop")),
+                     state_path=str(d / (rid + ".state")))
+    run.proc = proc
+    run.save()
+    mgr.history.insert(0, run)
+    mgr.active[rid] = run
+    out, err = mgr.stop_run(rid, by="alice")
+    assert err is None and out.stopping is True
+    saved = json.load(open(d / (rid + ".json")))
+    assert saved["stopping"] is True and saved["stopping_by"] == "alice"
+    assert saved["stopping_at"]
+    proc.done = True
+    deadline = time.time() + 15
+    while time.time() < deadline and run.status == "running":
+        time.sleep(0.2)
+    saved = json.load(open(d / (rid + ".json")))
+    assert saved["status"] == "stopped" and saved["end_reason"] == "user"
+    assert saved["end_by"] == "alice" and saved["end_at"]
+    assert saved["stopping"] is False
 
 
 def test_stop_orphan_without_pid_writes_stop_file(tmp_path, monkeypatch):
@@ -237,10 +348,12 @@ def test_stop_orphan_without_pid_writes_stop_file(tmp_path, monkeypatch):
     run.status = "running"
     run.save()
     mgr.history.insert(0, run)
-    out, err = mgr.stop_orphan(rid)
-    assert err is None and out.stopping
+    monkeypatch.setattr(mgr, "_reap_remote_async", lambda r: None)
+    out, err = mgr.stop_orphan(rid, by="alice")
+    assert err is None
     assert stop.exists(), "stop file is the cooperative teardown channel"
-    assert out.status == "stopped"
+    assert out.status == "stopped" and out.stopping is False
+    assert out.end_reason == "user" and out.end_by == "alice"
 
 
 def _run_json(d, rid, status, pid=None, meta=None, t0=None):
@@ -294,6 +407,34 @@ def test_reattach_without_process_keeps_status(tmp_path, monkeypatch):
     assert err is None and run.status == "stopped"
     assert "rGONE" not in mgr.active
     assert json.load(open(d / "rGONE.json"))["status"] == "stopped"
+
+
+def test_reattach_without_process_converges_running(tmp_path, monkeypatch):
+    """重连找不到存活进程：立即收敛终态并写原因（不再永久卡 running）。"""
+    d = tmp_path / "runs"
+    monkeypatch.setattr(runmgr, "RUNS_DIR", str(d))
+    (d / "rLOST.log").write_text("[benchmark] no summary\n", encoding="utf-8")
+    _run_json(d, "rLOST", "running")
+    (d / "rUSR.log").write_text("[benchmark] ticking\n", encoding="utf-8")
+    _run_json(d, "rUSR", "running")
+    with open(d / "rUSR.json", encoding="utf-8") as f:
+        doc = json.load(f)
+    doc.update({"stopping": True, "stopping_by": "bob",
+                "stopping_at": time.time()})
+    json.dump(doc, open(d / "rUSR.json", "w", encoding="utf-8"))
+    mgr = runmgr.RunManager()
+    monkeypatch.setattr(mgr, "_reap_remote_async", lambda r: None)
+    run, err = mgr.reattach("rLOST")
+    assert err is None and run.status == "aborted"
+    assert run.end_reason == "lost_after_restart"
+    assert "rLOST" not in mgr.active
+    saved = json.load(open(d / "rLOST.json"))
+    assert saved["status"] == "aborted"
+    assert saved["end_reason"] == "lost_after_restart"
+    run2, err = mgr.reattach("rUSR")
+    assert err is None and run2.status == "stopped"
+    assert run2.end_reason == "user" and run2.end_by == "bob"
+    assert "rUSR" not in mgr.active
 
 
 def test_recover_keeps_fresh_log_running_then_finalizes_stale(tmp_path, monkeypatch):
