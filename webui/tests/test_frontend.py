@@ -138,6 +138,11 @@ def test_perf_page_is_instance_management():
     assert "endReasonText(it)" in src
     assert "/stop?by=" in src
     assert "/api/instances" in src and "/run" in src and "/stop" in src
+    # 创建实例弹窗：正文只写「实例名称」，自动命名示例走输入框占位符
+    assert "实例名称（留空 = 自动命名）" not in src
+    assert "inputPlaceholder: _autoNameSample()" in src
+    assert "function _autoNameSample" in src
+    assert 'inputValue: ""' in src
 
 
 def test_instance_detail_tabs_and_split_log():

@@ -67,6 +67,15 @@ function _perfShouldFetchLog(prevStatus, status, logEof) {
   return prevStatus === "running" || !logEof;
 }
 
+/* 创建实例弹窗输入框的占位符示例：与后端自动命名（实例 id）同格式，
+   仅做提示；留空提交仍由后端按真实实例 id 命名。 */
+function _autoNameSample() {
+  const d = new Date();
+  const p = n => String(n).padStart(2, "0");
+  return "i" + d.getFullYear() + p(d.getMonth() + 1) + p(d.getDate()) +
+    "-" + p(d.getHours()) + p(d.getMinutes()) + p(d.getSeconds()) + "-001";
+}
+
 const SelNode = {
   name: "SelNode",
   props: { node: { type: Object, required: true },
@@ -910,8 +919,9 @@ const PerfView = {
       let name = "";
       try {
         const r = await ElementPlus.ElMessageBox.prompt(
-          "实例名称（留空 = 自动命名）", "创建实例",
-          { inputValue: "", confirmButtonText: "创建", cancelButtonText: "取消" });
+          "实例名称", "创建实例",
+          { inputValue: "", inputPlaceholder: _autoNameSample(),
+            confirmButtonText: "创建", cancelButtonText: "取消" });
         name = (r.value || "").trim();
       } catch (e) { return; }
       creating.value = true;
