@@ -53,6 +53,17 @@ def test_perf_form_selection_restored_after_refresh():
     assert r.returncode == 0, (r.stdout + r.stderr)
 
 
+def test_config_dialog_state_machine():
+    """配置维护弹窗 v6：本文件自动选中/逐文件草稿/取消只还原当前/生效只读/保存不关窗。"""
+    node = shutil.which("node")
+    if not node:
+        print("  [skip] node not found")
+        return
+    harness = os.path.join(HERE, "config_dialog_check.js")
+    r = subprocess.run([node, harness], capture_output=True, text=True, timeout=60)
+    assert r.returncode == 0, (r.stdout + r.stderr)
+
+
 def test_config_tree_checkbox_cascades():
     """目录复选框勾选/取消必须级联整棵子树，而不是只改自身。"""
     src = open(os.path.join(JS_DIR, "views", "perf-view.js"), encoding="utf-8").read()
@@ -292,23 +303,30 @@ def test_instances_card_keeps_min_height():
 
 
 def test_config_chain_dialog():
-    """配置维护：打开配置展示各级 _configs.json + 生效配置；_configs.json 需显式编辑。"""
+    """配置维护 v6：通用配置分 ssh/k8s + env 面板 + 继承碎片树 + 弹窗重构。"""
     src = open(os.path.join(JS_DIR, "views", "config-view.js"),
                encoding="utf-8").read()
     assert "/api/config/chain" in src
     assert "配置继承链" in src and "生效" in src
-    assert "function _loadChain" in src and "function editChainLevel" in src
-    assert "function backToRoot" in src and "editingFragment" in src
+    assert "function _loadChain" in src and "function selectLevel" in src
+    assert "function viewEffective" in src and "function cancelCurrent" in src
+    assert "function _cfgWithFragments" in src and "generalShown" in src
+    assert "envItem" in src and "generalScope" in src
+    assert "drafts" in src and "isDirty(lv.path)" in src
     assert "cfg-chain-pre" in src and "cfg-dlg-body" in src
-    # 未保存修改时禁止切换编辑目标（disabled 有 tooltip 解释）
-    assert ':disabled="dirty"' in src
-    assert "先保存或取消当前修改，再切换编辑目标" in src
+    assert "cfg-effective-view" in src
+    # 仅右上角 X 关闭：ESC/遮罩都不关；取消=还原当前文件，保存不关窗
+    assert ':close-on-press-escape="false"' in src
+    assert ':close-on-click-modal="false"' in src
+    assert ':before-close="askClose"' in src
+    assert "targetKind" in src and "canCancel" in src and "canSave" in src
     # 近全屏弹窗（保留 24px 边距）
     assert 'width="96%" top="24px"' in src
     css = open(os.path.join(os.path.dirname(JS_DIR), "style.css"),
                encoding="utf-8").read()
     for cls in (".cfg-dlg-body", ".cfg-chain", ".cfg-chain-item.self",
-                ".cfg-chain-pre", ".cfg-editor-pane"):
+                ".cfg-chain-item.active", ".cfg-chain-pre", ".cfg-editor-pane",
+                ".cfg-effective-view", ".cfg-frag-tag"):
         assert cls in css, "missing style {}".format(cls)
     assert ".cfg-dlg {" in css and "height: calc(100vh - 48px)" in css
     assert ".cfg-editor-pane .editor .el-textarea__inner" in css
@@ -436,6 +454,11 @@ def test_nodes_view_registered_and_has_sd_form():
     """集群节点页：菜单项 + 视图注册 + SD 集群节点页的关键交互。"""
     app = open(os.path.join(JS_DIR, "app.js"), encoding="utf-8").read()
     assert 'index="nodes"' in app and "<span>集群节点</span>" in app
+    # 菜单顺序：集群节点移到最后（配置维护 / 定时任务之后）
+    order = ['index="perf"', 'index="instances"', 'index="results"',
+             'index="config"', 'index="schedule"', 'index="nodes"']
+    pos = [app.index(k) for k in order]
+    assert pos == sorted(pos), "侧栏菜单顺序不符: {}".format(pos)
     assert 'nodes: "nodes-view"' in app
     assert 'app.component("nodes-view", NodesView)' in app
     assert '"nodes"' in app            # VIEW_KEYS 持久化

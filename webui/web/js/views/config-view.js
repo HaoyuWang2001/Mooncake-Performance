@@ -1,7 +1,8 @@
 "use strict";
-/* 配置维护视图（v5）：
-   - 左：通用配置（configs 根 *.json）｜右：运行配置树（默认全折叠）
-   - 点击文件名 -> 弹窗编辑器（校验/保存，未保存关闭需确认）；不再常驻编辑器
+/* 配置维护视图（v6）：
+   - 左：通用配置（ssh / k8s 分层 + env.mooncake.sh）｜右：运行配置树（含 _configs.json 继承碎片）
+   - 点击文件 -> 弹窗：左继承链（展开/收起 + 编辑/新建），右编辑器 / 生效只读视图
+   - 逐文件草稿；取消只还原当前文件；保存不关窗；仅右上角 X 关闭（有未保存草稿需确认）
    运行框已移至“性能测试”页；本页只负责配置浏览与编辑。 */
 
 const CfgNode = {
@@ -13,8 +14,9 @@ const CfgNode = {
     <div class="cfg-row" :style="{ paddingLeft: (depth * 14 + 4) + 'px' }">
       <span v-if="node.isDir" class="tgl" @click="open = !open">{{ open ? "▾" : "▸" }}</span>
       <span v-else class="tgl tgl-dot"></span>
-      <span class="cfg-name" :class="{ dir: node.isDir }" :title="node.path"
-            @click="onName">{{ node.name }}</span>
+      <span class="cfg-name" :class="{ dir: node.isDir, frag: node.isFragment }"
+            :title="node.path" @click="onName">{{ node.name }}</span>
+      <span v-if="node.isFragment" class="cfg-frag-tag">继承</span>
       <span v-if="node.isDir" class="cfg-count">({{ node.count }})</span>
     </div>
     <div v-if="node.isDir" v-show="open">
@@ -34,6 +36,39 @@ const CfgNode = {
   },
 };
 
+/* 继承碎片（_configs.json）按父目录并入配置树节点（排在同级文件之前，
+   不改变节点 count：count 只统计可运行配置）。 */
+function _cfgWithFragments(root, fragments) {
+  const dirs = {};
+  (function walk(n) {
+    if (n.isDir) {
+      dirs[n.path] = n;
+      (n.children || []).forEach(walk);
+    }
+  })(root);
+  for (const f of fragments || []) {
+    const cut = f.lastIndexOf("/");
+    const dirPath = cut >= 0 ? f.slice(0, cut + 1) : "";
+    const dir = dirs[dirPath];
+    if (!dir) continue;
+    if ((dir.children || []).some(c => c.path === f)) continue;
+    dir.children.push({
+      name: f.split("/").pop(), path: f, isDir: false,
+      isFragment: true, children: [],
+    });
+  }
+  (function sort(n) {
+    if (!n.isDir) return;
+    n.children.sort((a, b) => {
+      const ka = a.isDir ? 0 : (a.isFragment ? 1 : 2);
+      const kb = b.isDir ? 0 : (b.isFragment ? 1 : 2);
+      return ka !== kb ? ka - kb : a.name.localeCompare(b.name);
+    });
+    n.children.forEach(sort);
+  })(root);
+  return root;
+}
+
 const ConfigView = {
   template: `
   <div class="page">
@@ -42,14 +77,22 @@ const ConfigView = {
         <h1 class="title">配置维护
           <el-tag v-if="readOnly" size="small" type="warning" class="ml-2">只读</el-tag>
         </h1>
-        <p class="desc">编辑 cluster/global/profile 与测试场景配置；打开运行配置即可看到各级 _configs.json 继承链与合并后的生效配置，每级 _configs.json 需点「编辑」才进入修改。<template v-if="readOnly">当前查看的是其他用户的配置，仅可浏览。</template></p>
+        <p class="desc">按 ssh / k8s 编辑通用配置与环境脚本（env.mooncake.sh）；打开运行配置弹窗后可查看各级 _configs.json 继承链、编辑任一层并查看合并后的生效配置（只读）。<template v-if="readOnly">当前查看的是其他用户的配置，仅可浏览。</template></p>
       </div>
     </div>
     <el-row :gutter="14">
       <el-col :span="10">
         <el-card shadow="never">
-          <template #header><b>通用配置</b>
-            <span class="card-hint">configs/_ssh、_k8s 及根目录</span></template>
+          <template #header>
+            <div class="mc-toolbar">
+              <b>通用配置</b>
+              <span class="spacer"></span>
+              <el-radio-group v-model="generalScope" size="small">
+                <el-radio-button value="ssh">ssh</el-radio-button>
+                <el-radio-button value="k8s">k8s</el-radio-button>
+              </el-radio-group>
+            </div>
+          </template>
           <div v-if="!readOnly" class="newcfg-row">
             <el-input v-model="newCfgName" placeholder="新文件名，如 cluster.3nodes.json"
                       size="small" style="width: 220px"></el-input>
@@ -60,12 +103,19 @@ const ConfigView = {
             <el-button size="small" type="primary" plain @click="newConfig">新建</el-button>
           </div>
           <div v-if="!readOnly" class="newcfg-hint">
-            命名前缀约定：<code>cluster*</code> 进运行框 cluster 下拉，<code>global*</code>/<code>profile*</code> 同理
+            新建到 {{ newCfgDir }}；命名前缀约定：<code>cluster*</code> 进运行框 cluster 下拉，<code>global*</code>/<code>profile*</code> 同理
           </div>
-          <div v-for="p in general" :key="p" class="leaf general-item" @click="openFile(p)">
+          <div v-if="envItem" class="leaf general-item env-item"
+               :title="envItem.path" @click="openFile(envItem.path)">
+            <span class="cfg-env-tag">环境</span>
+            <span class="general-path">{{ envItem.path }}</span>
+            <span v-if="!envItem.exists" class="cfg-chain-none">（未创建）</span>
+          </div>
+          <div v-for="p in generalShown" :key="p" class="leaf general-item"
+               :title="p" @click="openFile(p)">
             {{ p }}
           </div>
-          <el-empty v-if="!general.length" description="无通用配置" :image-size="50"></el-empty>
+          <el-empty v-if="!envItem && !generalShown.length" description="无通用配置" :image-size="50"></el-empty>
         </el-card>
       </el-col>
       <el-col :span="14">
@@ -73,10 +123,15 @@ const ConfigView = {
           <template #header>
             <div class="mc-toolbar">
               <b>运行配置</b>
-              <span class="card-hint">目录默认折叠，点击文件名编辑</span>
+              <span class="card-hint">目录默认折叠，点击文件名编辑（_configs.json 为继承碎片）</span>
             </div>
           </template>
           <div class="cfg-tree">
+            <div v-for="f in globalFragments" :key="f" class="cfg-row cfg-global-frag">
+              <span class="tgl tgl-dot"></span>
+              <span class="cfg-name frag" :title="f" @click="openFile(f)">{{ f }}</span>
+              <span class="cfg-frag-tag">继承</span>
+            </div>
             <cfg-node v-for="root in treeRoots" :key="root.path" :node="root" :depth="0"></cfg-node>
           </div>
         </el-card>
@@ -84,17 +139,16 @@ const ConfigView = {
     </el-row>
 
     <el-dialog v-model="dlgOpen" width="96%" top="24px" class="cfg-dlg"
-               :close-on-click-modal="false" :before-close="askClose">
+               :close-on-click-modal="false" :close-on-press-escape="false"
+               :before-close="askClose">
       <template #header>
         <div class="cfg-dlg-head">
           <b>配置</b>
-          <span v-if="editPath" class="cfg-dlg-path">{{ editPath }}</span>
-          <el-tag v-if="editingFragment" size="small" type="warning">编辑 _configs.json</el-tag>
-          <el-tag v-if="isNew" size="small" type="warning">新文件（未保存）</el-tag>
-          <span class="spacer"></span>
-          <el-button v-if="editingFragment" size="small" @click="backToRoot">
-            返回 {{ shortName(chainRoot) }}
-          </el-button>
+          <span v-if="headPath" class="cfg-dlg-path">{{ headPath }}</span>
+          <el-tag v-if="editingEffective" size="small" type="success" effect="plain">生效（只读）</el-tag>
+          <el-tag v-else-if="editingFragment" size="small" type="warning">编辑 _configs.json</el-tag>
+          <el-tag v-if="!editingEffective && isNew" size="small" type="warning">新文件（未保存）</el-tag>
+          <el-tag v-if="readOnly" size="small" type="warning" effect="plain">只读</el-tag>
         </div>
       </template>
       <div class="cfg-dlg-body" :class="{ 'has-chain': chain.inherits }">
@@ -103,7 +157,8 @@ const ConfigView = {
             配置继承链（自上而下共 {{ chain.levels.length }} 层；各级 _configs.json 依次合并到本文件）
           </div>
           <div v-for="(lv, i) in chain.levels" :key="lv.kind + ':' + lv.path"
-               class="cfg-chain-item" :class="{ self: lv.kind === 'self' }">
+               class="cfg-chain-item"
+               :class="{ self: lv.kind === 'self', active: targetKind === 'file' && targetPath === lv.path }">
             <div class="cfg-chain-head">
               <el-tag size="small" :type="lv.kind === 'self' ? 'primary' : 'info'">
                 {{ lv.kind === 'self' ? '本文件' : ('L' + (i + 1)) }}
@@ -111,51 +166,57 @@ const ConfigView = {
               <span class="cfg-chain-path" :title="lv.path">{{ lv.path }}</span>
               <el-tag v-if="lv.kind !== 'self' && !lv.exists" size="small"
                       type="warning" effect="plain">无</el-tag>
+              <el-tag v-if="isDirty(lv.path)" size="small" type="danger"
+                      effect="plain">未保存</el-tag>
               <span class="spacer"></span>
-              <template v-if="lv.kind !== 'self'">
-                <el-button size="small" text @click="toggleLevel(lv)">
-                  {{ openLevels[lv.path] ? '收起' : '展开' }}
-                </el-button>
-                <el-button v-if="!readOnly" size="small" link type="primary"
-                           title="先保存或取消当前修改，再切换编辑目标"
-                           :disabled="dirty" @click="editChainLevel(lv)">
-                  {{ lv.exists ? '编辑' : '新建' }}
-                </el-button>
-              </template>
+              <el-button size="small" text @click="toggleLevel(lv)">
+                {{ openLevels[lv.path] ? '收起' : '展开' }}
+              </el-button>
+              <el-button size="small" link type="primary"
+                         :disabled="readOnly"
+                         :title="readOnly ? '只读：当前查看的是其他用户的配置' : ''"
+                         @click="selectLevel(lv)">
+                {{ (lv.kind === 'self' || lv.exists) ? '编辑' : '新建' }}
+              </el-button>
             </div>
-            <div v-if="lv.kind !== 'self' && openLevels[lv.path]">
-              <pre v-if="lv.exists && !lv.error" class="cfg-chain-pre">{{ lv.content }}</pre>
-              <div v-else-if="!lv.exists" class="cfg-chain-none">该级没有 _configs.json</div>
-              <el-alert v-if="lv.error" :title="lv.error" type="error"
+            <div v-if="openLevels[lv.path]">
+              <pre v-if="levelPreview(lv) !== null" class="cfg-chain-pre">{{ levelPreview(lv) }}</pre>
+              <div v-else-if="lv.kind !== 'self' && !lv.exists"
+                   class="cfg-chain-none">该级没有 _configs.json</div>
+              <el-alert v-if="lv.error && lv.kind !== 'self'" :title="lv.error" type="error"
                         :closable="false" show-icon class="mt-2"></el-alert>
             </div>
           </div>
-          <div class="cfg-chain-item">
+          <div class="cfg-chain-item" :class="{ active: editingEffective }">
             <div class="cfg-chain-head">
               <el-tag size="small" type="success" effect="plain">生效</el-tag>
               <span class="cfg-chain-path">合并后（各级 _configs.json → 本文件）</span>
               <span class="spacer"></span>
-              <el-button size="small" text @click="effOpen = !effOpen">
-                {{ effOpen ? '收起' : '展开' }}
-              </el-button>
+              <el-button size="small" text @click="viewEffective">查看</el-button>
             </div>
-            <pre v-if="effOpen" class="cfg-chain-pre">{{ chain.effective || '（无可合并内容）' }}</pre>
           </div>
         </div>
         <div class="cfg-editor-pane">
-          <el-input type="textarea" :rows="22" v-model="editContent" class="editor"
-                    ref="editInput" :readonly="readOnly"></el-input>
-          <el-alert v-if="editMsg.text" :type="editMsg.ok ? 'success' : 'error'"
-                    :title="editMsg.text" :closable="false" show-icon class="mt-2" />
+          <template v-if="editingEffective">
+            <el-alert v-if="chain.error" :title="chain.error" type="error"
+                      :closable="false" show-icon class="mb-2"></el-alert>
+            <pre class="cfg-effective-view">{{ chain.effective || '（无可合并内容）' }}</pre>
+          </template>
+          <template v-else>
+            <el-input type="textarea" :rows="22" v-model="editContent" class="editor"
+                      ref="editInput" :readonly="readOnly"></el-input>
+            <el-alert v-if="editMsg.text" :type="editMsg.ok ? 'success' : 'error'"
+                      :title="editMsg.text" :closable="false" show-icon class="mt-2" />
+          </template>
         </div>
       </div>
       <template #footer>
-        <el-button size="small" @click="askClose">{{ readOnly ? '关闭' : '取消' }}</el-button>
-        <template v-if="!readOnly">
-          <el-button size="small" :disabled="!editPath" @click="validate">校验</el-button>
-          <el-button size="small" type="primary" :disabled="!dirty" :loading="saving"
-                     @click="save">保存</el-button>
-        </template>
+        <el-button size="small" :disabled="!canCancel" :title="cancelHint"
+                   @click="cancelCurrent">取消</el-button>
+        <el-button size="small" :disabled="!canValidate" :title="validateHint"
+                   @click="validate">校验</el-button>
+        <el-button size="small" type="primary" :disabled="!canSave" :loading="saving"
+                   :title="saveHint" @click="save">保存</el-button>
       </template>
     </el-dialog>
   </div>
@@ -163,36 +224,147 @@ const ConfigView = {
   setup() {
     const treeRoots = Vue.ref([]);
     const general = Vue.ref([]);
+    const generalItems = Vue.ref([]);
+    const generalDirs = Vue.ref({});
+    const envItem = Vue.ref(null);
+    const globalFragments = Vue.ref([]);
     const readOnly = Vue.ref(false);
 
-    // 新建配置：默认基于 cluster.example.json 模板；候选 = 三个模板 + 现有通用配置
-    const newCfgName = Vue.ref("");
-    const newCfgSource = Vue.ref("configs/_ssh/cluster.example.json");
-    const newCfgSources = Vue.ref(["configs/_ssh/cluster.example.json"]);
+    // 通用配置部署分层（ssh / k8s），选择持久化
+    const SCOPE_KEY = "mcweb-cfg-scope";
+    function _loadScope() {
+      try {
+        return localStorage.getItem(SCOPE_KEY) === "k8s" ? "k8s" : "ssh";
+      } catch (e) { return "ssh"; }
+    }
+    const generalScope = Vue.ref(_loadScope());
+    Vue.watch(generalScope, v => {
+      try { localStorage.setItem(SCOPE_KEY, v); } catch (e) { /* ignore */ }
+    });
+    const generalShown = Vue.computed(() =>
+      (generalItems.value || [])
+        .filter(it => it.owner === (generalScope.value === "k8s" ? "_k8s" : "_ssh"))
+        .map(it => it.path));
+    const newCfgDir = Vue.computed(() =>
+      generalDirs.value[generalScope.value] ||
+      ("configs/" + (generalScope.value === "k8s" ? "_k8s" : "_ssh") + "/"));
 
+    // 新建配置：模板随部署分层；候选 = 同组模板 + 该组现有配置
+    const newCfgName = Vue.ref("");
+    const newCfgSource = Vue.ref("");
+    const newCfgSources = Vue.computed(() => {
+      const tplDir = "configs/" +
+        (generalScope.value === "k8s" ? "_k8s" : "_ssh") + "/";
+      return [tplDir + "cluster.example.json", tplDir + "global.example.json",
+              tplDir + "profile.example.json", ...generalShown.value];
+    });
+    Vue.watch(newCfgSources, list => {
+      if (!list.includes(newCfgSource.value)) newCfgSource.value = list[0] || "";
+    }, { immediate: true });
+
+    // ---- 弹窗状态：target（右侧文件/生效只读）+ 逐文件草稿 ----
     const dlgOpen = Vue.ref(false);
     const editInput = Vue.ref(null);
-    const newSession = Vue.ref(false);   // 新建（未保存）会话标记
-    const editPath = Vue.ref("");
-    const editContent = Vue.ref("");
-    const editSnapshot = Vue.ref("");
-    const editMsg = Vue.reactive({ text: "", ok: true });
+    const targetKind = Vue.ref("file");     // "file" | "effective"
+    const targetPath = Vue.ref("");
+    const drafts = Vue.reactive({});        // path -> {content, snapshot, isNew, msg}
     const saving = Vue.ref(false);
-    const dirty = Vue.computed(() =>
-      !!editPath.value && editContent.value !== editSnapshot.value);
-    const isNew = Vue.computed(() => newSession.value);
-
-    // ---- 继承链：各级 _configs.json（默认展开，一次性看全）+ 生效配置 ----
     const chain = Vue.reactive({ inherits: false, levels: [], effective: "",
-                                 loading: false });
-    const chainRoot = Vue.ref("");       // 场景配置本身（返回目标）
-    const openLevels = Vue.reactive({}); // path -> 预览是否展开
-    const effOpen = Vue.ref(true);
-    const editingFragment = Vue.computed(() =>
-      chain.inherits && !!chainRoot.value && editPath.value !== chainRoot.value);
+                                 error: "", loading: false });
+    const chainRoot = Vue.ref("");          // 本文件（链与生效的计算目标）
+    const openLevels = Vue.reactive({});    // path -> 预览是否展开
 
     function shortName(p) { return (p || "").split("/").pop(); }
+
+    const curDraft = Vue.computed(() =>
+      targetKind.value === "file" ? (drafts[targetPath.value] || null) : null);
+    const editPath = Vue.computed(() =>
+      targetKind.value === "file" ? targetPath.value : "");
+    const headPath = Vue.computed(() =>
+      targetKind.value === "effective" ? (chainRoot.value || "") : targetPath.value);
+    const editContent = Vue.computed({
+      get: () => { const d = curDraft.value; return d ? d.content : ""; },
+      set: v => { const d = curDraft.value; if (d) d.content = v; },
+    });
+    const editMsg = Vue.computed(() => {
+      const d = curDraft.value;
+      return d ? d.msg : { text: "", ok: true };
+    });
+    const dirty = Vue.computed(() => {
+      const d = curDraft.value;
+      return !!d && d.content !== d.snapshot;
+    });
+    const isNew = Vue.computed(() => !!(curDraft.value && curDraft.value.isNew));
+    const editingEffective = Vue.computed(() => targetKind.value === "effective");
+    const editingFragment = Vue.computed(() =>
+      targetKind.value === "file" && /(^|\/)_configs\.json$/.test(targetPath.value));
+    function isDirty(path) {
+      const d = drafts[path];
+      return !!d && d.content !== d.snapshot;
+    }
+    const dirtyPaths = Vue.computed(() =>
+      Object.keys(drafts).filter(p => isDirty(p)));
+
+    const canCancel = Vue.computed(() =>
+      !readOnly.value && !editingEffective.value && dirty.value);
+    const canValidate = Vue.computed(() =>
+      !readOnly.value && !editingEffective.value && !!editPath.value);
+    const canSave = Vue.computed(() =>
+      !readOnly.value && !editingEffective.value && dirty.value && !saving.value);
+    const cancelHint = Vue.computed(() => {
+      if (editingEffective.value) return "只读视图：生效配置不可编辑";
+      if (readOnly.value) return "只读：当前查看的是其他用户的配置";
+      if (!dirty.value) return "当前文件没有未保存的修改";
+      return "还原当前文件的未保存修改（不关闭弹窗）";
+    });
+    const validateHint = Vue.computed(() => {
+      if (editingEffective.value) return "只读视图：生效配置不可编辑";
+      if (readOnly.value) return "只读：当前查看的是其他用户的配置";
+      return "校验当前文件内容（不落盘）";
+    });
+    const saveHint = Vue.computed(() => {
+      if (editingEffective.value) return "只读视图：生效配置不可编辑";
+      if (readOnly.value) return "只读：当前查看的是其他用户的配置";
+      if (!dirty.value) return "没有需要保存的修改";
+      return "保存当前文件（不关闭弹窗）";
+    });
+
+    function _focusEditor() {
+      Vue.nextTick(() => { if (editInput.value) editInput.value.focus(); });
+    }
+
+    function _ensureDraft(path, content, opts) {
+      if (!drafts[path]) {
+        drafts[path] = {
+          content: content, snapshot: content,
+          isNew: !!(opts && opts.isNew),
+          msg: { text: (opts && opts.msg) || "", ok: true },
+        };
+      }
+      return drafts[path];
+    }
+
+    function _resetDlgSession() {
+      Object.keys(drafts).forEach(k => { delete drafts[k]; });
+      Object.keys(openLevels).forEach(k => { delete openLevels[k]; });
+      chain.inherits = false;
+      chain.levels = [];
+      chain.effective = "";
+      chain.error = "";
+      chain.loading = false;
+      chainRoot.value = "";
+      targetKind.value = "file";
+      targetPath.value = "";
+    }
+
     function toggleLevel(lv) { openLevels[lv.path] = !openLevels[lv.path]; }
+
+    function levelPreview(lv) {
+      const d = drafts[lv.path];
+      if (d) return d.content || "（空）";
+      if (lv.exists && !lv.error) return lv.content;
+      return null;
+    }
 
     async function _loadChain(path) {
       chain.loading = true;
@@ -202,6 +374,7 @@ const ConfigView = {
         chain.inherits = !!r.inherits;
         chain.levels = r.levels || [];
         chain.effective = r.effective || "";
+        chain.error = r.error || "";
         for (const lv of chain.levels) {
           if (!(lv.path in openLevels)) openLevels[lv.path] = true;
         }
@@ -211,29 +384,36 @@ const ConfigView = {
       }
     }
 
-    // 显式入口：只有点该级「编辑/新建」才进入 _configs.json 修改
-    function editChainLevel(lv) {
-      if (readOnly.value || lv.kind === "self") return;
-      if (dirty.value) {
-        ElementPlus.ElMessage.warning(
-          "当前有未保存的修改：先保存或取消后再切换编辑目标");
-        return;
+    // 链刷新后同步「无修改草稿」的基线（有未保存修改的草稿保留）
+    function _syncDrafts() {
+      for (const lv of chain.levels) {
+        const d = drafts[lv.path];
+        if (!d || !lv.exists || lv.content === undefined) continue;
+        if (d.content === d.snapshot && d.content !== lv.content) {
+          d.content = lv.content;
+          d.snapshot = lv.content;
+        }
       }
-      editPath.value = lv.path;
-      editContent.value = lv.exists ? lv.content : "{\n\n}";
-      editSnapshot.value = editContent.value;
-      editMsg.text = "";
-      newSession.value = !lv.exists;
-      Vue.nextTick(() => { if (editInput.value) editInput.value.focus(); });
     }
 
-    async function backToRoot() {
-      if (!chainRoot.value) return;
-      if (dirty.value) {
-        ElementPlus.ElMessage.warning("当前有未保存的修改：先保存或取消");
-        return;
+    // 显式入口：点任一层（含本文件）的「编辑/新建」切换到该文件（逐文件保留草稿）
+    function selectLevel(lv) {
+      if (readOnly.value || !lv || !lv.path) return;
+      const path = lv.path;
+      if (!drafts[path]) {
+        const exists = lv.kind === "self" || lv.exists;
+        _ensureDraft(path, exists ? (lv.content || "") : "{\n\n}",
+                     { isNew: !exists });
+        if (!exists) drafts[path].msg.text = "该级没有 _configs.json，保存后创建";
       }
-      await openFile(chainRoot.value);
+      targetKind.value = "file";
+      targetPath.value = path;
+      _focusEditor();
+    }
+
+    function viewEffective() {
+      targetKind.value = "effective";
+      targetPath.value = "";
     }
 
     function _cfgWsQuery() {
@@ -243,10 +423,11 @@ const ConfigView = {
     function toNode(treeNode) {
       const children = [
         ...treeNode.dirs.map(toNode),
-        ...treeNode.files.map(f => ({ name: f.split("/").pop(), path: f, isDir: false })),
+        ...treeNode.files.map(f => ({ name: f.split("/").pop(), path: f,
+                                      isDir: false, isFragment: false, children: [] })),
       ];
       return { name: treeNode.name, path: treeNode.path, isDir: true,
-               count: _cfgTreeCount(treeNode), children };
+               isFragment: false, count: _cfgTreeCount(treeNode), children };
     }
     function _cfgTreeCount(n) {
       return n.files.length + n.dirs.reduce((a, d) => a + _cfgTreeCount(d), 0);
@@ -257,26 +438,24 @@ const ConfigView = {
         const cfg = await api("GET", "/api/configs" + _cfgWsQuery());
         store.cfgTree = cfg;
         readOnly.value = cfg.view ? !cfg.view.writable : false;
-        general.value = cfg.general;
-        newCfgSources.value = ["configs/_ssh/cluster.example.json",
-                               "configs/_ssh/global.example.json",
-                               "configs/_ssh/profile.example.json",
-                               "configs/_k8s/cluster.example.json",
-                               "configs/_k8s/global.example.json",
-                               "configs/_k8s/profile.example.json",
-                               ...cfg.general];
-        if (!newCfgSources.value.includes(newCfgSource.value)) {
-          newCfgSource.value = "configs/_ssh/cluster.example.json";
-        }
-        treeRoots.value = Object.values(cfg.categories)
+        general.value = cfg.general || [];
+        generalItems.value = cfg.general_items || [];
+        generalDirs.value = cfg.general_dirs || {
+          _ssh: "configs/_ssh/", _k8s: "configs/_k8s/",
+        };
+        envItem.value = (cfg.env && cfg.env.path) ? cfg.env : null;
+        globalFragments.value = cfg.global_fragments || [];
+        treeRoots.value = Object.values(cfg.categories || {})
           .sort((a, b) => a.tree.path.localeCompare(b.tree.path))
-          .map(c => toNode(c.tree));
+          .map(c => _cfgWithFragments(toNode(c.tree), c.fragments || []));
       } catch (e) {
         ElementPlus.ElMessage.error("加载配置失败: " + e.message);
       }
     }
 
     async function openFile(path) {
+      if (dlgOpen.value) return;
+      _resetDlgSession();
       let r;
       try {
         r = await _loadChain(path);
@@ -285,35 +464,38 @@ const ConfigView = {
         return;
       }
       const self = (r.levels || []).find(lv => lv.kind === "self") ||
-                   { content: "" };
+                   { content: "", exists: true };
       chainRoot.value = r.inherits ? path : "";
-      editPath.value = path;
-      editContent.value = self.content;
-      editSnapshot.value = self.content;
-      editMsg.text = "";
-      newSession.value = false;
+      _ensureDraft(path, self.content || "", { isNew: self.exists === false });
+      if (self.exists === false) {
+        drafts[path].msg.text = "文件尚不存在，保存后创建";
+      }
+      targetKind.value = "file";
+      targetPath.value = path;
       dlgOpen.value = true;
-      Vue.nextTick(() => { if (editInput.value) editInput.value.focus(); });
+      _focusEditor();
     }
 
-    // 未保存关闭 -> 丢弃确认（破坏性丢弃未保存内容，确认键 danger）
+    // 关闭弹窗的唯一通道 = 右上角 X（ESC 已禁用）；任一草稿未保存时确认
     function askClose(done) {
       const close = () => {
-        editMsg.text = "";
+        _resetDlgSession();
         dlgOpen.value = false;
         if (typeof done === "function") done();
       };
-      if (!dirty.value) { close(); return; }
+      const dirtyList = dirtyPaths.value.slice();
+      if (!dirtyList.length) { close(); return; }
+      const shown = dirtyList.slice(0, 5).join("、") +
+        (dirtyList.length > 5 ? " 等 " + dirtyList.length + " 个文件" : "");
       ElementPlus.ElMessageBox.confirm(
-        "有未保存的修改，丢弃并关闭？", "未保存的修改",
+        "以下文件有未保存的修改，丢弃并关闭？\n" + shown, "未保存的修改",
         { confirmButtonText: "丢弃修改", cancelButtonText: "继续编辑",
-          type: "warning" })
+          type: "warning", confirmButtonClass: "el-button--danger" })
         .then(() => close())
         .catch(() => { /* 继续编辑 */ });
     }
 
-    // 新建配置：拉取复制源内容，以新文件名打开未保存的编辑会话；
-    // 保存走现有 PUT /api/config（校验后原子写回，不备份）
+    // 新建通用配置：落到当前部署分层目录
     async function newConfig() {
       if (readOnly.value) return;
       const name = newCfgName.value.trim();
@@ -321,7 +503,11 @@ const ConfigView = {
         ElementPlus.ElMessage.warning("新文件名必须以 .json 结尾");
         return;
       }
-      const path = "configs/" + name;
+      if (!newCfgSource.value) {
+        ElementPlus.ElMessage.warning("请选择初始内容来源");
+        return;
+      }
+      const path = newCfgDir.value + name;
       if (general.value.includes(path)) {
         ElementPlus.ElMessage.warning("文件已存在：" + path);
         return;
@@ -329,52 +515,74 @@ const ConfigView = {
       try {
         const r = await api("GET", "/api/config?path=" +
                             encodeURIComponent(newCfgSource.value));
-        editPath.value = path;
-        editContent.value = r.content;
-        editSnapshot.value = r.content;
-        editMsg.ok = true;
-        editMsg.text = "新文件（基于 " + newCfgSource.value + "，保存后创建）";
-        newSession.value = true;
+        if (dlgOpen.value) return;
+        _resetDlgSession();
+        _ensureDraft(path, r.content, {
+          isNew: true,
+          msg: "新文件（基于 " + newCfgSource.value + "，保存后创建）",
+        });
+        targetKind.value = "file";
+        targetPath.value = path;
         dlgOpen.value = true;
-        Vue.nextTick(() => { if (editInput.value) editInput.value.focus(); });
+        _focusEditor();
       } catch (e) {
         ElementPlus.ElMessage.error("读取复制源失败: " + e.message);
       }
     }
 
-    async function validate() {
+    // 取消：只还原当前文件的未保存修改（不关闭弹窗）
+    async function cancelCurrent() {
+      if (!canCancel.value) return;
+      const path = targetPath.value;
       try {
-        const r = await api("POST", "/api/config/validate",
-                            { path: editPath.value, content: editContent.value });
-        editMsg.ok = r.errors.length === 0;
-        editMsg.text = editMsg.ok ? "校验通过" : r.errors.join("；");
-      } catch (e) { editMsg.ok = false; editMsg.text = e.message; }
+        await confirmDanger(
+          "丢弃当前文件「" + path + "」的未保存修改？", "取消修改");
+      } catch (e) { return; }
+      const d = drafts[path];
+      if (!d) return;
+      d.content = d.snapshot;
+      d.msg.text = "";
+      d.msg.ok = true;
     }
 
+    async function validate() {
+      if (!canValidate.value) return;
+      const d = curDraft.value;
+      if (!d) return;
+      const path = targetPath.value;
+      try {
+        const r = await api("POST", "/api/config/validate",
+                            { path: path, content: d.content });
+        d.msg.ok = (r.errors || []).length === 0;
+        d.msg.text = d.msg.ok ? "校验通过" : (r.errors || []).join("；");
+      } catch (e) { d.msg.ok = false; d.msg.text = e.message; }
+    }
+
+    // 保存：不关闭弹窗；原地刷新继承链与生效配置
     async function save() {
-      if (readOnly.value) return;
+      if (!canSave.value) return;
+      const d = curDraft.value;
+      if (!d) return;
+      const path = targetPath.value;
       saving.value = true;
       try {
-        const savedPath = editPath.value;
-        await api("PUT", "/api/config",
-                  { path: savedPath, content: editContent.value });
+        await api("PUT", "/api/config", { path: path, content: d.content });
         ElementPlus.ElMessage.success("已保存");
-        editMsg.text = "";
-        editSnapshot.value = editContent.value;
-        newSession.value = false;
+        d.snapshot = d.content;
+        d.isNew = false;
+        d.msg.text = "";
+        d.msg.ok = true;
         await loadAll();
-        if (chain.inherits && chainRoot.value) {
-          if (savedPath !== chainRoot.value) {
-            // 保存的是某级 _configs.json：回到本文件，立即看到新链与生效值
-            await openFile(chainRoot.value);
-          } else {
-            await _loadChain(chainRoot.value);   // 本文件保存：刷新链预览
-          }
-        } else {
-          dlgOpen.value = false;                 // 普通配置保持原行为
+        if (chain.inherits || chainRoot.value) {
+          const root = chainRoot.value || path;
+          try {
+            await _loadChain(root);
+            _syncDrafts();
+          } catch (e) { /* 链刷新失败：保留当前编辑视图 */ }
         }
       } catch (e) {
-        editMsg.ok = false; editMsg.text = e.message;
+        d.msg.ok = false;
+        d.msg.text = e.message;
       } finally {
         saving.value = false;
       }
@@ -385,16 +593,16 @@ const ConfigView = {
       if (!(e.ctrlKey || e.metaKey)) return;
       if (e.key === "s" || e.key === "S") {
         e.preventDefault();
-        if (dirty.value) save();
+        if (canSave.value) save();
       } else if (e.key === "Enter") {
         e.preventDefault();
-        validate();
+        if (canValidate.value) validate();
       }
     }
     Vue.provide("openConfigFile", openFile);
     Vue.watch(() => store.wsUser, () => {
-      if (dirty.value) { dlgOpen.value = false; }   // 切用户：放弃上一用户的草稿
-      chainRoot.value = "";
+      _resetDlgSession();
+      dlgOpen.value = false;
       loadAll();
     });
     Vue.onMounted(() => { loadAll(); window.addEventListener("keydown", onEditorKey); });
@@ -402,10 +610,16 @@ const ConfigView = {
     Vue.onActivated(loadAll);
     Vue.onUnmounted(() => window.removeEventListener("keydown", onEditorKey));
 
-    return { treeRoots, general, readOnly, openFile, newCfgName, newCfgSource, newCfgSources,
-             newConfig, dlgOpen, editInput, editPath, editContent, editMsg, saving, dirty,
-             isNew, askClose, validate, save, loadAll,
-             chain, chainRoot, openLevels, effOpen, editingFragment,
-             shortName, toggleLevel, editChainLevel, backToRoot };
+    return { treeRoots, general, generalItems, generalShown, generalScope,
+             newCfgDir, envItem, globalFragments, readOnly, openFile,
+             newCfgName, newCfgSource, newCfgSources, newConfig,
+             dlgOpen, editInput, editPath, headPath, editContent, editMsg,
+             saving, dirty, isNew, askClose, validate, save, loadAll,
+             chain, chainRoot, openLevels, effOpen: editingEffective,
+             editingFragment, editingEffective, targetKind, targetPath,
+             selectLevel, viewEffective, cancelCurrent,
+             canCancel, canValidate, canSave,
+             cancelHint, validateHint, saveHint,
+             isDirty, levelPreview, toggleLevel, shortName, drafts };
   },
 };

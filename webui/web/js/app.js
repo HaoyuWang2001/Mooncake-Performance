@@ -252,9 +252,6 @@ const App = {
         <el-menu-item index="instances">
           <el-icon><component is="List"/></el-icon><span>实例详情</span>
         </el-menu-item>
-        <el-menu-item index="nodes">
-          <el-icon><component is="Odometer"/></el-icon><span>集群节点</span>
-        </el-menu-item>
         <el-menu-item index="results">
           <el-icon><component is="DataAnalysis"/></el-icon><span>统计结果</span>
         </el-menu-item>
@@ -265,6 +262,9 @@ const App = {
           <el-icon><component is="Clock"/></el-icon><span>定时任务</span>
           <span v-if="schedState" class="menu-badge" :class="schedBadgeClass"
                 :title="'调度状态：' + schedulerText(schedState)">{{ schedulerText(schedState) }}</span>
+        </el-menu-item>
+        <el-menu-item index="nodes">
+          <el-icon><component is="Odometer"/></el-icon><span>集群节点</span>
         </el-menu-item>
       </el-menu>
       <div class="aside-footer">

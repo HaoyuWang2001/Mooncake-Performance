@@ -312,3 +312,24 @@ def test_env_panel_prefers_workspace_copy(workspace):
     expected = os.path.join(_home(workspace), "env.mooncake.sh")
     assert paths.env_mooncake_path() == expected
     assert payloads.env_mooncake_path() == expected
+
+
+def test_env_panel_hub_allowlist_and_user_view(workspace):
+    """env.mooncake.sh：仓库与 hub 用户家目录副本可写，其余 scripts/ 拒绝；
+    ?user=<工号> 视图返回该用户家目录的 env 路径与通用配置落点目录。"""
+    from webui.backend.routers import configs as cfg_router
+    _pointer(workspace)
+    home = _home(workspace, "u1")
+    os.makedirs(home, exist_ok=True)
+    env = os.path.join(home, "env.mooncake.sh")
+    with open(env, "w", encoding="utf-8") as f:
+        f.write("export A=1\n")
+    assert cfg_router._is_env_panel(cfg_router._repo_ref(env)) is True
+    assert cfg_router._is_env_panel("scripts/env.mooncake.sh") is True
+    assert cfg_router._is_env_panel("scripts/run_kvtest.sh") is False
+    assert cfg_router._is_env_panel(os.path.join(home, "other.sh")) is False
+    d = cfg_router.api_configs(None, {"user": ["u1"]})
+    assert d["env"]["path"] == cfg_router._repo_ref(env)
+    assert d["env"]["exists"] is True
+    assert d["general_dirs"]["_ssh"].endswith("/_ssh/")
+    assert "users/u1/" in d["general_dirs"]["_ssh"]

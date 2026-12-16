@@ -57,6 +57,61 @@ def test_configs_inventory():
     assert not any(p.endswith(".example.json") for p in d["general"])
     assert "python" in d["categories"] and "kvtest" in d["categories"]
     assert d["categories"]["python"]["config_count"] > 0
+    # 通用配置按部署分层（_ssh/_k8s）+ 落点目录 + env.mooncake.sh
+    items = {it["path"]: it["owner"] for it in d["general_items"]}
+    assert items.get("configs/_ssh/cluster.json") == "_ssh"
+    assert d["general_dirs"]["_ssh"].endswith("/_ssh/")
+    assert d["general_dirs"]["_k8s"].endswith("/_k8s/")
+    assert d["env"]["path"].endswith("env.mooncake.sh")
+    # 继承碎片单独返回：分类树 files 仍不含 _configs.json（运行框不把它们当可运行配置）
+    py = d["categories"]["python"]
+    assert all(not f.endswith("_configs.json") for f in py["tree"]["files"])
+    assert "configs/python/_configs.json" in py["fragments"]
+    assert "configs/python/basic/_configs.json" in py["fragments"]
+    assert isinstance(d["global_fragments"], list)
+
+
+def test_env_panel_read_put_validate():
+    """env.mooncake.sh：可读可写（bash -n 校验、保留权限位），其它 scripts/ 仍拒绝。"""
+    path = "scripts/env.mooncake.sh"
+    full = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(
+        os.path.abspath(__file__)))), path)
+    orig = open(full, encoding="utf-8").read()
+    mode = os.stat(full).st_mode & 0o777
+    try:
+        code, d = _req("GET", "/api/config?path=" + path)
+        assert code == 200 and d["content"] == orig
+        code, d = _req("GET", "/api/config/chain?path=" + path)
+        assert code == 200 and d["inherits"] is False
+        assert d["levels"][0]["kind"] == "self"
+        assert d["levels"][0]["content"] == orig
+        # 坏语法 -> 校验报错、保存 422
+        bad = orig + "\nif then\n"
+        code, d = _req("POST", "/api/config/validate",
+                       {"path": path, "content": bad})
+        assert code == 200 and d["errors"], d
+        code, d = _req("PUT", "/api/config", {"path": path, "content": bad})
+        assert code == 422
+        # 合法内容 -> 保存成功，权限位保留
+        good = orig + "\n# webui test\n"
+        code, d = _req("PUT", "/api/config", {"path": path, "content": good})
+        assert code == 200 and d["ok"] is True
+        code, d = _req("GET", "/api/config?path=" + path)
+        assert code == 200 and d["content"] == good
+        assert (os.stat(full).st_mode & 0o777) == mode
+        # 空内容拒绝
+        code, _ = _req("PUT", "/api/config", {"path": path, "content": "  \n"})
+        assert code == 422
+        # scripts/ 下其它文件仍不在白名单
+        code, _ = _req("GET", "/api/config?path=scripts/run_kvtest.sh")
+        assert code == 404
+        code, _ = _req("PUT", "/api/config",
+                       {"path": "scripts/run_kvtest.sh", "content": "x"})
+        assert code == 400
+    finally:
+        with open(full, "w", encoding="utf-8") as f:
+            f.write(orig)
+        os.chmod(full, mode)
 
 
 def test_config_get_put_validate():

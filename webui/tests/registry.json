@@ -6204,20 +6204,22 @@
   {
    "id": "E-329",
    "module": "webui",
-   "desc": "configs 清单：general 不含 example、含 basic/pipeline 分类与计数",
+   "desc": "configs 清单：general 不含 example；general_items 分层（_ssh/_k8s）+ general_dirs + env.mooncake.sh；分类树 files 不含 _configs.json，碎片走 fragments/global_fragments",
    "req": "",
    "unit": [
-    "test_configs_inventory"
+    "test_configs_inventory",
+    "test_env_panel_hub_allowlist_and_user_view"
    ],
    "e2e": []
   },
   {
    "id": "E-330",
    "module": "webui",
-   "desc": "配置写读：语义校验 422、保存不备份、白名单外 404",
+   "desc": "配置写读：语义校验 422、保存不备份、白名单外 404；env.mooncake.sh 可读可写（bash -n 校验、保留权限位、空内容拒绝），其余 scripts/ 拒绝",
    "req": "",
    "unit": [
-    "test_config_get_put_validate"
+    "test_config_get_put_validate",
+    "test_env_panel_read_put_validate"
    ],
    "e2e": []
   },
@@ -6455,10 +6457,11 @@
   {
    "id": "E-354",
    "module": "webui",
-   "desc": "配置继承链弹窗展示各级与生效配置",
+   "desc": "配置维护弹窗 v6：本文件/各级 _configs.json 可编辑（逐文件草稿、取消只还原当前、保存不关窗）、生效只读查看、仅 X 关闭",
    "req": "",
    "unit": [
-    "test_config_chain_dialog"
+    "test_config_chain_dialog",
+    "test_config_dialog_state_machine"
    ],
    "e2e": []
   },
@@ -6507,7 +6510,7 @@
   {
    "id": "E-359",
    "module": "webui",
-   "desc": "集群节点页注册并可测试连接/端口查询",
+   "desc": "集群节点页注册并可测试连接/端口查询；侧栏菜单顺序（集群节点在最后）",
    "req": "",
    "unit": [
     "test_nodes_view_registered_and_has_sd_form"

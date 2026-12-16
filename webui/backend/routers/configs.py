@@ -5,6 +5,8 @@
 pipeline_plan / _configs.json 继承合并）；校验通过后**原子写回、不保留备份**。"""
 import json
 import os
+import shutil
+import subprocess
 import tempfile
 
 import benchmark as bm
@@ -93,8 +95,67 @@ def _inheritance_chain(path):
     return cat, levels, parts
 
 
+_ENV_PANEL_NAME = "env.mooncake.sh"
+_REPO_ENV_PANEL = os.path.join(ROOT, "scripts", _ENV_PANEL_NAME)
+
+
+def _is_env_panel(path):
+    """允许读写的唯一非 .json 文件：仓库 scripts/env.mooncake.sh 与
+    hub 用户家目录副本（workspace/hub/users/<工号>/env.mooncake.sh）。"""
+    full = path if os.path.isabs(path) else os.path.join(ROOT, path)
+    full = os.path.realpath(full)
+    if full == os.path.realpath(_REPO_ENV_PANEL):
+        return True
+    users_dir = os.path.realpath(_core_paths.hub_users_dir())
+    if not full.startswith(users_dir + os.sep):
+        return False
+    rel = os.path.relpath(full, users_dir).split(os.sep)
+    return len(rel) == 2 and rel[1] == _ENV_PANEL_NAME
+
+
+def validate_shell_content(content):
+    """env.mooncake.sh 校验：非空 + `bash -n` 语法检查（无 bash 平台跳过）。"""
+    if not (content or "").strip():
+        return ["脚本内容为空"]
+    bash = shutil.which("bash")
+    if not bash:
+        return []                     # Windows 等无 bash：无法语法检查
+    fd, tmp = tempfile.mkstemp(prefix="env-validate-", suffix=".sh")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as f:
+            f.write(content)
+        proc = subprocess.run([bash, "-n", tmp],
+                              capture_output=True, text=True)
+        if proc.returncode != 0:
+            lines = (proc.stderr or "").strip().splitlines()
+            return ["bash -n: " + (lines[0] if lines else "syntax error")]
+        return []
+    finally:
+        try:
+            os.remove(tmp)
+        except OSError:
+            pass
+
+
+def _atomic_write_keep_mode(path, content):
+    """原子写回并保留原文件权限位（env.mooncake.sh 等脚本）。"""
+    mode = None
+    try:
+        mode = os.stat(path).st_mode & 0o7777
+    except OSError:
+        pass
+    atomic_write(path, content)
+    if mode is not None:
+        try:
+            os.chmod(path, mode)
+        except OSError:
+            pass
+
+
 def validate_config_content(path, content):
     """-> list of error strings (empty = valid). JSON 语法 + 语义校验。"""
+    if os.path.basename(path) == _ENV_PANEL_NAME:
+        return validate_shell_content(content)
     errors = []
     try:
         cfg = json.loads(content)
@@ -223,6 +284,28 @@ def _tree_count(node):
     return len(node["files"]) + sum(_tree_count(d) for d in node["dirs"])
 
 
+def _collect_fragments(base_dir, rel_prefix):
+    """分类树内全部 `_configs.json` 相对路径（继承碎片）。
+
+    碎片不进 `_config_tree` 的 `files`——运行框选择树与 `config_count` 只
+    关心可运行配置；配置维护页单独用 `fragments` 展示/打开它们。
+    """
+    out = []
+    try:
+        entries = sorted(os.listdir(base_dir))
+    except OSError:
+        return out
+    for f in entries:
+        fp = os.path.join(base_dir, f)
+        if os.path.isdir(fp):
+            if f.startswith(".") or f == "__pycache__":
+                continue
+            out.extend(_collect_fragments(fp, rel_prefix + f + "/"))
+        elif f == "_configs.json":
+            out.append(rel_prefix + f)
+    return out
+
+
 def _bound_user():
     """当前绑定工号；未初始化 / 工号非法 -> None。"""
     try:
@@ -305,13 +388,25 @@ def api_configs(handler, query=None):
     不带参数保持旧行为（框架 + 当前绑定用户），供 CLI/旧客户端兼容。
     """
     view_user = _selected_view_user(query)
-    out = {"general": [], "categories": {}, "cluster_candidates": [],
+    out = {"general": [], "general_items": [], "env": None,
+           "global_fragments": [],
+           "categories": {}, "cluster_candidates": [],
            "global_candidates": [], "profile_candidates": [],
            "view": {"user": "local" if view_user is None else view_user,
                     "writable": True}}
     show_framework = view_user in (None, "local")
     home = _user_home() if view_user is None else (
         None if view_user == "local" else _user_home(view_user))
+    # 通用配置「新建」落点目录（按当前视图：框架 configs/ 或用户 hub 家目录）
+    general_dirs = {}
+    if show_framework:
+        general_dirs["_ssh"] = "configs/_ssh/"
+        general_dirs["_k8s"] = "configs/_k8s/"
+    if home and os.path.isdir(home):
+        base = _repo_ref(home).rstrip("/")
+        general_dirs["_ssh"] = base + "/_ssh/"
+        general_dirs["_k8s"] = base + "/_k8s/"
+    out["general_dirs"] = general_dirs
     if show_framework and os.path.isdir(_core_paths.CONFIGS_DIR):
         general_dirs = ["", "_ssh", "_k8s"]
         for sub in general_dirs:
@@ -330,8 +425,13 @@ def api_configs(handler, query=None):
                     or name.startswith("."):
                 continue
             tree = _config_tree(dpath, "configs/" + name + "/")
-            out["categories"][name] = {"tree": tree,
-                                       "config_count": _tree_count(tree)}
+            out["categories"][name] = {
+                "tree": tree, "config_count": _tree_count(tree),
+                "fragments": _collect_fragments(dpath,
+                                                "configs/" + name + "/")}
+        gfrac = os.path.join(_core_paths.CONFIGS_DIR, "_configs.json")
+        if os.path.isfile(gfrac):
+            out["global_fragments"].append(_repo_ref(gfrac))
     # 多用户 workspace：hub 用户家目录里的部署三件套与场景配置（按视图排他）
     if home and os.path.isdir(home):
         ident = os.path.basename(home)
@@ -352,9 +452,23 @@ def api_configs(handler, query=None):
             prefix = _repo_ref(dpath).rstrip("/") + "/"
             tree = _config_tree(dpath, prefix)
             out["categories"]["users/" + ident + "/" + name] = {
-                "tree": tree, "config_count": _tree_count(tree)}
+                "tree": tree, "config_count": _tree_count(tree),
+                "fragments": _collect_fragments(dpath, prefix)}
+        ufrac = os.path.join(home, "_configs.json")
+        if os.path.isfile(ufrac):
+            out["global_fragments"].append(_repo_ref(ufrac))
     if view_user not in (None, "local"):
         out["view"]["writable"] = _bound_user() == view_user
+    # 当前视图的 env.mooncake.sh（local/缺省 = 仓库 scripts/；工号 = 该用户家目录）
+    if view_user not in (None, "local"):
+        env_abs = os.path.join(_core_paths.hub_users_dir(), view_user,
+                               _ENV_PANEL_NAME)
+    elif view_user == "local":
+        env_abs = _REPO_ENV_PANEL
+    else:
+        env_abs = _core_paths.env_mooncake_path()
+    out["env"] = {"path": _repo_ref(env_abs),
+                  "exists": os.path.isfile(env_abs)}
     for p in out["general"]:
         base = os.path.basename(p)
         # tag the owning mode dir (_ssh / _k8s / root) so the run box can
@@ -365,6 +479,7 @@ def api_configs(handler, query=None):
             owner = "_k8s"
         else:
             owner = "root"
+        out["general_items"].append({"path": p, "owner": owner})
         tagged = {"path": p, "owner": owner}
         if base.startswith("cluster"):
             out["cluster_candidates"].append(tagged)
@@ -383,7 +498,15 @@ def api_config_chain(handler, query):
     """
     path = jpath(query, "path")
     full = os.path.join(ROOT, path)
-    if not real_under(full, CONF_ROOTS) or not os.path.isfile(full):
+    if not (real_under(full, CONF_ROOTS) or _is_env_panel(path)):
+        raise ApiError(404, "config not found: {}".format(path))
+    if not os.path.isfile(full):
+        if _is_env_panel(path):
+            # 用户视图里尚未创建的 env.mooncake.sh：允许以空草稿打开并保存创建
+            return {"path": path, "inherits": False, "category": "",
+                    "levels": [{"kind": "self", "path": path,
+                                "exists": False, "content": "", "bytes": 0}],
+                    "effective": "", "error": ""}
         raise ApiError(404, "config not found: {}".format(path))
     cat, chain, _parts = _inheritance_chain(full)
     levels = []
@@ -444,8 +567,9 @@ def api_config_chain(handler, query):
 def api_config_get(handler, query):
     path = jpath(query, "path")
     full = os.path.join(ROOT, path)
-    if not real_under(full, CONF_ROOTS) or not os.path.isfile(full):
-        raise ApiError(404, "config not found (allowed roots: configs/, schedule/, workspace/hub/users/): {}".format(path))
+    if not (real_under(full, CONF_ROOTS) or _is_env_panel(path)) \
+            or not os.path.isfile(full):
+        raise ApiError(404, "config not found (allowed roots: configs/, schedule/, workspace/hub/users/, scripts/env.mooncake.sh): {}".format(path))
     with open(full, "r", encoding="utf-8", errors="replace") as f:
         return {"path": path, "content": f.read()}
 
@@ -455,11 +579,17 @@ def api_config_put(handler, query):
     path = body.get("path", "")
     content = body.get("content", "")
     full = os.path.join(ROOT, path)
-    if not real_under(full, CONF_ROOTS):
-        raise ApiError(400, "path outside allowed roots (configs/, schedule/, workspace/hub/users/): {}".format(path))
+    if not (real_under(full, CONF_ROOTS) or _is_env_panel(path)):
+        raise ApiError(400, "path outside allowed roots (configs/, schedule/, workspace/hub/users/, scripts/env.mooncake.sh): {}".format(path))
     denied = _write_denied(path)
     if denied:
         raise ApiError(403, denied)
+    if _is_env_panel(path):
+        errors = validate_shell_content(content)
+        if errors:
+            raise ApiError(422, "; ".join(errors))
+        _atomic_write_keep_mode(full, content)
+        return {"ok": True, "path": path}
     if not path.endswith(".json"):
         raise ApiError(400, "only .json files are editable")
     errors = validate_config_content(full, content)
@@ -473,7 +603,7 @@ def api_config_validate(handler, query):
     body = read_json_body(handler)
     path = body.get("path", "")
     full = os.path.join(ROOT, path)
-    if not real_under(full, CONF_ROOTS):
+    if not (real_under(full, CONF_ROOTS) or _is_env_panel(path)):
         raise ApiError(400, "path outside allowed roots: {}".format(path))
     denied = _write_denied(path)
     if denied:
