@@ -9,8 +9,10 @@ import json
 import os
 import shutil
 
+from moonperf.core import paths as _core_paths
+
 from .. import conflicts, inst_snapshot, instances, runmgr
-from ..common import ApiError, read_json_body
+from ..common import ApiError, jpath, read_json_body
 from ..paths import ROOT
 from .runs import _build_run_argv
 
@@ -32,6 +34,7 @@ def _summary(inst):
     req = inst.get("request") or {}
     flags = req.get("flags") or {}
     sel = req.get("selector") or {}
+    cur = latest or {}
     return {
         "id": iid,
         "name": inst.get("name") or iid,
@@ -39,10 +42,17 @@ def _summary(inst):
         "launch_mode": flags.get("launch_mode") or "single",
         "deploy": flags.get("deploy") or "ssh",
         "status": status,
-        "stopping": bool((latest or {}).get("stopping")),
-        "last_run": ({k: latest.get(k) for k in
+        "stopping": bool(cur.get("stopping")),
+        "tracked": active is not None,
+        "end_reason": cur.get("end_reason"),
+        "end_by": cur.get("end_by"),
+        "end_at": cur.get("end_at"),
+        "reattached_at": cur.get("reattached_at"),
+        "stopping_by": cur.get("stopping_by"),
+        "last_run": ({k: cur.get(k) for k in
                       ("id", "status", "rc", "t0", "t1", "elapsed",
-                       "ts_dir", "stopping", "cmd")}
+                       "ts_dir", "stopping", "cmd", "end_reason",
+                       "end_by", "end_at", "reattached_at", "stopping_by")}
                      if latest else None),
         "flags": flags,
         "user": req.get("user"),
@@ -303,6 +313,11 @@ def api_instance_get(handler, query, iid):
             "t1": latest.get("t1"), "elapsed": latest.get("elapsed"),
             "ts_dir": latest.get("ts_dir"), "stopping": latest.get("stopping"),
             "cmd": latest.get("cmd"),
+            "end_reason": latest.get("end_reason"),
+            "end_by": latest.get("end_by"),
+            "end_at": latest.get("end_at"),
+            "reattached_at": latest.get("reattached_at"),
+            "stopping_by": latest.get("stopping_by"),
             "meta": latest.get("meta")})
     return {"instance": _summary(inst), "runs": runs}
 
@@ -364,8 +379,20 @@ def api_instance_run(handler, query, iid):
     return {"run": run.to_dict(), "warnings": warnings}
 
 
+def _stop_operator(query):
+    """停止操作人：前端传当前配置用户（?by=）；local/缺省回退绑定工号。"""
+    by = jpath(query, "by", required=False) if query else None
+    if not by or by == "local":
+        try:
+            by = _core_paths.workspace_user()
+        except ValueError:
+            by = None
+    return by or None
+
+
 def api_instance_stop(handler, query, iid):
     _load(iid)
+    by = _stop_operator(query)
     run = _active_run(iid)
     if run is None:
         # webui 重启后遗留的孤儿 benchmark：active 只在内存里，重启即丢，
@@ -374,13 +401,13 @@ def api_instance_stop(handler, query, iid):
         # namespace（能定位 pid 时再补发信号）。
         latest = instances.latest_run(iid)
         if latest and latest.get("status") == "running":
-            run, err = runmgr.MGR.stop_orphan(latest.get("id"))
+            run, err = runmgr.MGR.stop_orphan(latest.get("id"), by=by)
             if err:
                 raise ApiError(404, err)
             return {"ok": True,
                     "run": run.to_dict() if run is not None else latest}
         raise ApiError(409, "实例未在运行")
-    run, err = runmgr.MGR.stop_run(run.id)
+    run, err = runmgr.MGR.stop_run(run.id, by=by)
     if err:
         raise ApiError(404, err)
     return {"ok": True, "run": run.to_dict()}
@@ -399,12 +426,14 @@ def api_instance_reattach(handler, query, iid):
     """重新吸附仍在运行的实例（webui 重启 / 网络中断后的「重连」）。
 
     后端按落盘 pid / --stop-file 扫描确认进程仍存活后，把 run 修回 running
-    并重新纳入 active（恢复并发守卫）；找不到进程则不改状态。
+    并重新纳入 active（恢复并发守卫）；找不到进程则**立即收敛终态**并写结束
+    原因（返回 reattached=False 及收敛后的 status/end_reason）。
     """
     _load(iid)
     active = _active_run(iid)
     if active is not None:
         return {"ok": True, "reattached": True, "status": active.status,
+                "end_reason": active.end_reason,
                 "run": active.to_dict()}
     latest = instances.latest_run(iid)
     if latest is None:
@@ -413,9 +442,11 @@ def api_instance_reattach(handler, query, iid):
     if err:
         raise ApiError(404, err)
     ok = bool(run and run.status == "running")
+    data = run.to_dict() if run else latest
     return {"ok": True, "reattached": ok,
-            "status": run.status if run else latest.get("status"),
-            "run": run.to_dict() if run else latest}
+            "status": data.get("status"),
+            "end_reason": data.get("end_reason"),
+            "run": data}
 
 
 def api_instance_rename(handler, query, iid):

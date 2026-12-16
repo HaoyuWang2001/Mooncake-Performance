@@ -130,6 +130,13 @@ def test_perf_page_is_instance_management():
     assert "function instanceDeleteHint" in src
     assert src.count('<el-tooltip :disabled="!instanceRunHint(it)"') == 1
     assert src.count('<el-tooltip :disabled="!instanceDeleteHint(it)"') == 1
+    # 停止中：按钮转圈+禁用；未接管/已重连标签；结束原因；停止带操作人
+    assert ":loading=\"busy[it.id] === 'stop' || it.stopping\"" in src
+    assert "it.stopping ? '停止中' : '停止'" in src
+    assert "it.tracked === false" in src and "未接管" in src
+    assert "已重连" in src
+    assert "endReasonText(it)" in src
+    assert "/stop?by=" in src
     assert "/api/instances" in src and "/run" in src and "/stop" in src
 
 
@@ -333,15 +340,26 @@ def test_config_chain_dialog():
 
 
 def test_instance_reconnect_after_webui_restart():
-    """实例详情：重连运行（reattach）+ 日志断线续接（resync / 连接断开提示）。"""
+    """实例详情：重连（reattach，位于改名旁）/续接日志（resync/连接断开）+ 停止中态。"""
     src = open(os.path.join(JS_DIR, "views", "instance-view.js"),
                encoding="utf-8").read()
-    assert "重连运行" in src and "/reattach" in src
+    assert ">重连</el-button>" in src and "/reattach" in src
+    assert ">重连运行</el-button>" not in src
+    # 「重连」紧挨「改名」之后；日志面板按钮改叫「续接日志」
+    assert src.index('@click="rename">改名</el-button>') < src.index('@click="reconnectRun">重连</el-button>')
+    assert src.count('@click="reconnect">续接日志</el-button>') == 2
     assert "function reconnectRun" in src and "function autoReattach" in src
     assert ":resync=\"syncTick\"" in src and ":resync=\"resync\"" in src
     assert "function reconnect()" in src and "connLost" in src
     assert "连接断开" in src
     assert 'Vue.watch(() => props.live' in src      # 状态回到 running 自动续接
+    # 停止中：按钮转圈 + 禁用直到停止阶段结束
+    assert ":loading=\"busyStop || detail.instance.stopping\"" in src
+    assert ":disabled=\"busyStop || detail.instance.stopping\"" in src
+    assert "detail.instance.stopping ? '停止中' : '停止'" in src
+    # 未接管/已重连标签 + 结束原因展示
+    assert "未接管" in src and "已重连" in src
+    assert 'label="结束原因"' in src and "endReasonText(latestRun || {})" in src
     css = open(os.path.join(os.path.dirname(JS_DIR), "style.css"),
                encoding="utf-8").read()
     assert ".ilog-conn" in css
@@ -448,6 +466,10 @@ def test_shared_status_module():
     assert "function statusText" in src and "function statusType" in src
     assert "function fmtTimeRel" in src and "function confirmDanger" in src
     assert "confirmButtonClass: \"el-button--danger\"" in src
+    # 结束原因文案（completed/failed/user/signal/lost_after_restart）
+    assert "function endReasonText" in src
+    for zh in ("正常完成", "运行失败", "用户停止", "被信号终止", "重启后进程已不在"):
+        assert zh in src, zh
 
 
 def test_nodes_view_registered_and_has_sd_form():
