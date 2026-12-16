@@ -827,6 +827,14 @@ def _kvtest_render_stage(cfg, local_log_dir, args):
             local_log_dir, "report", "*", "reduced.json"))):
         with open(red, "r", encoding="utf-8") as f:
             data = json.load(f)
+        meta = data.get("meta") or {}
+        if not meta.get("params"):
+            # legacy _kvtest_report_meta_base 同源：参数卡由运行期 cfg +
+            # 节点数生成（live partial 不带 params 时在此补齐）
+            meta = dict(meta)
+            meta["params"] = _build_report_params(
+                cfg, meta, nodes=_runtime_nodes(cfg))
+            data = dict(data, meta=meta)
         out_dir = os.path.dirname(red)
         html, _datajs = rp.render_scenario(
             data, out_dir, echarts,
@@ -1721,12 +1729,22 @@ def _report_engine(cfg, explicit=None, mode_hint=None):
     return "kvtest" if mode_hint == "kvtest" else "python"
 
 
+def _runtime_nodes(cfg):
+    """运行期注入的部署节点数（cfg["_kvtest_nodes"]；缺失/非法为 0）。"""
+    try:
+        return int((cfg or {}).get("_kvtest_nodes") or 0)
+    except (TypeError, ValueError):
+        return 0
+
+
 def _generate_reports(cfg, local_log_dir, flags, early_stop=False,
                       qps_target=0, launch_mode="single", mode="pipeline",
                       nodes=0, engine=None, scenario=None):
     """单元报表生成的 WARN-only 包装（失败只告警，不失败 run）。"""
     if getattr(flags, "no_report", False) or getattr(flags, "dry_run", False):
         return None
+    if not nodes:                    # legacy report_kwargs 的 nodes 位
+        nodes = _runtime_nodes(cfg)
     eng = _report_engine(cfg, engine, mode_hint=mode)
     explicit = (scenario if scenario in REPORT_SCENARIOS else
                 (mode if mode in REPORT_SCENARIOS else None))

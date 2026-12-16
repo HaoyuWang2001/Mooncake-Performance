@@ -255,3 +255,44 @@ def test_pre_run_logs_phase_dividers(prerun_env, capsys):
     assert "──── run 参数与环境 ────" in out
     assert "──── run 初始化 ────" in out
     assert out.index("run 参数与环境") < out.index("run 初始化")
+
+
+# ---- worker 节点集解析（E-518）：计划期 N 的唯一来源 ------------------------
+
+def test_pre_run_resolves_worker_nodes_ssh(prerun_env):
+    """ssh：worker_nodes 取 cluster.json 的非内部节点。"""
+    ctx = fixtures.prerun.pre_run(fixtures.make_run_specs())
+    assert ctx["worker_nodes"] == ["n1"]
+
+
+def test_pre_run_resolves_worker_nodes_k8s(prerun_env, monkeypatch):
+    """k8s：worker_nodes 经 Deployment.cluster_targets（Ready 节点）解析。"""
+    class K8sFakeDeploy(FakeCDeploy):
+        def activate(self, ctx):
+            self.events.append("activate")
+            ctx["cluster"]["_controller"] = {"ip": "10.0.0.9"}
+
+        def cluster_targets(self, ctx):
+            self.events.append("cluster_targets")
+            return ["w3", "w1", "w2"]
+
+    fake = K8sFakeDeploy(prerun_env)
+    monkeypatch.setattr(fixtures.prerun, "deploy_for", lambda name: fake)
+    ctx = fixtures.prerun.pre_run(fixtures.make_run_specs(deploy="k8s"))
+    assert ctx["worker_nodes"] == ["w3", "w1", "w2"]
+    assert "cluster_targets" in prerun_env
+    assert "_worker_nodes" not in ctx["cluster"]
+
+
+def test_pre_run_empty_worker_nodes_is_explicit_error(prerun_env):
+    """节点集为空：显式报错（不静默兜底 N=1）。"""
+    specs = fixtures.make_run_specs()
+    specs["channels"]["cluster"]["nodes"] = {}
+    with pytest.raises(RuntimeError, match="non-empty cluster node set"):
+        fixtures.prerun.pre_run(specs)
+
+
+def test_pre_run_worker_nodes_not_resolved_for_cleanup_only(prerun_env):
+    """无 workload 的 standalone cleanup：不解析节点集。"""
+    ctx = fixtures.prerun.pre_run(fixtures.make_run_specs(specs=[]))
+    assert "worker_nodes" not in ctx

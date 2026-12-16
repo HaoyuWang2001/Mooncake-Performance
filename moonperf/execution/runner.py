@@ -34,7 +34,10 @@ class Runner:
         try:
             # 1) 计划：场景给逻辑拓扑，引擎给物理实现
             self._stage = "plan"
-            plan = self.engine.realize(self.scenario.plan(workload))
+            plan = self.engine.realize(
+                self.scenario.plan(self._plan_workload(ctx, workload)))
+            self._validate_plan(plan, workload)
+            self._record_plan_counts(ctx, workload, plan)
             self._plan = plan
             # 计划落地：远端坐标 + env 会话数据（deploy 分发前必须完整）
             self.scenario.prepare(ctx, plan)
@@ -98,6 +101,63 @@ class Runner:
                 log_dir=os.path.join(ctx["ts_dir"], "logs",
                                      workload["workload"]["name"]),
                 plan=plan) from exc
+
+    @staticmethod
+    def _plan_workload(ctx, workload):
+        """计划期 workload 视图：把 B 解析的 worker 节点集注入 cluster 副本。
+
+        冻结 RunSpec 不被修改（副本仅在计划期使用），Scenario.plan 接口不变；
+        场景轴 `_node_count` 优先读 `_worker_nodes`（k8s 通道 N 的来源）。
+        """
+        nodes = (ctx or {}).get("worker_nodes")
+        if not nodes:
+            return workload
+        cluster = dict((workload or {}).get("cluster") or {})
+        cluster["_worker_nodes"] = list(nodes)
+        view = dict(workload or {})
+        view["cluster"] = cluster
+        return view
+
+    def _validate_plan(self, plan, workload):
+        """多角色计划不变式预检（legacy validate_multi_role_plan 同位：
+        任何集群资源创建前失败，错误信息带 notify_count/readers 真值）。"""
+        plan = plan or {}
+        writers = plan.get("writers") or []
+        readers = plan.get("readers") or []
+        if plan.get("process_mode") == "single":
+            return
+        if not writers or not readers:
+            return
+        from moonperf.core import workers as core_workers
+        cfg = plan.get("cfg") or (
+            (workload.get("workload") or {}).get("cfg") or {})
+        base = plan.get("base") or {}
+        checked = dict(plan, writers=writers, readers=readers,
+                       notify_count=plan.get(
+                           "notify_count", base.get("notify_count", 1)))
+        label = str(cfg.get("scenario") or cfg.get("engine") or "multi-role")
+        core_workers.validate_multi_role_plan(checked, cfg, label)
+
+    @staticmethod
+    def _record_plan_counts(ctx, workload, plan):
+        """运行期真实值写入 workload cfg（legacy 同款键；CSV/报表消费）。
+
+        ``_writer_count``/``_reader_count`` 让 pipeline CSV 的 client_count
+        用真实集群总数（报表重建 plan 时 node_count=1，不能自推）；
+        ``_kvtest_nodes`` 让报表参数卡给出节点数与 ×N 口径。
+        """
+        cfg = (workload.get("workload") or {}).get("cfg")
+        if cfg is None:
+            return
+        plan = plan or {}
+        writers = plan.get("writers")
+        readers = plan.get("readers")
+        if isinstance(writers, list) and isinstance(readers, list):
+            cfg["_writer_count"] = len(writers)
+            cfg["_reader_count"] = len(readers)
+        nodes = (ctx or {}).get("worker_nodes")
+        cfg["_kvtest_nodes"] = (len(nodes) if nodes
+                                else int(plan.get("node_count") or 1))
 
     def destroy(self, ctx):
         """释放本 workload 的进程级资源；幂等、不抛。"""

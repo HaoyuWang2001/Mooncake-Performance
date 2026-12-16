@@ -47,6 +47,9 @@ def _hook(ctx, name, payload):
 
 def _node_count(workload):
     cluster = (workload or {}).get("cluster") or {}
+    resolved = cluster.get("_worker_nodes")
+    if resolved:                       # B 解析的部署工作节点集（k8s 通道唯一来源）
+        return len(resolved)
     nodes = [n for n in (cluster.get("nodes") or {})
              if not str(n).startswith("_")]
     return len(nodes) or 1

@@ -146,6 +146,61 @@ def test_runner_failure_passes_plan_to_scenario_failed():
     assert ei.value.plan is runner.engine.plan
 
 
+def test_template_plan_view_injects_worker_nodes():
+    """计划期视图带 _worker_nodes（B 解析的节点集）；冻结 workload 不被改。"""
+    seen = {}
+
+    class CaptureScenario(fixtures.RecordingScenario):
+        def plan(self, workload):
+            seen["workload"] = workload
+            return super().plan(workload)
+
+    events = []
+    workload = fixtures.make_workload("w1")
+    workload["cluster"] = {"nodes": {"n1": {}}}
+    ctx = fixtures.make_ctx(worker_nodes=["n1", "n2"])
+    fixtures.FakeRunner(events, scenario=CaptureScenario(events)).run(
+        ctx, workload)
+    assert seen["workload"]["cluster"]["_worker_nodes"] == ["n1", "n2"]
+    assert "_worker_nodes" not in workload["cluster"]      # 原件未被改
+    assert seen["workload"] is not workload
+
+
+def test_template_plan_view_absent_without_worker_nodes():
+    """ctx 无 worker_nodes（旧夹具）：workload 原样传给场景轴。"""
+    seen = {}
+
+    class CaptureScenario(fixtures.RecordingScenario):
+        def plan(self, workload):
+            seen["workload"] = workload
+            return super().plan(workload)
+
+    events = []
+    workload = fixtures.make_workload("w1")
+    fixtures.FakeRunner(events, scenario=CaptureScenario(events)).run(
+        fixtures.make_ctx(), workload)
+    assert seen["workload"] is workload
+
+
+def test_template_records_runtime_counts_in_cfg():
+    """运行期真实值写入 cfg（legacy 同款键：_writer_count/_reader_count/_kvtest_nodes）。"""
+    class MultiRoleEngine(fixtures.RecordingEngine):
+        def realize(self, plan):
+            self.events.append("engine.realize")
+            return {"writers": [{"iid": 0}, {"iid": 1}],
+                    "readers": [{"iid": 2}, {"iid": 3}],
+                    "node_count": 2, "process_mode": "split"}
+
+    workload = fixtures.make_workload("w1")
+    workload["workload"]["cfg"].update({"duration": 10, "notify_count": 1})
+    ctx = fixtures.make_ctx(worker_nodes=["n1", "n2"])
+    fixtures.FakeRunner([], engine=MultiRoleEngine([])).run(ctx, workload)
+    cfg = workload["workload"]["cfg"]
+    assert cfg["_writer_count"] == 2
+    assert cfg["_reader_count"] == 2
+    assert cfg["_kvtest_nodes"] == 2
+
+
 def test_runner_emits_stage_dividers(capsys):
     """Runner 按阶段输出 资源创建/收集/清理收尾 分隔线（pipeline）。"""
     events = []

@@ -15,6 +15,7 @@ ctx 键集（B 下游与 C 的共同契约）：
     stop_file             协作停止文件
     cluster_snapshot      冻结视图初始快照（提交时刻刷新，见 B 主链）
     store_nodes           参与 store 的节点名（ssh 模式）
+    worker_nodes          本次 run 的部署工作节点集（计划期 N 的唯一来源）
 
 ctx 由 B 的装配点补齐 D/E 实例、check_stop 与钩子；钩子名单终稿见
 mainloop._assemble。standalone cleanup 模式（无 workload）在残留回收后即
@@ -62,6 +63,7 @@ def pre_run(run_specs):
     if not run_specs["specs"]:
         return ctx                              # standalone cleanup：到此为止
 
+    ctx["worker_nodes"] = _resolve_worker_nodes(deploy, ctx)
     ctx["ts"], ctx["ts_dir"] = _derive_identity(flags)
     if not ctx["dry_run"]:
         _prepare_local(ctx)
@@ -99,6 +101,20 @@ def _identity(run_specs):
         "cluster_snapshot": {},
         "store_nodes": [],
     }
+
+
+def _resolve_worker_nodes(deploy, ctx):
+    """本次 run 的部署工作节点集：场景计划期 N 的唯一来源（空集显式报错）。
+
+    k8s 走 Deployment.cluster_targets（legacy _k8s_pipeline_nodes：全部
+    Ready 节点）；ssh 取 cluster.json 的非内部节点。legacy 在场景入口调用
+    cluster_workers 得同一结果；此处 run 级解析一次，经 ctx 下发。
+    """
+    from moonperf.core import workers as core_workers
+    _is_k8s, names = core_workers.cluster_workers(
+        ctx["cluster"], ctx["dry_run"],
+        lambda _cluster, _dry: deploy.cluster_targets(ctx))
+    return names
 
 
 def _rel(path):
