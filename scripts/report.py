@@ -8286,8 +8286,8 @@ def _ov_agg(blocks):
 
 
 def render_overview(run_meta, scenarios, out_dir, rel_base=None):
-    """run 级总览：**每配置一卡**（跨单元聚合口径）+ 卡内单元报表链接列表
-    + 节点日志量。scenarios 的每一项是「单元」（一个 size×combo），
+    """run 级总览：**每配置一卡**（跨单元聚合口径）+ 卡内单元报表链接列表。
+    scenarios 的每一项是「单元」（一个 size×combo），
     sc["unit"] 是单元标签（如 "c4×t8 · 128KB"）。"""
     os.makedirs(out_dir, exist_ok=True)
     groups = {}
@@ -8417,40 +8417,7 @@ def render_overview(run_meta, scenarios, out_dir, rel_base=None):
             if m.get("early_stop") else "",
             metrics=metric_blocks, counts=counts, agg_note=agg_note,
             linkblock=link_block, monline=monline))
-    nodes = run_meta.get("nodes") or []
-    node_rows = "".join(
-        "<tr><td class='mono'>{n}</td><td class='n'>{p}</td>"
-        "<td class='n'>{b}</td></tr>".format(
-            n=html.escape(str(n.get("node")), quote=True), p=n.get("pods", ""),
-            b=_fmt_bytes(n.get("bytes")))
-        for n in nodes)
     body = "".join(cards)
-    if node_rows:
-        _root = str(run_meta.get("host_log_root") or "").rstrip("/")
-        _run = str(run_meta.get("run_id") or run_meta.get("run") or "")
-        _rdir = str(run_meta.get("remote_log_dir") or "").rstrip("/")
-        _ns = html.escape(str(run_meta.get("k8s_namespace") or ""), quote=True)
-        if _root and _run:
-            _where = html.escape("{}/{}/<pod>/".format(_root, _run),
-                                 quote=True)
-            _note = ("现场日志（原始 log/glog/ylt 不拉回，每 pod 一目录，"
-                     "同目录含 .log/.ylt.log/.exitrc 与 MC_LOG_DIR 的 "
-                     "<base>.glog.d/（glog 分段）；"
-                     "CLEAN-UP 不删除）：{}。登录节点 ssh &lt;节点IP&gt;；"
-                     "进入 pod：kubectl exec -it &lt;pod&gt; -n {} -- bash"
-                     .format(_where, _ns or "&lt;ns&gt;"))
-        elif _rdir:
-            _where = html.escape(_rdir + "/", quote=True)
-            _note = ("远端现场日志（原始 log/glog/ylt 不拉回）：{}。"
-                     "登录节点 ssh &lt;节点IP&gt; 查看".format(_where))
-        else:
-            _note = ("宿主机日志：&lt;host_log_root&gt;/&lt;run_id&gt;/&lt;pod&gt;/"
-                     "（CLEAN-UP 不删除）。")
-        body += ("<div class='card'><h2>节点日志量</h2><div class='wrapx'>"
-                 "<table><thead><tr><th>节点</th><th class='n'>客户端数</th>"
-                 "<th class='n'>日志量</th></tr></thead><tbody>" + node_rows +
-                 "</tbody></table></div><div class='note'>" + _note +
-                 "</div></div>")
     subtitle = " · ".join(filter(None, [
         run_meta.get("run"), run_meta.get("mode"),
         ("开始 " + run_meta["started"]) if run_meta.get("started") else "",
@@ -8485,13 +8452,6 @@ def _fmt_dur(s):
         ("{}m".format(m) if m else "") + "{}s".format(sec)
 
 
-def _fmt_bytes(n):
-    n = float(n or 0)
-    for unit in ("B", "KB", "MB", "GB", "TB"):
-        if n < 1024 or unit == "TB":
-            return "{:.1f} {}".format(n, unit) if unit != "B" else "{:.0f} B".format(n)
-        n /= 1024.0
-    return "{:.1f} TB".format(n)
 
 
 def main(argv=None):

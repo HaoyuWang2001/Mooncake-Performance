@@ -3516,18 +3516,9 @@ def _render_run_overview(ts_dir, mode="", accs=None):
         sc["unit"] = acc.get("unit") or ""
         scenarios.append(sc)
     _write_overview_units(ov_dir, os.path.basename(ts_dir), accs)
-    by_node = {}
-    for sc in scenarios:
-        for n in sc.get("nodes") or []:
-            e = by_node.setdefault(n.get("node"),
-                                   {"node": n.get("node"), "pods": 0,
-                                    "bytes": 0})
-            e["pods"] += n.get("pods") or 0
-            e["bytes"] += n.get("bytes") or 0
     run_meta = {
         "run": os.path.basename(ts_dir), "mode": mode,
         "started": time.strftime("%Y-%m-%d %H:%M:%S"),
-        "nodes": sorted(by_node.values(), key=lambda x: -(x.get("bytes") or 0)),
     }
     # 现场索引：从场景 meta 里取 host 日志根目录 / run_id / namespace
     for _sc in scenarios:
@@ -3603,13 +3594,6 @@ def _render_combined_overview(parent_dir):
             scenarios.append(sc)
     if not scenarios:
         return None
-    by_node = {}
-    for sc in scenarios:
-        for n in sc.get("nodes") or []:
-            e = by_node.setdefault(n.get("node"), {"node": n.get("node"),
-                                                    "pods": 0, "bytes": 0})
-            e["pods"] += n.get("pods") or 0
-            e["bytes"] += n.get("bytes") or 0
     started = next((str((sc.get("meta") or {}).get("started"))
                     for sc in scenarios
                     if (sc.get("meta") or {}).get("started")),
@@ -3618,8 +3602,6 @@ def _render_combined_overview(parent_dir):
         "run": os.path.basename(parent_dir.rstrip(os.sep)) or parent_dir,
         "mode": "rank+recall",
         "started": started,
-        "nodes": sorted(by_node.values(),
-                        key=lambda x: -(x.get("bytes") or 0)),
     }
     # 现场索引：两侧的 namespace / 日志根天然不同（rank 与 recall 各一套
     # namespace），并列展示而不是取其一。
