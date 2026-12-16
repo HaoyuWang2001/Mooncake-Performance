@@ -93,6 +93,34 @@ def api_instance_create(handler, query):
     return {"instance": _summary(inst)}
 
 
+def _snapshot_flag_file(snap, rel):
+    """快照 request 里的 flag 路径 -> 本地快照文件；找不到返回 None。
+
+    旧布局：<configs_root>/<rel 去掉前导 configs/>；
+    用户命名空间布局：<snap.dir>/files/<rel>（workspace/hub/users/<工号>/...）。
+    """
+    if not rel:
+        return None
+    if os.path.isabs(rel):
+        return rel if os.path.isfile(rel) else None
+    parts = rel.replace("\\", "/").split("/")
+    snap_dir = snap.get("dir")
+    if snap_dir:
+        base = (snap_dir if os.path.isabs(snap_dir)
+                else os.path.join(ROOT, snap_dir))
+        cand = os.path.join(base, "files", *parts)
+        if os.path.isfile(cand):
+            return cand
+    root = snap.get("configs_root") or ""
+    if not root:
+        return None
+    root = root if os.path.isabs(root) else os.path.join(ROOT, root)
+    if parts and parts[0] == "configs":
+        parts = parts[1:]
+    cand = os.path.join(root, *parts)
+    return cand if os.path.isfile(cand) else None
+
+
 def _apply_image_tag_override(snap, request, tag):
     """把实例快照里各 cluster 配置的 k8s.image 仅替换为 <原镜像名>:<tag>。
 
@@ -107,19 +135,11 @@ def _apply_image_tag_override(snap, request, tag):
     if not isinstance(tag, str) or not tag.strip() or "/" in tag or " " in tag:
         raise ApiError(400, "镜像 TAG 覆盖只能填 TAG（不含 / 或空格）：{}".format(tag))
     tag = tag.strip()
-    root = snap.get("configs_root") or ""
-    if not root:
+    if not (snap.get("configs_root") or snap.get("dir")):
         return
-    root = root if os.path.isabs(root) else os.path.join(ROOT, root)
     for key in ("cluster", "rank_cluster", "recall_cluster"):
-        rel = flags.get(key)
-        if not rel:
-            continue
-        parts = rel.split("/")
-        if parts and parts[0] == "configs":
-            parts = parts[1:]
-        path = os.path.join(root, *parts)
-        if not os.path.isfile(path):
+        path = _snapshot_flag_file(snap, flags.get(key))
+        if not path:
             continue
         try:
             with open(path, "r", encoding="utf-8") as f:
@@ -297,13 +317,17 @@ def api_instance_run(handler, query, iid):
     # 运行时只用创建瞬间冻结的配置（旧实例无快照 -> 沿用实时路径）
     request = snap.get("request") or original
     configs_root = snap.get("configs_root") or None
+    users_root = snap.get("users_root") or None
     # 快照 request 的三件套路径已全部改写为快照内文件；运行期不再回查活 hub
     # 的用户家目录（用户被移出 hub 也不影响已创建实例）。无快照的旧实例仍走
     # 实时配置（user=None = 当前绑定工号）。
     run_request = dict(request)
     if snap:
         run_request["user"] = "local"
-    argv = _build_run_argv(run_request, configs_root=configs_root)
+    # 预检与真实运行同根：快照双根（框架根 + 用户根）都传给 A 层加载，
+    # 否则用户命名空间配置找不到框架 _configs.json 的 engine 钉死
+    argv = _build_run_argv(run_request, configs_root=configs_root,
+                           users_root=users_root)
     identities = conflicts.run_identities(ROOT, request.get("flags") or {})
     env_extra = None
     if snap:
@@ -315,7 +339,6 @@ def api_instance_run(handler, query, iid):
                 snap["dir"] if os.path.isabs(snap["dir"])
                 else os.path.join(ROOT, snap["dir"])),
         }
-        users_root = snap.get("users_root")
         if users_root:
             # 双根同指快照：用户链也不读活 hub
             env_extra["MC_CONFIGS_USERS_ROOT"] = (
