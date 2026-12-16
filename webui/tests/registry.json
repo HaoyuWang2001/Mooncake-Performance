@@ -8722,6 +8722,19 @@
     "test_shared_status_module"
    ],
    "e2e": []
+  },
+  {
+   "id": "E-524",
+   "module": "kvtest",
+   "desc": "阶段分隔/耗时与收集阶段可见化并行化（issue #50）：log_phase 大阶段 ════ 双线 + log_phase_end 输出 'X完成: Ns' 及块后空行；'参数与环境' 改名；map_and_pull kvtest 收集并行（utils.FANOUT_WORKERS）并上屏起始/进度/汇总行；_pull_products per-instance 定向 worker（纯 kvtest 跳过扁平通用 pattern）+ 并行拉回（utils.PULL_WORKERS）+ 拉回文件数/耗时；partial reduce 耗时行",
+   "req": "",
+   "unit": [
+    "test_log_phase_end_prints_duration_and_blank",
+    "test_pull_products_mixed_keeps_python_flat_pattern",
+    "test_map_and_pull_parallel_fanout_and_summary",
+    "test_map_progress_line_emitted"
+   ],
+   "e2e": []
   }
  ]
 }

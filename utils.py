@@ -32,16 +32,38 @@ import time
 def log_phase(name, level=1):
     """Print a phase divider (blank line + untimestamped rule line).
 
-    level 1 = run/scenario phase, level 2 = stage inside a scenario. Written
-    to the console and the full detail log under the logging lock; no
-    timestamp/prefix so the divider stands out visually."""
-    line = ("──── {} ────".format(name) if level <= 1
+    level 1 = run/scenario phase (double rule ``════``), level 2 = stage
+    inside a run (``──``). Written to the console and the full detail log
+    under the logging lock; no timestamp/prefix so the divider stands out
+    visually."""
+    line = ("════ {} ════".format(name) if level <= 1
             else "  ── {} ──".format(name))
     with _LOG_LOCK:
         print("\n" + line, flush=True)
         if _DETAIL_FH is not None:
             try:
                 _DETAIL_FH.write("\n" + line + "\n")
+                _DETAIL_FH.flush()
+            except Exception:
+                pass
+
+
+def log_phase_end(name, t0):
+    """Close a stage block: one duration line + trailing blank line.
+
+    Pairs with log_phase (leading blank line) so each block is bounded by
+    blank lines above and below. The ``X完成: Ns`` line goes through log()
+    (timestamped, also in the full detail log)."""
+    try:
+        dt = max(0.0, time.time() - float(t0))
+    except (TypeError, ValueError):
+        dt = 0.0
+    log("{}完成: {:.1f}s".format(name, dt))
+    with _LOG_LOCK:
+        print("", flush=True)
+        if _DETAIL_FH is not None:
+            try:
+                _DETAIL_FH.write("\n")
                 _DETAIL_FH.flush()
             except Exception:
                 pass

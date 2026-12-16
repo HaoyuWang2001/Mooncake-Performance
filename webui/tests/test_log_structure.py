@@ -39,11 +39,25 @@ def test_log_phase_level1_and_level2(tmp_path, capsys):
     finally:
         utils.close_detail_log()
     out = capsys.readouterr().out
-    assert "\n──── 场景 demo (engine=kvtest, scenario=pipeline) ────" in out
+    assert "\n════ 场景 demo (engine=kvtest, scenario=pipeline) ════" in out
     assert "\n  ── 资源创建 ──" in out
     text = detail.read_text(encoding="utf-8")
-    assert "──── 场景 demo (engine=kvtest, scenario=pipeline) ────" in text
+    assert "════ 场景 demo (engine=kvtest, scenario=pipeline) ════" in text
     assert "  ── 资源创建 ──" in text
+
+
+def test_log_phase_end_prints_duration_and_blank(capsys, tmp_path):
+    """阶段收尾行：X完成: Ns（带时间戳，进全量日志）+ 块后空行。"""
+    detail = tmp_path / "detail.log"
+    utils.set_detail_log(str(detail))
+    try:
+        utils.log_phase_end("资源创建", time.time() - 1.2)
+    finally:
+        utils.close_detail_log()
+    out = capsys.readouterr().out
+    assert "资源创建完成: 1.2s" in out
+    assert out.endswith("\n\n")          # 块后空行
+    assert "资源创建完成: 1.2s" in detail.read_text(encoding="utf-8")
 
 
 def test_no_double_benchmark_prefix_in_source():

@@ -13,8 +13,9 @@
 """
 import os
 import posixpath
+import time
 
-from utils import log_phase
+from utils import log_phase, log_phase_end
 
 from moonperf.execution.map import map_and_pull
 from moonperf.execution.outcome import RunOutcome, ScenarioFailed
@@ -45,6 +46,7 @@ class Runner:
             # 2) 资源：工作单元与文件
             self._stage = "resources"
             log_phase("资源创建", level=2)
+            t_phase = time.time()
             self.deploy.create_workers(ctx, plan)
             # 报表主节点：配置显式 client_node 优先（直连），否则取物化后的
             # 首个工作单元（k8s 即 client pod；legacy _primary_node 同款）
@@ -56,6 +58,7 @@ class Runner:
             self._stage = "prepare"
             self.engine.prepare(ctx, plan, self.deploy)
             self.deploy.upload_files(ctx, plan, self.engine.files(plan))
+            log_phase_end("资源创建", t_phase)
             # 3) 场景执行：清库/数据准备/起跑/窗口/停止全在场景次序内
             self._stage = "execute"
             result = self.scenario.execute(
@@ -63,13 +66,17 @@ class Runner:
             # 3b) 远端 map（紧凑产物就地生成）→ 本地副本；D 后台只读本地
             self._stage = "map"
             phase = self.engine.collect_phase() or self.scenario.collect_phase()
+            t_phase = time.time()
             if phase:
                 log_phase(phase, level=2)
             map_and_pull(ctx, plan, self.deploy,
                          ctx.pop("_log_entries", []))
+            if phase:
+                log_phase_end(phase, t_phase)
             # 4) 收尾：config-end 清库 → 条件原始日志回拉 → 收尾钩子
             self._stage = "config-end"
             log_phase("清理收尾", level=2)
+            t_phase = time.time()
             self.deploy.remove_keys(
                 ctx, workload, "config-end",
                 target=self._remove_target(plan, when="config end"))
@@ -82,6 +89,7 @@ class Runner:
                         (plan or {}).get("remote_log_dir") or "", "*.log"),
                     os.path.join(ctx["ts_dir"], "logs",
                                  workload["workload"]["name"]))
+            log_phase_end("清理收尾", t_phase)
             hook = ctx.get("on_workload_end")
             if hook is not None:
                 hook(ctx, workload, plan, result)
