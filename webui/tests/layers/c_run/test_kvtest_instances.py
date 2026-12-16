@@ -204,3 +204,39 @@ def test_log_plan_summary_k8s_numa_container(monkeypatch):
     assert "NUMA/bind=off (container)" in logs[0]
     assert logs[1] == ("key pool: 8MB unbounded per writer "
                        "(key_pool_size=0)")
+
+
+def test_prepare_instances_logs_instance_lines_to_detail_only(monkeypatch, tmp_path, capsys):
+    """逐实例坐标行只进 benchmark.log（log_detail），控制台不逐行上屏。"""
+    u = fixtures.utils_module
+    logf = tmp_path / "benchmark.log"
+    u.set_detail_log(str(logf))
+    try:
+        u.set_verbose(False)
+        plan = {
+            "name": "pl", "cfg": CFG, "sizes": ["8KB"], "workers": ["n1"],
+            "base": {"per_node_qps": 20, "total_qps": 20},
+            "processes": [
+                {"kind": "managed", "role": "writer", "iid": 0,
+                 "port": 9101, "local": 0, "slot": 0},
+                {"kind": "managed", "role": "reader", "iid": 1,
+                 "port": 9201, "local": 0, "slot": 0},
+            ],
+        }
+        instances.prepare_instances(_ctx(), plan, NoBind())
+        out = capsys.readouterr().out
+        assert "[kvtest] i0 writer on" not in out
+        assert "[kvtest] i1 reader on" not in out
+        text = logf.read_text(encoding="utf-8")
+        assert "[kvtest] i0 writer on n1: qps=20" in text
+        assert "[kvtest] i1 reader on n1: qps=0" in text
+        # basic 单客户端路径同规则
+        bplan = _basic_plan(1)
+        instances.prepare_instances(_ctx(), bplan, NoBind())
+        out = capsys.readouterr().out
+        assert "[kvtest] i0 client on" not in out
+        assert "[kvtest] i0 client on n1: keys=[0,1000)" in \
+            logf.read_text(encoding="utf-8")
+    finally:
+        u.set_verbose(False)
+        u.close_detail_log()

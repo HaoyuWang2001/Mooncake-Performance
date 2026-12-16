@@ -342,3 +342,88 @@ def test_finalize_logs_wrap_phase_sweep_skipped_and_done(env, monkeypatch):
     assert phases == ["运行收尾"]
     assert "sweep-end remove-keys skipped (store already clean)" in logs
     assert any(msg.startswith("done. results in ") for msg in logs)
+
+
+def test_finalize_keep_debug_keeps_workers_and_prints_hold_phase(env, monkeypatch):
+    """失败保持现场：即使进入收尾也不删工作单元（pod/deployment/configmap
+    留到 STOP），阶段线打「异常处理」而非「运行收尾」，阻塞在 hold。"""
+    logs, phases, events = [], [], []
+    monkeypatch.setattr(fixtures.finalize, "log",
+                        lambda msg: logs.append(msg))
+    monkeypatch.setattr(fixtures.finalize, "log_phase",
+                        lambda name, level=1: phases.append(name))
+    ctx = env
+    ctx["reporter"] = fixtures.RecordingReporter(events)
+    ctx["k8s_keep_debug"] = True
+    monkeypatch.setattr(fixtures.background, "join", lambda *a, **k: [])
+    monkeypatch.setattr(fixtures.lifecycle, "cleanup_on_exit",
+                        lambda ctx: events.append("cleanup_on_exit"))
+
+    class FakeDeploy:
+        def cleanup_run_workers(self, ctx):
+            events.append("cleanup_run_workers")
+
+    monkeypatch.setattr(fixtures.finalize, "deploy_for",
+                        lambda name: FakeDeploy())
+
+    def hold(ctx):
+        events.append("hold")
+        raise fixtures.StopRequested("stop")
+
+    monkeypatch.setattr(fixtures.lifecycle, "hold_for_debug", hold)
+
+    with pytest.raises(fixtures.StopRequested):
+        fixtures.finalize.finalize(ctx, [], ["w1"], None)
+    assert phases == ["异常处理"]
+    assert "cleanup_run_workers" not in events
+    assert "cleanup_on_exit" not in events
+    assert "hold" in events
+    assert any(msg.startswith("done. results in ") for msg in logs)
+
+
+def test_finalize_keep_debug_with_clean_up_skips_hold(env, monkeypatch):
+    """--clean-up + keep-debug：仍不删工作单元/不拆部署，但不 hold。"""
+    phases, events = [], []
+    monkeypatch.setattr(fixtures.finalize, "log_phase",
+                        lambda name, level=1: phases.append(name))
+    ctx = env
+    ctx["reporter"] = fixtures.RecordingReporter(events)
+    ctx["k8s_keep_debug"] = True
+    ctx["flags"]["clean_up"] = True
+    monkeypatch.setattr(fixtures.background, "join", lambda *a, **k: [])
+    monkeypatch.setattr(fixtures.lifecycle, "cleanup_on_exit",
+                        lambda ctx: events.append("cleanup_on_exit"))
+    monkeypatch.setattr(fixtures.lifecycle, "reap_leftovers",
+                        lambda ctx: events.append("reap"))
+    monkeypatch.setattr(fixtures.lifecycle, "cleanup_cluster",
+                        lambda ctx: events.append("cleanup_cluster"))
+
+    class FakeDeploy:
+        def cleanup_run_workers(self, ctx):
+            events.append("cleanup_run_workers")
+
+    monkeypatch.setattr(fixtures.finalize, "deploy_for",
+                        lambda name: FakeDeploy())
+    monkeypatch.setattr(fixtures.lifecycle, "hold_for_debug",
+                        lambda ctx: events.append("hold"))
+
+    fixtures.finalize.finalize(ctx, [], ["w1"], None)
+    assert phases == ["运行收尾"]
+    assert "cleanup_run_workers" not in events
+    assert "cleanup_on_exit" not in events
+    assert "hold" not in events
+    assert events.index("reap") < events.index("cleanup_cluster")
+
+
+def test_stop_settles_logs_wrap_phase_before_cleanup(env, monkeypatch):
+    """STOP/Ctrl+C（含异常处理 hold 后 STOP）→「运行收尾」阶段线 + 停机清理。"""
+    events = []
+    monkeypatch.setattr(fixtures.mainloop, "log_phase",
+                        lambda name, level=1: events.append(("phase", name)))
+    monkeypatch.setattr(fixtures.lifecycle, "cleanup_on_stop",
+                        lambda ctx: events.append("cleanup_on_stop"))
+    monkeypatch.setattr(fixtures.lifecycle, "unregister_cleanup",
+                        lambda: events.append("unregister"))
+
+    fixtures.mainloop._settle_on_stop(env, [])
+    assert events == [("phase", "运行收尾"), "cleanup_on_stop", "unregister"]

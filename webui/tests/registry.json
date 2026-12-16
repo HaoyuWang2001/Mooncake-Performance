@@ -8665,6 +8665,21 @@
     "test_instance_run_uses_snapshot_after_user_removed"
    ],
    "e2e": []
+  },
+  {
+   "id": "E-520",
+   "module": "benchmark",
+   "desc": "失败处理与控制台契约向 legacy 对齐（issue #45）：k8s 失败 keep-debug 时不删工作单元（pod/deployment/configmap 留到 STOP），finalize 打「异常处理」阶段线并 hold，STOP/Ctrl+C 后 _settle_on_stop 打「运行收尾」+ cleanup_on_stop；--clean-up 时不 hold；k8s pod ready 逐 pod 进 benchmark.log（log_agg）控制台一行汇总「pods ready: N/N (role=)」；kvtest 逐实例坐标行降为 log_detail（控制台只留 launched 汇总行）；健康门等待每 10s 进度行「实例正在就绪: done/total (Ns)」",
+   "req": "",
+   "unit": [
+    "test_finalize_keep_debug_keeps_workers_and_prints_hold_phase",
+    "test_finalize_keep_debug_with_clean_up_skips_hold",
+    "test_stop_settles_logs_wrap_phase_before_cleanup",
+    "test_kvtest_health_gate_logs_progress_every_10s",
+    "test_prepare_instances_logs_instance_lines_to_detail_only",
+    "test_k8s_pod_ready_lines_fold_to_one_console_summary"
+   ],
+   "e2e": []
   }
  ]
 }

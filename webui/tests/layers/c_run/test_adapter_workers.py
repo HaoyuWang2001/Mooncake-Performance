@@ -123,3 +123,65 @@ def test_k8s_bind_rejects_missing_pods(monkeypatch):
     with pytest.raises(surface.DeploymentError, match="0/1 pods"):
         fn(cluster, plan, "T", "put",
            [{"kind": "deployment", "role": "writer", "replicas": 1}], False)
+
+
+def test_k8s_pod_ready_lines_fold_to_one_console_summary(monkeypatch, tmp_path,
+                                                        capsys):
+    """逐 pod ready 行只进 benchmark.log；控制台仅一行汇总（动作 + 数量/角色）。
+    覆盖 per-role Deployment 与 split_pod（一 pod 双进程）两条绑定路径。"""
+    u = fixtures.utils_module
+    logf = tmp_path / "benchmark.log"
+    u.set_detail_log(str(logf))
+    with u._LOG_LOCK:
+        u._AGG.clear()
+    try:
+        u.set_verbose(False)
+        monkeypatch.setattr(
+            fixtures.k8s_workers_module, "k8s_settings",
+            lambda cluster: {"namespace": "ns",
+                             "controller_workspace": "/ws"})
+        monkeypatch.setattr(
+            fixtures.k8s_workers_module, "wait_pod_ready",
+            lambda cluster, pod, **k: ("10.0.0.1", "node-a"))
+        monkeypatch.setattr(
+            fixtures.k8s_workers_module, "_k8s_pod_host_ip",
+            lambda c, ns, pod: "192.168.1.1")
+        monkeypatch.setattr(
+            fixtures.k8s_workers_module, "deployment_pods",
+            lambda cluster, run_label, role, dry_run=False:
+                ["T-put-%s-000" % role, "T-put-%s-001" % role])
+        cluster = _k8s_cluster()
+        plan = {"processes": [{"role": "writer", "node": None},
+                              {"role": "writer", "node": None}]}
+        fixtures.k8s_deployment_module._bind_worker_pods(
+            cluster, plan, "T", "put",
+            [{"kind": "deployment", "role": "writer", "replicas": 2}],
+            False)
+        out = capsys.readouterr().out
+        assert "pod T-put-writer-000 ready" not in out
+        assert "pod T-put-writer-001 ready" not in out
+        assert out.count("[k8s] pods ready:") == 1
+        assert "[k8s] pods ready: 2/2 (role=writer)" in out
+        text = logf.read_text(encoding="utf-8")
+        assert "[k8s] pod T-put-writer-000 ready (role=writer, ns=ns" in text
+        assert "[k8s] pod T-put-writer-001 ready (role=writer, ns=ns" in text
+        # split_pod（一 pod 双进程）路径同规则：role=client 汇总
+        monkeypatch.setattr(
+            fixtures.k8s_workers_module, "deployment_pods",
+            lambda cluster, run_label, role, dry_run=False:
+                ["T-put-client-000"])
+        splan = {"split_pod": True,
+                 "clients": [{"node": None}], "writers": [{"node": None}],
+                 "readers": [{"node": None}], "processes": []}
+        fixtures.k8s_deployment_module._bind_split_pods(
+            _k8s_cluster(), splan, "T",
+            [{"kind": "deployment", "role": "client", "replicas": 1}],
+            False, fixtures.k8s_workers_module)
+        out = capsys.readouterr().out
+        assert "pod T-put-client-000 ready" not in out
+        assert "[k8s] pods ready: 1/1 (role=client)" in out
+    finally:
+        u.set_verbose(False)
+        with u._LOG_LOCK:
+            u._AGG.clear()
+        u.close_detail_log()

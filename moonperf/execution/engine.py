@@ -530,6 +530,7 @@ def _health_gate(ctx, deploy, entries, timeout_s):
         return
     pending = list(entries)
     started = time.time()
+    last_progress = started
     what = "instances"
     log("[kvtest] launched {} {}, waiting health gate (timeout {}s)".format(
         len(pending), what, int(timeout_s)))
@@ -542,11 +543,16 @@ def _health_gate(ctx, deploy, entries, timeout_s):
             log("[kvtest] health gate: {}/{} {} healthy ({:.1f}s)".format(
                 len(entries), len(entries), what, time.time() - started))
             return
-        if time.time() - started > timeout_s:
+        now = time.time()
+        if now - started > timeout_s:
             raise InstanceGateError(
                 "kvtest health gate timed out after {}s: {}/{} not healthy: "
                 "{}".format(int(timeout_s), len(pending), len(entries),
                             ", ".join("i{} on {}".format(e.get("iid"),
                                                          e["node"])
                                       for e in pending[:8])), pending)
+        if now - last_progress >= 10:
+            last_progress = now
+            log("[kvtest] 实例正在就绪: {}/{} ({:.0f}s)".format(
+                len(entries) - len(pending), len(entries), now - started))
         time.sleep(2)

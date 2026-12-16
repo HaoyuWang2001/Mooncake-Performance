@@ -8,7 +8,7 @@ import time
 
 from utils import (
     controller_desc, controller_put, controller_run, kubectl_prefix, log,
-    log_detail)
+    log_agg, log_detail)
 
 from ..envgen import build_k8s_env_content
 from ..payloads import CONFIGMAP_FILES, env_mooncake_path, trace_tree_payload
@@ -345,6 +345,6 @@ def register_pod(cluster, pod, role, run_label, dry_run=False):
         "_run_label": run_label, "_role": role,
         "ip": ip, "fabric_ip": ip, "host_ip": host_ip}
     if not dry_run:
-        log("[k8s] pod {} ready (role={}, ns={}, ip={}, node={})".format(
-            pod, role, ns, ip, k8s_node or "?"))
+        log_agg("k8s.pods", "[k8s] pod {} ready (role={}, ns={}, ip={}, "
+                "node={})".format(pod, role, ns, ip, k8s_node or "?"))
     return pod
