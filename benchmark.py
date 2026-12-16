@@ -1978,6 +1978,8 @@ def cleanup_k8s_namespace(cluster, dry_run=False):
         else:
             log("[WARN] namespace {} is not managed by mcbench; not deleted"
                 "".format(ns))
+    else:
+        log("namespace {} does not exist; nothing to delete".format(ns))
     keys = {(c.get("ip"), c.get("_ctx", ""), ns)}
     kept = [e for e in state_load()
             if (e.get("controller"), e.get("context") or "",

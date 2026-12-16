@@ -123,6 +123,32 @@ def test_stop_requested_settles_and_reraises(env, monkeypatch):
     assert "unregister" in events
 
 
+def test_stop_during_finalize_logs_settlement(env, monkeypatch):
+    """停止落在收尾窗口（sweep-end 抛 StopRequested）时，日志尾巴仍是
+    「停止收尾」+ 终局行，不会被 finalize 的分隔线截断。"""
+    logs, phases = [], []
+    monkeypatch.setattr(fixtures.mainloop, "log",
+                        lambda msg: logs.append(msg))
+    monkeypatch.setattr(fixtures.mainloop, "log_phase",
+                        lambda name, level=1: phases.append(name))
+    runner = fixtures.FakeRunner(outcome=fixtures.make_outcome("w1"))
+    monkeypatch.setattr(fixtures.mainloop, "runner_for",
+                        lambda workload: runner)
+
+    def finalize_raises(*args):
+        raise fixtures.StopRequested("stop")
+
+    monkeypatch.setattr(fixtures.finalize, "finalize", finalize_raises)
+    monkeypatch.setattr(fixtures.lifecycle, "cleanup_on_stop", lambda ctx: None)
+    monkeypatch.setattr(fixtures.lifecycle, "unregister_cleanup", lambda: None)
+
+    with pytest.raises(fixtures.StopRequested):
+        surface.run({"specs": [fixtures.make_workload("w1")]})
+
+    assert phases[-1] == "停止收尾"
+    assert logs[-1].startswith("[STOP] cleanup done")
+
+
 def test_bug_exception_propagates_uncaught(env, monkeypatch):
     w = fixtures.make_workload("w1")
     runner = fixtures.FakeRunner(raises=ValueError("bug"))
@@ -416,14 +442,23 @@ def test_finalize_keep_debug_with_clean_up_skips_hold(env, monkeypatch):
 
 
 def test_stop_settles_logs_wrap_phase_before_cleanup(env, monkeypatch):
-    """STOP/Ctrl+C（含异常处理 hold 后 STOP）→「运行收尾」阶段线 + 停机清理。"""
+    """STOP/Ctrl+C（含异常处理 hold 后 STOP）→「停止收尾」阶段线、
+    requested/done 终局行、停机清理。"""
     events = []
     monkeypatch.setattr(fixtures.mainloop, "log_phase",
                         lambda name, level=1: events.append(("phase", name)))
+    monkeypatch.setattr(fixtures.mainloop, "log",
+                        lambda msg: events.append(("log", msg)))
     monkeypatch.setattr(fixtures.lifecycle, "cleanup_on_stop",
                         lambda ctx: events.append("cleanup_on_stop"))
     monkeypatch.setattr(fixtures.lifecycle, "unregister_cleanup",
                         lambda: events.append("unregister"))
 
     fixtures.mainloop._settle_on_stop(env, [])
-    assert events == [("phase", "运行收尾"), "cleanup_on_stop", "unregister"]
+    assert events[0] == ("phase", "停止收尾")
+    assert events[1] == ("log", "[STOP] requested: joining background tasks "
+                                "and cleaning up ...")
+    assert events[2] == "cleanup_on_stop"
+    assert events[3][0] == "log"
+    assert events[3][1].startswith("[STOP] cleanup done")
+    assert events[4] == "unregister"

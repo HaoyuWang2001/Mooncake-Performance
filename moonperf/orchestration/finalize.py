@@ -60,7 +60,7 @@ def finalize(ctx, outcomes, failed, last_success):
         lifecycle.cleanup_cluster(ctx)
 
     # g) keep-debug：异常处理——保留现场、阻塞等待 STOP/Ctrl+C；收场交给
-    #    停机路径（_settle_on_stop 打「运行收尾」+ cleanup_on_stop）
+    #    停机路径（_settle_on_stop 打「停止收尾」+ cleanup_on_stop）
     if keep_debug and not clean_up:
         log_phase("异常处理")
         lifecycle.hold_for_debug(ctx)            # 抛出 StopRequested

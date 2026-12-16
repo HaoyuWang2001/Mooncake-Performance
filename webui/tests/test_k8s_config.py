@@ -223,6 +223,22 @@ def test_namespace_lifecycle(monkeypatch, tmp_path):
     assert open(bm.STATE_FILE).read().strip() == ""
 
 
+def test_cleanup_k8s_namespace_logs_missing_namespace(monkeypatch, tmp_path):
+    """停止收场时 namespace 已不存在也要有一行交代（原先完全静默）。"""
+    c = _cluster()
+    c["_controller"] = bm.build_controller(c)
+    logs = []
+    monkeypatch.setattr(bm, "log", lambda msg: logs.append(msg))
+    monkeypatch.setattr(bm, "STATE_FILE", str(tmp_path / ".state"))
+    monkeypatch.setattr(bm, "controller_run",
+                        lambda controller, args, check=True, timeout=None:
+                        ("", 1))
+
+    bm.cleanup_k8s_namespace(c)
+
+    assert any("does not exist" in msg for msg in logs)
+
+
 def test_reap_stale_namespace(monkeypatch, tmp_path):
     c = _cluster()
     c["_controller"] = bm.build_controller(c)

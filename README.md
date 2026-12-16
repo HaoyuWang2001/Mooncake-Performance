@@ -568,7 +568,7 @@ downward API 提供；后者是 TENT 的 `rpc_server_hostname`）；
 **编排器日志带时间戳**：所有 `[benchmark]` 日志行以 `[HH:MM:SS]` 开头；阶段分割行
 （`──── 阶段 ────` / `  ── 子阶段 ──`）不带时间戳，且前置一个空行，便于快速定位
 「run 参数与环境 / run 初始化 / 场景 engine×scenario / 资源创建 / 清库 remove-keys /
-启动实例 / 测量 / 收集 / 清理收尾 / 运行收尾」。中文只保留在分割行、`store mem` 的
+启动实例 / 测量 / 收集 / 清理收尾 / 运行收尾 / 停止收尾」。中文只保留在分割行、`store mem` 的
 `本测试实际将使用容量` 与 `[探测]/[配置]`、心跳、kvtest 退出进度和 `/stop` 通知；
 其余一律英文（`Results` / `benchmark log`、`params:`、`key pool` / `key space`、
 upload/configmap/deployment/pod 的动作词、`health gate` / `rendezvous`、`NUMA/bind` 等）。

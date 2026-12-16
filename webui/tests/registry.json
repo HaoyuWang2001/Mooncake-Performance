@@ -8583,7 +8583,7 @@
   {
    "id": "E-516",
    "module": "benchmark",
-   "desc": "新架构日志对齐 legacy 契约：阶段分隔线（run 参数与环境/run 初始化/场景/资源创建/清库 remove-keys/启动实例/测量/收集/清理收尾/运行收尾）、参数与键池汇总、k8s 设置行与 master dns 解析行、健康门 launched/healthy 行、停止进度与退出汇总、overview/done/dry-run 收尾行、remove-keys 阶段 running/done 行",
+   "desc": "新架构日志对齐 legacy 契约：阶段分隔线（run 参数与环境/run 初始化/场景/资源创建/清库 remove-keys/启动实例/测量/收集/清理收尾/运行收尾/停止收尾）、参数与键池汇总、k8s 设置行与 master dns 解析行、健康门 launched/healthy 行、停止进度与退出汇总、停止收尾 requested/done 终局行、namespace 缺失说明行、overview/done/dry-run 收尾行、remove-keys 阶段 running/done 行",
    "req": "",
    "unit": [
     "test_kvtest_pipeline_log_alignment",
@@ -8597,7 +8597,9 @@
     "test_write_run_report_logs_overview_path",
     "test_pre_run_logs_phase_dividers",
     "test_mainloop_logs_scenario_header_and_dry_complete",
-    "test_finalize_logs_wrap_phase_sweep_skipped_and_done"
+    "test_finalize_logs_wrap_phase_sweep_skipped_and_done",
+    "test_stop_during_finalize_logs_settlement",
+    "test_cleanup_k8s_namespace_logs_missing_namespace"
    ],
    "e2e": []
   },
@@ -8671,7 +8673,7 @@
   {
    "id": "E-520",
    "module": "benchmark",
-   "desc": "失败处理与控制台契约向 legacy 对齐（issue #45）：k8s 失败 keep-debug 时不删工作单元（pod/deployment/configmap 留到 STOP），finalize 打「异常处理」阶段线并 hold，STOP/Ctrl+C 后 _settle_on_stop 打「运行收尾」+ cleanup_on_stop；--clean-up 时不 hold；k8s pod ready 逐 pod 进 benchmark.log（log_agg）控制台一行汇总「pods ready: N/N (role=)」；kvtest 逐实例坐标行降为 log_detail（控制台只留 launched 汇总行）；健康门等待每 10s 进度行「实例正在就绪: done/total (Ns)」",
+   "desc": "失败处理与控制台契约向 legacy 对齐（issue #45）：k8s 失败 keep-debug 时不删工作单元（pod/deployment/configmap 留到 STOP），finalize 打「异常处理」阶段线并 hold，STOP/Ctrl+C 后 _settle_on_stop 打「停止收尾」+ cleanup_on_stop；--clean-up 时不 hold；k8s pod ready 逐 pod 进 benchmark.log（log_agg）控制台一行汇总「pods ready: N/N (role=)」；kvtest 逐实例坐标行降为 log_detail（控制台只留 launched 汇总行）；健康门等待每 10s 进度行「实例正在就绪: done/total (Ns)」",
    "req": "",
    "unit": [
     "test_finalize_keep_debug_keeps_workers_and_prints_hold_phase",

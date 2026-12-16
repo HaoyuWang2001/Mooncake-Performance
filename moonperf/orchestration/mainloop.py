@@ -103,14 +103,22 @@ def _report_failure_diagnostics(ctx, exc):
 
 
 def _settle_on_stop(ctx, failed):
-    """停机收场：汇合已提交的后台任务；随后 C 清理本次启动的残留。"""
+    """停机收场：汇合已提交的后台任务；随后 C 清理本次启动的残留。
+
+    停止路径必须自带可见终局：stop 文件触发的停止没有信号处理器那一行
+    ``[STOP] signal ...``，若此处静默，日志只剩触发点之前的最后一行
+    （分隔线还叫「运行收尾」，容易被读成正常结束）。
+    """
+    log_phase("停止收尾")
+    log("[STOP] requested: joining background tasks and cleaning up ...")
     for name, ok, _res, err in background.join():
         if not ok:
             failed.append(name)
             log("[FAIL] scenario {}: {}".format(name, err))
     # 【接缝】在途 workload 的拉日志 + 早报表：随 C 运行层设计落定
-    log_phase("运行收尾")
     lifecycle.cleanup_on_stop(ctx)
+    log("[STOP] cleanup done: background joined, deployment leftovers cleaned"
+        " (logs/outputs kept)")
     lifecycle.unregister_cleanup()
 
 
