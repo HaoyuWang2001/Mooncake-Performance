@@ -271,3 +271,95 @@ def test_write_run_report_logs_overview_path(monkeypatch, tmp_path):
     assert len(logs) == 1
     assert logs[0].startswith("[report] overview -> ")
     assert logs[0].endswith("overview.html")
+
+
+# ---- E-518：运行期真实值喂入 live 报表路径 --------------------------------
+
+def test_generate_reports_nodes_fallback_from_cfg(monkeypatch):
+    """节点数缺省取 cfg['_kvtest_nodes']（legacy report_kwargs nodes 同位）。"""
+    seen = {}
+
+    def fake_units(cfg, d, f, **kw):
+        seen.update(kw)
+        return ["/x/report.html"]
+
+    monkeypatch.setattr(_impl, "_generate_report_units", fake_units)
+    cfg = {"scenario": "pipeline", "engine": "python", "_kvtest_nodes": 6}
+    assert _impl._generate_reports(
+        cfg, "/tmp/x", _impl.Flags({}), mode="pipeline") == ["/x/report.html"]
+    assert seen["nodes"] == 6
+    seen.clear()
+    _impl._generate_reports(cfg, "/tmp/x", _impl.Flags({}), mode="pipeline",
+                            nodes=2)
+    assert seen["nodes"] == 2          # 显式 nodes 优先
+
+
+def test_kvtest_render_stage_fills_params_with_runtime_nodes(
+        tmp_path, monkeypatch):
+    """live kvtest 参数卡：reduced 无 params 时按 cfg 生成（节点数/×N 用真值）。"""
+    unit = tmp_path / "report" / "8KB"
+    unit.mkdir(parents=True)
+    (unit / "reduced.json").write_text(json.dumps({
+        "meta": {"config": "w1", "mode": "pipeline", "scenario": "pipeline",
+                 "engine": "kvtest", "deploy": "k8s", "unit": "8KB",
+                 "unit_size": "8KB"},
+        "sizes": {}}), encoding="utf-8")
+
+    class FakeRP:
+        def __init__(self):
+            self.seen = None
+
+        def render_scenario(self, data, out_dir, echarts, rel_base=None):
+            self.seen = data
+            return (os.path.join(out_dir, "report.html"),
+                    os.path.join(out_dir, "data.js"))
+
+    fake = FakeRP()
+    monkeypatch.setattr(_impl, "_report_module", lambda: fake)
+    cfg = {"scenario": "pipeline", "engine": "kvtest", "protocol": "tcp",
+           "data_size": ["8KB"], "duration": 10, "base_qps": 105,
+           "qps_multiple": 1, "notify_count": 4,
+           "writer": {"count_per_node": 2, "operation": "upsert_from"},
+           "reader": {"count_per_node": 2, "operation": "get_buffer",
+                      "num_threads": 1},
+           "_kvtest_nodes": 3}
+    written = _impl._kvtest_render_stage(
+        cfg, str(tmp_path), _impl.Flags({}))
+    assert written and written[0].endswith("report.html")
+    params = dict(fake.seen["meta"]["params"])
+    assert params["节点数"] == 3
+    assert "105 × 3 节点" in params["目标写 QPS"]
+    meta = json.loads((unit / "meta.json").read_text(encoding="utf-8"))
+    assert meta["params"] == fake.seen["meta"]["params"]
+
+
+def test_scenario_csv_client_count_uses_runtime_totals(tmp_path):
+    """pipeline CSV client_count 取运行期真实总数（不是 'N*1' 回退串）。"""
+    def inst(iid, role, op):
+        return {"iid": iid, "role": role, "op": op, "node": "10.0.0.1",
+                "total": 10, "success": 10, "failure": 0, "wall_s": 10.0,
+                "bytes": 10 * 8192, "avg_ms": 1.0, "min_ms": 0.5,
+                "max_ms": 2.0, "pcts": dict(_PCTS), "thresholds": {},
+                "notify": {}, "queue": {}}
+
+    _write_reduced(tmp_path, {"config": "w1", "scenario": "pipeline",
+                              "engine": "kvtest", "deploy": "k8s"},
+                   {"8KB": {"role_summaries": {"writer": dict(_PCTS),
+                                               "reader": dict(_PCTS)}}},
+                   [inst(0, "writer", "upsert_from"),
+                    inst(1, "writer", "upsert_from"),
+                    inst(2, "reader", "get_buffer"),
+                    inst(3, "reader", "get_buffer")])
+    cfg = {"scenario": "pipeline", "engine": "kvtest",
+           "writer_and_reader_in_one_pod": True, "protocol": "tcp",
+           "data_size": ["8KB"], "duration": 10, "base_qps": 105,
+           "writer": {"count_per_node": 2, "port_base": 9101,
+                      "operation": "upsert_from"},
+           "reader": {"count_per_node": 2, "port_base": 9201,
+                      "num_threads": 1, "operation": "get_buffer"},
+           "kvtest": {"key_pool_size": 128},
+           "_writer_count": 6, "_reader_count": 6}
+    rows = _impl.write_scenario_csv(str(tmp_path), cfg, "T", "/cfg/w1.json",
+                                    None, [], result_dir=str(tmp_path))
+    assert rows
+    assert all(r["client_count"] == 6 for r in rows)

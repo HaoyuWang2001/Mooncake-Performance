@@ -171,8 +171,11 @@ class K8sDeployment(Deployment):
 
     # ---- 目标 / 分发 / 执行 -------------------------------------------
     def cluster_targets(self, cluster):
-        return sorted(n for n in (cluster.get("nodes") or {})
-                      if not str(n).startswith("_"))
+        """本次可用的部署目标：集群全部 Ready 节点（legacy _k8s_pipeline_nodes
+        同源；master 参与作业，计划期 N 的来源）。pod 是落地后的工作单元，
+        不在此处。"""
+        bm = _bm()
+        return bm._k8s_pipeline_nodes(cluster, False)
 
     def ensure_workers(self, cluster, plan, *, ts, cfg_name, dry_run=False):
         """物化 ConfigMap + worker_specs（pod / per-role Deployment）+ 绑定。

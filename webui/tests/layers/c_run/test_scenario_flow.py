@@ -27,7 +27,7 @@ PIPE_CFG = {
     "qps_multiple": 1,
     "writer": {"count_per_node": 1, "port_base": 9101},
     "reader": {"count_per_node": 1, "port_base": 9201, "num_threads": 1},
-    "duration": 0,
+    "duration": 0.01,                # pipeline 预检要求 duration > 0
 }
 
 
@@ -181,3 +181,89 @@ def test_kvtest_pipeline_log_alignment(capsys):
     assert pos == sorted(pos), out
     assert "sizes=1MB" in out
     assert "NUMA/bind=off" in out
+
+
+# ---- E-518：worker 节点集 → 计划 N；多角色预检；运行期真实计数 ----------------
+
+def test_pipeline_plan_scales_from_worker_nodes():
+    """N 取 B 解析的 worker_nodes（k8s 通道无 cluster.nodes 时不再是 1）。"""
+    cfg = dict(PIPE_CFG, duration=10)
+    workload = {"engine": "python", "scenario": "pipeline", "deploy": "ssh",
+                "workload": {"name": "w1", "path": "", "cfg": cfg}}
+    runner = surface.runner_for(workload)
+    rec = fixtures.RecordingCDeploy(exec_result="123")
+    runner.deploy = rec
+    ctx = _ctx()
+    ctx["deploy"] = "ssh"
+    ctx["worker_nodes"] = ["n1", "n2", "n3"]
+    seen = {}
+    ctx["on_workload_end"] = lambda _c, _w, plan, _r: seen.update(plan)
+    runner.run(ctx, workload)
+    assert seen["node_count"] == 3
+    assert len(seen["writers"]) == 3 and len(seen["readers"]) == 3
+    assert [w["slot"] for w in seen["writers"]] == [0, 1, 2]
+    assert cfg["_writer_count"] == 3 and cfg["_reader_count"] == 3
+    assert cfg["_kvtest_nodes"] == 3
+
+
+def test_kvtest_pipeline_plan_scales_from_worker_nodes():
+    """kvtest one-pod 拓扑同源：clients/writers/readers = cpn × N。"""
+    cfg = {
+        "scenario": "pipeline", "engine": "kvtest",
+        "writer_and_reader_in_one_pod": True,
+        "protocol": "tcp", "data_size": ["1MB"], "base_qps": 105,
+        "qps_multiple": 1, "notify_count": 4, "batch_size": 1,
+        "writer": {"operation": "put", "count_per_node": 2,
+                   "port_base": 9101},
+        "reader": {"operation": "get_buffer", "count_per_node": 2,
+                   "port_base": 9201, "num_threads": 1},
+        "duration": 0.01,
+    }
+    workload = {"engine": "kvtest", "scenario": "pipeline", "deploy": "k8s",
+                "workload": {"name": "w1", "path": "", "cfg": cfg},
+                "cluster": {"nodes": {}}}
+    runner = surface.runner_for(workload)
+    runner.deploy = fixtures.RecordingCDeploy(exec_result="123")
+    ctx = _ctx()
+    ctx["deploy"] = "k8s"
+    ctx["worker_nodes"] = ["n1", "n2", "n3"]
+    seen = {}
+    ctx["on_workload_end"] = lambda _c, _w, plan, _r: seen.update(plan)
+    runner.run(ctx, workload)
+    assert seen["node_count"] == 3
+    assert len(seen["clients"]) == 6
+    assert len(seen["writers"]) == 6 and len(seen["readers"]) == 6
+    assert cfg["_writer_count"] == 6 and cfg["_reader_count"] == 6
+    assert cfg["_kvtest_nodes"] == 3
+
+
+def test_runner_plan_stage_rejects_notify_count_exceeding_readers():
+    """多角色预检：notify_count > readers 在 plan 段失败（建资源前）。"""
+    cfg = dict(PIPE_CFG, duration=10, notify_count=5)
+    workload = {"engine": "python", "scenario": "pipeline", "deploy": "ssh",
+                "workload": {"name": "w1", "path": "", "cfg": cfg}}
+    runner = surface.runner_for(workload)
+    rec = fixtures.RecordingCDeploy(exec_result="123")
+    runner.deploy = rec
+    ctx = _ctx()
+    ctx["worker_nodes"] = ["n1", "n2"]
+    with pytest.raises(surface.ScenarioFailed) as ei:
+        runner.run(ctx, workload)
+    assert ei.value.stage == "plan"
+    assert "notify_count=5 exceeds reader count 2" in str(ei.value.cause)
+    assert "create_workers" not in rec.events
+
+
+def test_runner_plan_stage_requires_positive_duration():
+    """pipeline 预检要求 duration > 0（legacy validate_multi_role_plan 同款）。"""
+    cfg = dict(PIPE_CFG, duration=0)
+    workload = {"engine": "python", "scenario": "pipeline", "deploy": "ssh",
+                "workload": {"name": "w1", "path": "", "cfg": cfg}}
+    runner = surface.runner_for(workload)
+    rec = fixtures.RecordingCDeploy(exec_result="123")
+    runner.deploy = rec
+    with pytest.raises(surface.ScenarioFailed) as ei:
+        runner.run(_ctx(), workload)
+    assert ei.value.stage == "plan"
+    assert "duration > 0" in str(ei.value.cause)
+    assert "create_workers" not in rec.events

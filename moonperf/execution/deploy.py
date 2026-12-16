@@ -48,6 +48,10 @@ class Deploy:
         if settings:
             ctx["globals"]["_pod_workspace"] = settings["pod_workspace"]
 
+    def cluster_targets(self, ctx):
+        """本次 run 的部署工作节点集（计划期 N 的唯一来源；端口提供）。"""
+        return list(self._port(ctx).cluster_targets(ctx["cluster"]) or [])
+
     def log_settings(self, ctx):
         """部署通道的启动参数摘要行（无专属行的通道为空操作）。"""
         return None

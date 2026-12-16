@@ -8613,6 +8613,29 @@
     "test_kvtest_start_two_children_align_at_barrier"
    ],
    "e2e": []
+  },
+  {
+   "id": "E-518",
+   "module": "benchmark",
+   "desc": "k8s 通道 worker 节点集解析与多角色计划预检（legacy cluster_workers/validate_multi_role_plan 接线）：Deployment.cluster_targets（k8s 复用 legacy _k8s_pipeline_nodes 取全部 Ready 节点；ssh 取 cluster.nodes），prerun 解析入 ctx.worker_nodes（空集显式报错，cleanup-only 不解析）；Runner 计划期构造带 _worker_nodes 的 workload 视图（冻结 RunSpec 不改、Scenario 接口不变），_node_count 优先读它（basic/pipeline 同修，N 不再是 1）；多角色计划 plan 段接回 notify_count<=readers 与 duration>0 预检（建资源前失败）；运行期注入 _writer_count/_reader_count/_kvtest_nodes，live 报表消费（CSV client_count 真数、节点数/×N 参数、kvtest 参数卡补齐）",
+   "req": "",
+   "unit": [
+    "test_pre_run_resolves_worker_nodes_ssh",
+    "test_pre_run_resolves_worker_nodes_k8s",
+    "test_pre_run_empty_worker_nodes_is_explicit_error",
+    "test_pre_run_worker_nodes_not_resolved_for_cleanup_only",
+    "test_template_plan_view_injects_worker_nodes",
+    "test_template_plan_view_absent_without_worker_nodes",
+    "test_template_records_runtime_counts_in_cfg",
+    "test_pipeline_plan_scales_from_worker_nodes",
+    "test_kvtest_pipeline_plan_scales_from_worker_nodes",
+    "test_runner_plan_stage_rejects_notify_count_exceeding_readers",
+    "test_runner_plan_stage_requires_positive_duration",
+    "test_generate_reports_nodes_fallback_from_cfg",
+    "test_kvtest_render_stage_fills_params_with_runtime_nodes",
+    "test_scenario_csv_client_count_uses_runtime_totals"
+   ],
+   "e2e": []
   }
  ]
 }
