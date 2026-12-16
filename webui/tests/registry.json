@@ -8504,7 +8504,7 @@
   {
    "id": "E-512",
    "module": "benchmark",
-   "desc": "mc-config 本地生命周期（批次 B1）：init 无远端可用（本地 git init + users/<工号>/ 骨架 + 首次提交），--remote 注入 CodeHub URL 并推送；init 幂等且不覆盖用户改动、工号绑定排他；sync 走 pull --ff-only，push 只提交 users/<工号>/ 且越界/落后/脏工作区显式拒绝；whoami 输出工号/origin/ahead-behind",
+   "desc": "mc-config 本地生命周期（批次 B1）：init 无远端可用（本地 git init + users/<工号>/ 骨架 + 首次提交），--remote 注入 CodeHub URL 并推送；init 幂等且不覆盖用户改动、工号绑定排他；sync 走 pull --ff-only，push 只提交 users/<工号>/ 且越界/落后/脏工作区显式拒绝；whoami 输出工号/origin/ahead-behind；git 子进程输出显式按 UTF-8 解码（GBK 区域设置下中文提交信息不再崩溃）",
    "req": "",
    "unit": [
     "test_init_offline_creates_repo_and_skeleton",
@@ -8517,7 +8517,9 @@
     "test_push_rejects_paths_outside_user_namespace",
     "test_push_refuses_when_behind",
     "test_push_without_changes_is_noop",
-    "test_whoami_reports_binding_and_state"
+    "test_whoami_reports_binding_and_state",
+    "test_git_subprocess_decodes_as_utf8",
+    "test_push_accepts_unicode_commit_message"
    ],
    "e2e": []
   },

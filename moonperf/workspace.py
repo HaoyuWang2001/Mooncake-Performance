@@ -38,8 +38,11 @@ SCENARIO_DIRS = (
 # git 原语（全部 capture，失败转 ConfigError）
 # ---------------------------------------------------------------------------
 def _git(hub, *args):
+    # git 全程 UTF-8：不显式钉死编码时 Windows 会按区域编码（如 GBK）解码
+    # 中文提交信息/路径，直接抛 UnicodeDecodeError。
     return subprocess.run(["git", "-C", hub, *args],
-                          capture_output=True, text=True)
+                          capture_output=True, text=True,
+                          encoding="utf-8", errors="replace")
 
 
 def _git_ok(hub, *args):
@@ -140,7 +143,8 @@ def _prepare_hub(remote):
                 .format(hub))
         os.makedirs(os.path.dirname(hub), exist_ok=True)
         proc = subprocess.run(["git", "clone", remote, hub],
-                              capture_output=True, text=True)
+                              capture_output=True, text=True,
+                              encoding="utf-8", errors="replace")
         if proc.returncode != 0:
             raise ConfigError("git clone 失败：{}".format(
                 (proc.stderr or proc.stdout).strip()))

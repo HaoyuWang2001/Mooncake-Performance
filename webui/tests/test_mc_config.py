@@ -180,3 +180,32 @@ def test_whoami_reports_binding_and_state(workspace, tmp_path, capsys):
     assert "工号: u1" in out
     assert "origin: {}".format(remote) in out
     assert "ahead/behind: 0/0" in out
+
+
+def test_git_subprocess_decodes_as_utf8(workspace, monkeypatch):
+    """Windows 区域编码（GBK）不能参与解码：git 输出一律按 UTF-8。"""
+    captured = {}
+    real_run = subprocess.run
+
+    def fake_run(cmd, **kwargs):
+        captured.update(kwargs)
+        return real_run(cmd, **kwargs)
+
+    monkeypatch.setattr(W.subprocess, "run", fake_run)
+    _run("init", "--user", "u1")
+    assert captured.get("encoding") == "utf-8"
+    assert captured.get("errors") == "replace"
+
+
+def test_push_accepts_unicode_commit_message(workspace, tmp_path):
+    remote = _bare(tmp_path)
+    _run("init", "--user", "u1", "--remote", remote)
+    extra = os.path.join(_home(workspace, "u1"), "python", "basic", "x.json")
+    with open(extra, "w", encoding="utf-8") as f:
+        json.dump({"engine": "python", "scenario": "basic"}, f)
+    _run("push", "-m", "初始化集群配置：中文备注")
+    hub = os.path.join(workspace, "hub")
+    log = subprocess.run(["git", "-C", hub, "log", "-1", "--format=%s"],
+                         capture_output=True, text=True,
+                         encoding="utf-8").stdout
+    assert log.strip() == "初始化集群配置：中文备注"
