@@ -435,6 +435,33 @@ html, body, #app {
   padding: var(--mc-space-2); margin-bottom: var(--mc-space-2);
 }
 .cfg-chain-item.self { border-color: var(--el-color-primary-light-5); }
+.cfg-chain-item.active { border-color: var(--el-color-primary);
+                         background: var(--el-color-primary-light-9); }
+/* 配置维护 v6：继承碎片标记 / 生效只读视图 / env 面板项 */
+.cfg-row .cfg-name.frag { color: var(--el-color-primary); font-style: italic; }
+.cfg-frag-tag {
+  font-size: 11px; line-height: 1.4; flex: none;
+  color: var(--el-color-primary);
+  border: 1px solid var(--el-color-primary-light-5);
+  border-radius: 3px; padding: 0 4px;
+}
+.cfg-effective-view {
+  margin: 0; flex: 1; min-height: 0; overflow: auto;
+  padding: var(--mc-space-3); border-radius: var(--mc-radius);
+  background: var(--el-fill-color-darker);
+  font: 12px/1.5 var(--mc-font-mono); white-space: pre;
+}
+.cfg-env-tag {
+  font-size: 11px; line-height: 1.4; flex: none; margin-right: 6px;
+  color: var(--el-color-warning);
+  border: 1px solid var(--el-color-warning-light-5);
+  border-radius: 3px; padding: 0 4px;
+}
+.general-item.env-item { display: flex; align-items: center; }
+.general-item .general-path {
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.cfg-global-frag .cfg-name { cursor: pointer; font-size: 13px; }
 .cfg-chain-head { display: flex; align-items: center; gap: var(--mc-space-2);
                   min-width: 0; }
 .cfg-chain-path {

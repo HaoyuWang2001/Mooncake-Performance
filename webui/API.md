@@ -39,6 +39,15 @@ cluster/global/profile 及任意其他通用文件）；`categories` = configs �
 与 `config_count`；`cluster_candidates` / `global_candidates` / `profile_candidates`
 由 general 按文件名前缀推导（运行框下拉数据源）。
 
+配置维护页附加字段：
+- `general_items`: `[{"path": ..., "owner": "_ssh" | "_k8s" | "root"}]`（通用配置按部署分层）
+- `general_dirs`: `{"_ssh": "configs/_ssh/", "_k8s": "configs/_k8s/"}`（当前视图的「新建」落点目录）
+- `env`: `{"path": "scripts/env.mooncake.sh", "exists": bool}`（当前视图的 env 面板：框架视图用仓库
+  `scripts/env.mooncake.sh`；`?user=<工号>` 视图用 `workspace/hub/users/<工号>/env.mooncake.sh`）
+- `categories[*].fragments`: 该分类树内全部 `_configs.json` 相对路径（继承碎片；**不放进
+  `tree.files`**，运行框选择树仍只看到可运行配置）
+- `global_fragments`: 分类外的根级碎片（`configs/_configs.json` 等，存在才列出）
+
 可选 `?user=local|<工号>` 排他视图：`local` 只列框架 `configs/`；工号只列
 `workspace/hub/users/<工号>/` 的部署三件套与场景配置，并返回
 `view: {"user": "...", "writable": bool}`（是否属于当前绑定工号）。不带参数时
@@ -72,6 +81,9 @@ cluster/global/profile 及任意其他通用文件）；`categories` = configs �
 - 校验失败 → 422 `{"error":"data_size must be ..."}`
 - 写权限从路径推导：`workspace/hub/users/<别人>/` → 403 只读；`users/<自己>/`
   与框架 `configs/` 可写
+- 例外：`scripts/env.mooncake.sh`（及 hub 用户家目录副本 `workspace/hub/users/<工号>/env.mooncake.sh`）
+  允许读写，校验 = 非空 + `bash -n` 语法检查（无 bash 平台跳过），保存保留原文件权限位；
+  `scripts/` 下其它文件仍拒绝
 
 ### POST /api/config/validate
 `{"path":"...","content":"..."}` → `{"ok_path":true,"errors":[]}`（只校验不落盘；
