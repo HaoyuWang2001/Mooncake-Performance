@@ -8636,6 +8636,32 @@
     "test_scenario_csv_client_count_uses_runtime_totals"
    ],
    "e2e": []
+  },
+  {
+   "id": "E-519",
+   "module": "webui",
+   "desc": "WebUI 用户管理（issue #43）：/api/workspace/status 列出 hub 用户与绑定工号；/api/workspace/init|sync|push 复用 mc-config（输出捕获、ConfigError->400）；/api/configs?user=local|<工号> 排他视图（local 仅框架、工号仅该用户）；写权限从路径推导（users/<别人>/ 403）；实例创建带 user 决定部署三件套目录，快照仍双根冻结",
+   "req": "",
+   "unit": [
+    "test_status_without_workspace_defaults_local",
+    "test_status_lists_users_and_binding",
+    "test_webui_init_creates_user_and_switches",
+    "test_webui_init_rejects_invalid_user",
+    "test_webui_push_only_commits_own_namespace",
+    "test_webui_sync_pulls_remote_update",
+    "test_config_inventory_local_only_framework",
+    "test_config_inventory_user_only_own_namespace",
+    "test_config_inventory_other_user_is_read_only",
+    "test_config_inventory_unknown_user_is_404",
+    "test_write_permission_matrix",
+    "test_config_put_rejects_other_user_namespace",
+    "test_config_put_allows_own_namespace",
+    "test_resolve_flags_local_vs_user",
+    "test_run_argv_uses_selected_user_defaults",
+    "test_snapshot_uses_selected_user",
+    "test_instance_run_uses_snapshot_after_user_removed"
+   ],
+   "e2e": []
   }
  ]
 }

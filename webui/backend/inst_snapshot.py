@@ -62,19 +62,37 @@ def _require_inside_root(path, what):
     return full
 
 
-def _deploy_dir(deploy):
-    """部署三件套目录：workspace 模式取 hub 用户家目录，否则框架 configs/。"""
-    try:
-        home = _core_paths.user_config_home()
-    except ValueError as exc:
-        raise SnapshotError(str(exc))
+def _deploy_dir(deploy, user=None):
+    """部署三件套目录。
+
+    user 语义与 WebUI 用户选择器一致：
+      None     -> 当前绑定工号（旧行为；未启用 workspace 则框架 configs/）
+      "local"  -> 显式框架 configs/_ssh|_k8s（即使本机已绑定工号）
+      <工号>   -> hub/users/<工号>/_ssh|_k8s（缺失显式报错，不回落框架）
+    """
+    home = None
+    if user is None:
+        try:
+            home = _core_paths.user_config_home()
+        except ValueError as exc:
+            raise SnapshotError(str(exc))
+    elif user != "local":
+        try:
+            ident = _core_paths.normalize_user(user)
+        except ValueError as exc:
+            raise SnapshotError(str(exc))
+        home = os.path.join(_core_paths.hub_users_dir(), ident)
+        if not os.path.isdir(home):
+            raise SnapshotError(
+                "用户「{}」的配置家目录不存在：{}；先 `mc-config init` / "
+                "`mc-config sync`".format(ident, home))
     if home is not None:
         channel = "_ssh" if deploy == "ssh" else "_k8s"
         return _as_ref(os.path.join(home, channel))
     return DEPLOY_DIRS[deploy]
 
 
-def resolve_effective_flags(flags):
+def resolve_effective_flags(flags, user=None):
     """补全缺省 deploy/launch_mode/cluster/global/profile（不修改入参）。"""
     out = dict(flags or {})
     if "mode" in out:
@@ -87,7 +105,7 @@ def resolve_effective_flags(flags):
         raise SnapshotError("flags.launch_mode 必须是 'single' 或 'rank_recall'")
     if launch == "rank_recall" and deploy != "k8s":
         raise SnapshotError("rank_recall 启动方式目前只支持 k8s")
-    deploy_dir = _deploy_dir(deploy)
+    deploy_dir = _deploy_dir(deploy, user)
     out["deploy"] = deploy
     out["launch_mode"] = launch
     if launch == "rank_recall":
@@ -242,7 +260,8 @@ def build(iid, name, request):
     失败抛 SnapshotError / OSError；调用方负责在实例落盘失败时清理目录。
     """
     selector = request.get("selector") or {}
-    flags = resolve_effective_flags(request.get("flags"))
+    user = request.get("user")
+    flags = resolve_effective_flags(request.get("flags"), user)
     dep_paths = _deployment_paths(flags)
     scenario_paths = _scenario_files(selector)
     extends_paths = _extends_sources(scenario_paths)
@@ -352,7 +371,8 @@ def build(iid, name, request):
                       for src, rel in copied],
             "templates": templates,
             "users_root": users_root,
-            "request": {"selector": snap_selector, "flags": snap_flags},
+            "request": {"selector": snap_selector, "flags": snap_flags,
+                        "user": user},
         }
         with open(os.path.join(tmp_dir, "snapshot.json"), "w",
                   encoding="utf-8") as f:

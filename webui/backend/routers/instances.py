@@ -45,6 +45,7 @@ def _summary(inst):
                        "ts_dir", "stopping", "cmd")}
                      if latest else None),
         "flags": flags,
+        "user": req.get("user"),
         "selection": {"dirs": sel.get("dirs") or [],
                       "files": sel.get("files") or []},
         "snapshot": ({"files": inst["snapshot"].get("files"),
@@ -70,7 +71,8 @@ def api_instance_create(handler, query):
     # selector shape, launch_mode rules) WITHOUT spawning anything.
     _build_run_argv(body)
     request = {"selector": body.get("selector") or {},
-               "flags": body.get("flags") or {}}
+               "flags": body.get("flags") or {},
+               "user": body.get("user")}
     name = body.get("name")
     iid = instances.new_id()
     # 创建瞬间冻结全部配置（含 k8s 模板）；之后改配置不影响该实例
@@ -295,7 +297,13 @@ def api_instance_run(handler, query, iid):
     # 运行时只用创建瞬间冻结的配置（旧实例无快照 -> 沿用实时路径）
     request = snap.get("request") or original
     configs_root = snap.get("configs_root") or None
-    argv = _build_run_argv(request, configs_root=configs_root)
+    # 快照 request 的三件套路径已全部改写为快照内文件；运行期不再回查活 hub
+    # 的用户家目录（用户被移出 hub 也不影响已创建实例）。无快照的旧实例仍走
+    # 实时配置（user=None = 当前绑定工号）。
+    run_request = dict(request)
+    if snap:
+        run_request["user"] = "local"
+    argv = _build_run_argv(run_request, configs_root=configs_root)
     identities = conflicts.run_identities(ROOT, request.get("flags") or {})
     env_extra = None
     if snap:

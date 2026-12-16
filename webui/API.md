@@ -39,6 +39,11 @@ cluster/global/profile 及任意其他通用文件）；`categories` = configs �
 与 `config_count`；`cluster_candidates` / `global_candidates` / `profile_candidates`
 由 general 按文件名前缀推导（运行框下拉数据源）。
 
+可选 `?user=local|<工号>` 排他视图：`local` 只列框架 `configs/`；工号只列
+`workspace/hub/users/<工号>/` 的部署三件套与场景配置，并返回
+`view: {"user": "...", "writable": bool}`（是否属于当前绑定工号）。不带参数时
+保持旧行为（框架 + 当前绑定用户）。
+
 ### GET /api/config?path=configs/basic/put.json
 → `{"path":"...","content":"<原文>"}`
 
@@ -65,9 +70,31 @@ cluster/global/profile 及任意其他通用文件）；`categories` = configs �
 - 校验通过后**原子写回**（不保留旧文件备份——WebUI 不做隐藏副本）
 - → `{"ok":true,"path":"..."}`
 - 校验失败 → 422 `{"error":"data_size must be ..."}`
+- 写权限从路径推导：`workspace/hub/users/<别人>/` → 403 只读；`users/<自己>/`
+  与框架 `configs/` 可写
 
 ### POST /api/config/validate
-`{"path":"...","content":"..."}` → `{"ok_path":true,"errors":[]}`（只校验不落盘）
+`{"path":"...","content":"..."}` → `{"ok_path":true,"errors":[]}`（只校验不落盘；
+用户命名空间同样做写权限检查，越界 403）
+
+## 用户管理（workspace / CodeHub）
+
+### GET /api/workspace/status
+→ `{"bound":"w00921547"|null, "users":["w00921547",...], "local":true,
+     "hub":{"path":...,"is_repo":true,"origin":...,"branch":"main",
+            "upstream":"origin/main","ahead":0,"behind":0,"dirty":false}}`
+
+### POST /api/workspace/init
+`{"user":"w00921547","remote":"<CodeHub URL>|null"}` → 复用 `mc-config init`
+（绑定工号、clone/初始化 hub、生成骨架并推送）→ `{"ok":true,"user":...,"output":[...]}`。
+`remote` 留空 = 本地 `git init`。
+
+### POST /api/workspace/sync
+→ 复用 `mc-config sync`（`pull --ff-only`；脏工作区/无上游 → 400）。
+
+### POST /api/workspace/push
+→ 复用 `mc-config push`（只提交 `users/<当前工号>/`，缺省提交信息；越界/落后 → 400）。
+可选 `{"message":"..."}` 覆盖提交信息。
 
 ---
 
@@ -214,9 +241,12 @@ client/stage/profiling 进程，reader 先 HTTP /shutdown）。默认 grace 60s
 
 ### POST /api/instances
 ```json
-{"name": "rank-8mb（可空=自动命名）", "selector": {...}, "flags": {...}}
+{"name": "rank-8mb（可空=自动命名）", "selector": {...}, "flags": {...},
+ "user": "local|w00921547（可空=当前绑定工号）"}
 ```
 校验与 POST /api/run 相同（配置存在性、launch_mode 规则），但不占用运行槽。
+`user` 决定缺省部署三件套目录：`local` = 框架 `configs/_ssh|_k8s`；工号 =
+`workspace/hub/users/<工号>/_ssh|_k8s`（目录不存在 → 400）。
 **创建瞬间冻结配置快照**：本次运行会读取的全部文件被复制到
 `webui/data/instances/<iid>/`（部署配置、selector 展开后的场景配置、各级
 `_configs.json`、以及 k8s 的三个部署模板且快照版 cluster.json 内模板路径已改写）；

@@ -223,45 +223,116 @@ def _tree_count(node):
     return len(node["files"]) + sum(_tree_count(d) for d in node["dirs"])
 
 
-def _user_home():
-    """当前工号的 hub 家目录；未启用 workspace / 工号非法 -> None。"""
+def _bound_user():
+    """当前绑定工号；未初始化 / 工号非法 -> None。"""
+    try:
+        return _core_paths.workspace_user()
+    except ValueError:
+        return None
+
+
+def _user_home(ident=None):
+    """hub 用户家目录。
+
+    ident 缺省 = 当前绑定工号（未启用 workspace / 工号非法 -> None）；
+    显式 ident 只拼路径，不要求当前机器已绑定该工号。
+    """
+    if ident is not None:
+        return os.path.join(_core_paths.hub_users_dir(), ident)
     try:
         return _core_paths.user_config_home()
     except ValueError:
         return None
 
 
+def _selected_view_user(query):
+    """`?user=` 显式视图：None=兼容旧行为；local=仅框架；<工号>=仅该用户。"""
+    raw = (query.get("user", [None])[0] if query else None)
+    if raw is None:
+        return None
+    raw = str(raw).strip()
+    if not raw:
+        return None
+    if raw == "local":
+        return "local"
+    try:
+        ident = _core_paths.normalize_user(raw)
+    except ValueError as exc:
+        raise ApiError(400, str(exc))
+    if not os.path.isdir(os.path.join(_core_paths.hub_users_dir(), ident)):
+        raise ApiError(404, "用户不存在：{}".format(ident))
+    return ident
+
+
+def _path_scope(path):
+    """(kind, ident)：用户命名空间 -> ("user", 工号)；框架 configs -> ("framework", None)。"""
+    full = path if os.path.isabs(path) else os.path.join(ROOT, path)
+    full = os.path.realpath(full)
+    users_root = os.path.realpath(_core_paths.hub_users_dir())
+    if full.startswith(users_root + os.sep):
+        rel = os.path.relpath(full, users_root)
+        return "user", rel.split(os.sep)[0]
+    configs_root = os.path.realpath(_core_paths.CONFIGS_DIR)
+    if full == configs_root or full.startswith(configs_root + os.sep):
+        return "framework", None
+    return None, None
+
+
+def _write_denied(path):
+    """写权限从路径推导：users/<别人>/ -> 403；自己/框架/其它白名单后缀旧。"""
+    kind, ident = _path_scope(path)
+    if kind != "user":
+        return None
+    me = _bound_user()
+    if me is not None and me == ident:
+        return None
+    hint = "（当前工号 {}）".format(me) if me else "（workspace 未初始化）"
+    return ("只读：users/{}/ 不属于当前工号{}；切换用户或运行 "
+            "`mc-config push`".format(ident, hint))
+
+
 def _repo_ref(path):
     return os.path.relpath(path, ROOT).replace("\\", "/")
 
 
-def api_configs(handler, query):
-    """Config inventory: `general` = every deployment json (configs root +
-    _ssh/ + _k8s/ dirs) except *.example.json templates; `categories` = a
-    config tree for EVERY non-underscore subdirectory of configs/."""
+def api_configs(handler, query=None):
+    """Config inventory（支持 `?user=local|<工号>` 排他视图）。
+
+    `general` = every deployment json (configs root + _ssh/ + _k8s/ dirs)
+    except *.example.json templates; `categories` = a config tree for EVERY
+    non-underscore subdirectory of configs/。显式 `user` 时只列该视图：
+    local -> 仅框架 configs/；<工号> -> 仅该用户 hub 家目录（自己/别人一样）。
+    不带参数保持旧行为（框架 + 当前绑定用户），供 CLI/旧客户端兼容。
+    """
+    view_user = _selected_view_user(query)
     out = {"general": [], "categories": {}, "cluster_candidates": [],
-           "global_candidates": [], "profile_candidates": []}
-    if not os.path.isdir(_core_paths.CONFIGS_DIR):
-        return out
-    general_dirs = ["", "_ssh", "_k8s"]
-    for sub in general_dirs:
-        dpath = os.path.join(_core_paths.CONFIGS_DIR, sub)
-        if not os.path.isdir(dpath):
-            continue
-        prefix = ("configs/" + sub) if sub else "configs"
-        for f in sorted(os.listdir(dpath)):
-            fp = os.path.join(dpath, f)
-            if os.path.isfile(fp) and f.endswith(".json") \
-                    and not f.endswith(".example.json"):
-                out["general"].append(prefix.rstrip("/") + "/" + f)
-    for name in sorted(os.listdir(_core_paths.CONFIGS_DIR)):
-        dpath = os.path.join(_core_paths.CONFIGS_DIR, name)
-        if not os.path.isdir(dpath) or name.startswith("_") or name.startswith("."):
-            continue
-        tree = _config_tree(dpath, "configs/" + name + "/")
-        out["categories"][name] = {"tree": tree, "config_count": _tree_count(tree)}
-    # 多用户 workspace：hub 用户家目录里的部署三件套与场景配置一并上架
-    home = _user_home()
+           "global_candidates": [], "profile_candidates": [],
+           "view": {"user": "local" if view_user is None else view_user,
+                    "writable": True}}
+    show_framework = view_user in (None, "local")
+    home = _user_home() if view_user is None else (
+        None if view_user == "local" else _user_home(view_user))
+    if show_framework and os.path.isdir(_core_paths.CONFIGS_DIR):
+        general_dirs = ["", "_ssh", "_k8s"]
+        for sub in general_dirs:
+            dpath = os.path.join(_core_paths.CONFIGS_DIR, sub)
+            if not os.path.isdir(dpath):
+                continue
+            prefix = ("configs/" + sub) if sub else "configs"
+            for f in sorted(os.listdir(dpath)):
+                fp = os.path.join(dpath, f)
+                if os.path.isfile(fp) and f.endswith(".json") \
+                        and not f.endswith(".example.json"):
+                    out["general"].append(prefix.rstrip("/") + "/" + f)
+        for name in sorted(os.listdir(_core_paths.CONFIGS_DIR)):
+            dpath = os.path.join(_core_paths.CONFIGS_DIR, name)
+            if not os.path.isdir(dpath) or name.startswith("_") \
+                    or name.startswith("."):
+                continue
+            tree = _config_tree(dpath, "configs/" + name + "/")
+            out["categories"][name] = {"tree": tree,
+                                       "config_count": _tree_count(tree)}
+    # 多用户 workspace：hub 用户家目录里的部署三件套与场景配置（按视图排他）
     if home and os.path.isdir(home):
         ident = os.path.basename(home)
         for sub in ("_ssh", "_k8s"):
@@ -282,6 +353,8 @@ def api_configs(handler, query):
             tree = _config_tree(dpath, prefix)
             out["categories"]["users/" + ident + "/" + name] = {
                 "tree": tree, "config_count": _tree_count(tree)}
+    if view_user not in (None, "local"):
+        out["view"]["writable"] = _bound_user() == view_user
     for p in out["general"]:
         base = os.path.basename(p)
         # tag the owning mode dir (_ssh / _k8s / root) so the run box can
@@ -384,6 +457,9 @@ def api_config_put(handler, query):
     full = os.path.join(ROOT, path)
     if not real_under(full, CONF_ROOTS):
         raise ApiError(400, "path outside allowed roots (configs/, schedule/, workspace/hub/users/): {}".format(path))
+    denied = _write_denied(path)
+    if denied:
+        raise ApiError(403, denied)
     if not path.endswith(".json"):
         raise ApiError(400, "only .json files are editable")
     errors = validate_config_content(full, content)
@@ -399,6 +475,9 @@ def api_config_validate(handler, query):
     full = os.path.join(ROOT, path)
     if not real_under(full, CONF_ROOTS):
         raise ApiError(400, "path outside allowed roots: {}".format(path))
+    denied = _write_denied(path)
+    if denied:
+        raise ApiError(403, denied)
     return {"ok_path": os.path.isfile(full),
             "errors": validate_config_content(full, body.get("content", ""))}
 

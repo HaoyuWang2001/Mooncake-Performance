@@ -12,12 +12,26 @@ from ..paths import MAX_TEXT_CHUNK, OUTPUTS_DIR, ROOT, TS_RE
 ROUTES = []
 
 
-def _deploy_dir(deploy):
-    """部署三件套缺省目录：workspace 模式取 hub 用户家目录。"""
-    try:
-        home = _core_paths.user_config_home()
-    except ValueError:
-        home = None
+def _deploy_dir(deploy, user=None):
+    """部署三件套缺省目录（user 语义与实例快照一致）。
+
+    None -> 当前绑定工号（旧行为）；"local" -> 框架 configs/；
+    <工号> -> hub/users/<工号>/_ssh|_k8s。
+    """
+    home = None
+    if user is None:
+        try:
+            home = _core_paths.user_config_home()
+        except ValueError:
+            home = None
+    elif user != "local":
+        try:
+            ident = _core_paths.normalize_user(user)
+        except ValueError as exc:
+            raise ApiError(400, str(exc))
+        home = os.path.join(_core_paths.hub_users_dir(), ident)
+        if not os.path.isdir(home):
+            raise ApiError(400, "用户配置家目录不存在：{}".format(home))
     if home:
         channel = "_k8s" if deploy == "k8s" else "_ssh"
         rel = os.path.relpath(os.path.join(home, channel), ROOT)
@@ -25,9 +39,11 @@ def _deploy_dir(deploy):
     return "configs/_k8s" if deploy == "k8s" else "configs/_ssh"
 
 
-def _build_run_argv(body, configs_root=None):
+def _build_run_argv(body, configs_root=None, user=None):
     sel = body.get("selector") or {}
     flags = body.get("flags") or {}
+    if user is None:
+        user = body.get("user")
     if sel.get("type") or sel.get("path"):
         raise ApiError(400, "legacy {type,path} selector removed; "
                             "use {\"dirs\": [...], \"files\": [...]}")
@@ -61,7 +77,7 @@ def _build_run_argv(body, configs_root=None):
     deploy = flags.get("deploy") or "ssh"
     if deploy not in ("ssh", "k8s"):
         raise ApiError(400, "flags.deploy must be 'ssh' or 'k8s'")
-    deploy_dir = _deploy_dir(deploy)
+    deploy_dir = _deploy_dir(deploy, user)
     if launch_mode == "rank_recall":
         if deploy != "k8s":
             raise ApiError(400, "rank_recall launch mode currently requires k8s")
@@ -153,7 +169,7 @@ def _build_cleanup_argv(body):
     deploy = flags.get("deploy") or "ssh"
     if deploy not in ("ssh", "k8s"):
         raise ApiError(400, "flags.deploy must be 'ssh' or 'k8s'")
-    deploy_dir = _deploy_dir(deploy)
+    deploy_dir = _deploy_dir(deploy, body.get("user"))
     cluster = flags.get("cluster") or (deploy_dir + "/cluster.json")
     global_cfg = flags.get("global") or (deploy_dir + "/global.json")
     for name, path in (("cluster", cluster), ("global", global_cfg)):
