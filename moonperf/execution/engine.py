@@ -28,6 +28,12 @@ def _q(value):
     return "'" + str(value or "").replace("'", "'\"'\"'") + "'"
 
 
+def _fanout_limit(n):
+    """exec/http 扇出并行度：global.json parallel.fanout_workers（默认 16）。"""
+    from utils import FANOUT_WORKERS
+    return max(1, min(int(FANOUT_WORKERS or 1), max(1, int(n or 1))))
+
+
 def _record_log(ctx, entry):
     """拉起时登记真实日志坐标（C 收尾 map/pull 的唯一来源）。"""
     if entry.get("log"):
@@ -365,22 +371,42 @@ class Kvtest(Engine):
             plan.get("runner") or "")
         runner = posixpath.join(scripts_dir, "run_kvtest.sh")
         binary = plan.get("binary") or ""
-        for entry in _kvtest_entries(plan, role):
+        entries = _kvtest_entries(plan, role)
+        for entry in entries:
             payload = entry.get("payload")
             if not payload or not entry.get("cfg_file"):
                 raise RuntimeError(
                     "kvtest i{}: instance payload not prepared (engine.prepare "
                     "must run after worker binding)".format(entry.get("iid")))
+        if not entries:
+            return
+
+        def _launch_one(entry):
+            """单趟 exec：写 payload → nohup 拉起（后台）→ 回显 pid。"""
             inst_dir = entry.get("_inst_dir") or ""
-            deploy.exec(
-                ctx, entry["node"],
-                "mkdir -p {d} && printf '%s' {p} | base64 -d > {f}".format(
-                    d=_q(inst_dir), p=_q(payload), f=_q(entry["cfg_file"])))
             nohup = (entry.get("log") or "").replace(".log", ".nohup")
-            command = ("{prefix}nohup bash {} {} {} {} > {} 2>&1 & echo $!").format(
-                runner, entry.get("log") or "", entry.get("cfg_file") or "",
-                binary, nohup, prefix=entry.get("launch_prefix") or "")
-            pid = str(deploy.exec(ctx, entry["node"], command) or "").strip()
+            command = (
+                "mkdir -p {d} && printf '%s' {p} | base64 -d > {f} "
+                "|| exit 1; "
+                "{prefix}nohup bash {r} {log} {cfg} {bin} > {nohup} "
+                "2>&1 & echo $!"
+            ).format(
+                d=_q(inst_dir), p=_q(entry.get("payload")),
+                f=_q(entry.get("cfg_file")),
+                prefix=entry.get("launch_prefix") or "",
+                r=runner, log=entry.get("log") or "",
+                cfg=entry.get("cfg_file") or "",
+                bin=binary, nohup=nohup)
+            return str(deploy.exec(ctx, entry["node"], command) or "").strip()
+
+        workers = _fanout_limit(len(entries))
+        if ctx.get("dry_run") or workers <= 1:
+            pids = [_launch_one(e) for e in entries]
+        else:
+            from concurrent.futures import ThreadPoolExecutor
+            with ThreadPoolExecutor(max_workers=workers) as pool:
+                pids = list(pool.map(_launch_one, entries))
+        for entry, pid in zip(entries, pids):
             _record_log(ctx, {
                 "kind": "kvtest", "worker": entry.get("node"),
                 "log": entry.get("log"), "role": entry.get("role"),
@@ -402,11 +428,30 @@ class Kvtest(Engine):
                      float(plan.get("health_timeout_s") or 120))
         rendezvous.parallel_start_barrier(ctx)
         epochs = ctx.setdefault("_kvtest_start_epochs", {})
-        for entry in entries:
-            epochs[str(entry.get("size") or "")] = time.time()
-            if not deploy.http(ctx, entry["node"], entry["port"], "/start"):
-                raise RuntimeError("kvtest /start failed for i{} ({})".format(
-                    entry.get("iid"), entry["node"]))
+
+        def _start_one(entry):
+            # 并行调用下单个失败可能来自共享连接断开：重试一次（legacy
+            # _pipeline_http_parallel 同款；deploy.http 失败时连接已 drop，
+            # 重试走新连接）。
+            for _attempt in (0, 1):
+                if deploy.http(ctx, entry["node"], entry["port"], "/start"):
+                    epochs[str(entry.get("size") or "")] = time.time()
+                    return True
+            return False
+
+        if entries:
+            workers = _fanout_limit(len(entries))
+            if ctx.get("dry_run") or workers <= 1:
+                oks = [_start_one(e) for e in entries]
+            else:
+                from concurrent.futures import ThreadPoolExecutor
+                with ThreadPoolExecutor(max_workers=workers) as pool:
+                    oks = list(pool.map(_start_one, entries))
+            for entry, ok in zip(entries, oks):
+                if not ok:
+                    raise RuntimeError(
+                        "kvtest /start failed for i{} ({})".format(
+                            entry.get("iid"), entry["node"]))
 
     def wait(self, ctx, plan, deploy):
         """测量窗口 = warmup + duration（二进制由 /stop 显式结束）。"""
@@ -429,8 +474,19 @@ class Kvtest(Engine):
         """- /stop 全体 → 等退出（进度与结束行对齐 legacy）。"""
         entries = _kvtest_entries(plan, None)
         log("[kvtest] /stop: 通知 {} 个实例停机并落盘...".format(len(entries)))
-        for entry in entries:
-            deploy.http(ctx, entry["node"], entry["port"], "/stop")
+        if entries:
+            if ctx.get("dry_run") or len(entries) == 1:
+                for entry in entries:
+                    deploy.http(ctx, entry["node"], entry["port"], "/stop")
+            else:
+                from concurrent.futures import ThreadPoolExecutor
+
+                def _notify(entry):
+                    deploy.http(ctx, entry["node"], entry["port"], "/stop")
+
+                with ThreadPoolExecutor(
+                        max_workers=_fanout_limit(len(entries))) as pool:
+                    list(pool.map(_notify, entries))
         pids = list(plan.get("pids") or [])
         if not pids:
             return
@@ -440,7 +496,7 @@ class Kvtest(Engine):
         done_count = 0
         exited = 0
         with ThreadPoolExecutor(
-                max_workers=max(1, min(16, len(pids)))) as pool:
+                max_workers=_fanout_limit(len(pids))) as pool:
             futs = {pool.submit(_wait_pid, ctx, deploy, item, plan): item
                     for item in pids}
             for fut in as_completed(futs):
@@ -534,11 +590,21 @@ def _health_gate(ctx, deploy, entries, timeout_s):
     what = "instances"
     log("[kvtest] launched {} {}, waiting health gate (timeout {}s)".format(
         len(pending), what, int(timeout_s)))
+
+    def _probe(entry):
+        return deploy.http(ctx, entry["node"], entry["port"], "/health",
+                           method="GET")
+
     while pending:
         ctx["check_stop"]()
-        pending = [e for e in pending
-                   if not deploy.http(ctx, e["node"], e["port"], "/health",
-                                      method="GET")]
+        workers = _fanout_limit(len(pending))
+        if ctx.get("dry_run") or workers <= 1:
+            results = [_probe(e) for e in pending]
+        else:
+            from concurrent.futures import ThreadPoolExecutor
+            with ThreadPoolExecutor(max_workers=workers) as pool:
+                results = list(pool.map(_probe, pending))
+        pending = [e for e, ok in zip(pending, results) if not ok]
         if not pending:
             log("[kvtest] health gate: {}/{} {} healthy ({:.1f}s)".format(
                 len(entries), len(entries), what, time.time() - started))

@@ -98,9 +98,118 @@ def test_kvtest_launch_pushes_payload():
                            "payload": "e30="}]}
     fixtures.engine_module.Kvtest().launch(_ctx(), plan, d)
     cmds = [c[2] for c in d.calls]
-    assert "base64 -d" in cmds[0] and "/r/cfg/i0.json" in cmds[0]
-    assert "nohup bash /r/run_kvtest.sh" in cmds[1]
+    # 单趟 exec：写 payload → nohup 拉起 → 回显 pid
+    assert len(cmds) == 1
+    cmd = cmds[0]
+    assert "base64 -d" in cmd and "/r/cfg/i0.json" in cmd
+    assert "nohup bash /r/run_kvtest.sh" in cmd
+    assert cmd.index("base64 -d") < cmd.index("nohup bash")
+    assert cmd.rstrip().endswith("& echo $!")
     assert plan["pids"][0]["pid"] == "777"
+
+
+def test_fanout_limit_reads_global_knob(monkeypatch):
+    """并行度读 global.json parallel.fanout_workers（utils.FANOUT_WORKERS）。"""
+    import utils
+    monkeypatch.setattr(utils, "FANOUT_WORKERS", 8)
+    assert fixtures.engine_module._fanout_limit(72) == 8
+    assert fixtures.engine_module._fanout_limit(3) == 3
+    monkeypatch.setattr(utils, "FANOUT_WORKERS", 16)
+    assert fixtures.engine_module._fanout_limit(72) == 16
+
+
+def test_kvtest_launch_parallel_fanout(monkeypatch):
+    """launch 按 fanout 并行（每实例单趟 exec）；pids 台账按提交顺序落。"""
+    import threading
+    import time as _time
+    import utils
+    monkeypatch.setattr(utils, "FANOUT_WORKERS", 4)
+    entries = [{"iid": i, "node": "n{}".format(i), "port": 9301 + i,
+                "log": "/r/logs/i{}.log".format(i),
+                "cfg_file": "/r/cfg/i{}.json".format(i),
+                "payload": "e30="} for i in range(4)]
+    active = {"now": 0, "max": 0}
+    lock = threading.Lock()
+
+    class _D:
+        def exec(self, ctx, worker, command, **kwargs):
+            with lock:
+                active["now"] += 1
+                active["max"] = max(active["max"], active["now"])
+            _time.sleep(0.05)
+            with lock:
+                active["now"] -= 1
+            return str(100 + int(worker[1:]))
+
+    plan = {"runner": "/r/run_kvtest.sh", "binary": "mooncake_kvtest",
+            "instances": entries}
+    fixtures.engine_module.Kvtest().launch(_ctx(), plan, _D())
+    assert active["max"] >= 2
+    assert [p["pid"] for p in plan["pids"]] == ["100", "101", "102", "103"]
+
+
+def test_kvtest_health_gate_parallel_probe(monkeypatch):
+    """健康门每轮探测 fanout 并行；pending 顺序与结果映射保持。"""
+    import threading
+    import time as _time
+    import utils
+    monkeypatch.setattr(utils, "FANOUT_WORKERS", 4)
+    real_sleep = _time.sleep
+    monkeypatch.setattr(fixtures.engine_module.time, "sleep", lambda s: None)
+    entries = [{"iid": i, "node": "n{}".format(i), "port": 9301}
+               for i in range(4)]
+    active = {"now": 0, "max": 0}
+    attempts = {}
+    lock = threading.Lock()
+
+    class _D:
+        def http(self, ctx, worker, port, path, method="GET"):
+            with lock:
+                active["now"] += 1
+                active["max"] = max(active["max"], active["now"])
+                attempts[worker] = attempts.get(worker, 0) + 1
+                n = attempts[worker]
+            real_sleep(0.02)
+            with lock:
+                active["now"] -= 1
+            return n >= 2               # 第一轮全未就绪，第二轮就绪
+
+    fixtures.engine_module._health_gate(
+        fixtures.make_ctx(), _D(), entries, 10)
+    assert active["max"] >= 2
+    assert all(attempts["n{}".format(i)] == 2 for i in range(4))
+
+
+def test_kvtest_start_and_stop_parallel_fanout(monkeypatch):
+    """健康门后 /start 与 /stop 通知同样 fanout 并行。"""
+    import threading
+    import time as _time
+    import utils
+    monkeypatch.setattr(utils, "FANOUT_WORKERS", 4)
+    entries = [{"iid": i, "node": "n{}".format(i), "port": 9301 + i,
+                "size": "1MB"} for i in range(4)]
+    active = {"now": 0, "max": 0}
+    lock = threading.Lock()
+
+    class _D:
+        def http(self, ctx, worker, port, path, method="POST"):
+            with lock:
+                active["now"] += 1
+                active["max"] = max(active["max"], active["now"])
+            _time.sleep(0.02)
+            with lock:
+                active["now"] -= 1
+            return True
+
+    monkeypatch.setattr(fixtures.engine_module.rendezvous,
+                        "parallel_start_barrier", lambda c: None)
+    ctx = fixtures.make_ctx()
+    plan = {"instances": entries, "health_timeout_s": 10}
+    fixtures.engine_module.Kvtest().start(ctx, plan, _D())
+    assert active["max"] >= 2
+    active["max"] = 0
+    fixtures.engine_module.Kvtest().stop(ctx, plan, _D())
+    assert active["max"] >= 2
 
 
 def test_kvtest_health_gate_and_start(monkeypatch):

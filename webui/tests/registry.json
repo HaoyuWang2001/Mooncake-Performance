@@ -8735,6 +8735,19 @@
     "test_map_progress_line_emitted"
    ],
    "e2e": []
+  },
+  {
+   "id": "E-525",
+   "module": "kvtest",
+   "desc": "kvtest launch/健康门//start//stop 并行化（issue #51）：Kvtest.launch 合并 payload 写入与 nohup 拉起为单趟 exec 并按 utils.FANOUT_WORKERS（global.json parallel.fanout_workers，默认 16）ThreadPool 并行，pids 台账按提交顺序落；_health_gate 每轮探测 fanout 并行；/start（失败重试一次）与 /stop 通知 fanout 并行；exit-wait 同用 fanout 旋钮",
+   "req": "",
+   "unit": [
+    "test_fanout_limit_reads_global_knob",
+    "test_kvtest_launch_parallel_fanout",
+    "test_kvtest_health_gate_parallel_probe",
+    "test_kvtest_start_and_stop_parallel_fanout"
+   ],
+   "e2e": []
   }
  ]
 }
