@@ -181,6 +181,9 @@ def test_kvtest_pipeline_log_alignment(capsys):
     assert pos == sorted(pos), out
     assert "sizes=1MB" in out
     assert "NUMA/bind=off" in out
+    for name in ("资源创建", "清库 remove-keys", "启动实例", "测量",
+                 "收集", "清理收尾"):
+        assert "{}完成:".format(name) in out, out
 
 
 # ---- E-518：worker 节点集 → 计划 N；多角色预检；运行期真实计数 ----------------

@@ -13,7 +13,7 @@ import os
 import posixpath
 import time
 
-from utils import log, log_phase
+from utils import log, log_phase, log_phase_end
 
 from moonperf.core import paths as core_paths
 from moonperf.scenarios import base as _scenario_base
@@ -177,7 +177,9 @@ class Basic(Scenario):
     def execute(self, ctx, workload, plan, engine, deploy):
         plan["sweep_target"] = _sweep_target(ctx, plan)
         log_phase("清库 remove-keys", level=2)
+        t_phase = time.time()
         deploy.remove_keys(ctx, workload, "pre-run", _remove_target(plan))
+        log_phase_end("清库 remove-keys", t_phase)
         managed = [p for p in plan.get("processes") or []
                    if p.get("kind") == "managed"]
         if managed or plan.get("instances"):
@@ -185,8 +187,10 @@ class Basic(Scenario):
             _execute_managed_windows(ctx, plan, engine, deploy)
         else:
             log_phase("基准测试", level=2)
+            t_phase = time.time()
             engine.gen_data(ctx, plan, deploy)
             _execute_batch_windows(ctx, plan, engine, deploy)
+            log_phase_end("基准测试", t_phase)
         return _result(plan)
 
 
@@ -224,9 +228,11 @@ class Pipeline(Scenario):
         processes = plan.get("processes") or []
         for ds in sizes:
             log_phase("清库 remove-keys", level=2)
+            t_phase = time.time()
             deploy.remove_keys(ctx, workload, "pre-run",
                                _remove_target(plan, when="{} start".format(ds),
                                               ds=ds))
+            log_phase_end("清库 remove-keys", t_phase)
             engine.gen_data(ctx, dict(plan, sizes=[ds]), deploy)
             window = []
             cfg = plan.get("cfg") or {}
@@ -252,6 +258,7 @@ class Pipeline(Scenario):
                         item.get("iid", item.get("gid", item.get("index", 0))))
             plan_for_window = dict(plan, processes=window, pids=[])
             log_phase("启动实例", level=2)
+            t_phase = time.time()
             engine.launch(ctx, plan_for_window, deploy, role="reader")
             if getattr(engine, "needs_rendezvous", True):
                 _rendezvous(ctx, plan_for_window, "readers", ds)
@@ -259,11 +266,14 @@ class Pipeline(Scenario):
             if getattr(engine, "needs_rendezvous", True):
                 _rendezvous(ctx, plan_for_window, "writers", ds)
             engine.start(ctx, plan_for_window, deploy)
+            log_phase_end("启动实例", t_phase)
             log_phase("测量", level=2)
+            t_phase = time.time()
             _hook(ctx, "on_measure_start", {"size": ds})
             engine.wait(ctx, plan_for_window, deploy)
             engine.stop(ctx, plan_for_window, deploy)
             _hook(ctx, "on_window_end", {"size": ds})
+            log_phase_end("测量", t_phase)
             plan.setdefault("pids", []).extend(
                 plan_for_window.get("pids") or [])
         return _result(plan)
@@ -297,13 +307,17 @@ def _execute_managed_windows(ctx, plan, engine, deploy):
         plan_for_window = dict(plan, instances=window, pids=[])
         plan_for_window.pop("processes", None)
         log_phase("启动实例", level=2)
+        t_phase = time.time()
         engine.launch(ctx, plan_for_window, deploy)
         engine.start(ctx, plan_for_window, deploy)
+        log_phase_end("启动实例", t_phase)
         log_phase("测量", level=2)
+        t_phase = time.time()
         _hook(ctx, "on_measure_start", {"size": ds})
         engine.wait(ctx, plan_for_window, deploy)
         engine.stop(ctx, plan_for_window, deploy)
         _hook(ctx, "on_window_end", {"size": ds})
+        log_phase_end("测量", t_phase)
         plan.setdefault("pids", []).extend(plan_for_window.get("pids") or [])
 
 

@@ -11,6 +11,8 @@ import importlib.util
 import os
 import posixpath
 import shlex
+import time
+from concurrent.futures import ThreadPoolExecutor, as_completed
 
 from utils import log, log_detail
 
@@ -18,6 +20,21 @@ from moonperf.core import paths as core_paths
 from moonperf.deployments import session as deploy_session
 
 _MODS = {}
+
+# kvtest map 进度行间隔（秒）；测试可 monkeypatch 调小
+_PROGRESS_INTERVAL = 10.0
+
+
+def _fanout_limit(n):
+    """map 并行度：global.json parallel.fanout_workers（默认 16）与实例数取小。"""
+    from utils import FANOUT_WORKERS
+    return max(1, min(int(FANOUT_WORKERS or 1), max(1, int(n or 1))))
+
+
+def _pull_limit(n):
+    """产物拉回并行度：parallel.pull_workers（默认 10，受远端 sshd 会话数约束）。"""
+    from utils import PULL_WORKERS
+    return max(1, min(int(PULL_WORKERS or 1), max(1, int(n or 1))))
 
 _ROLE_OPS = {"writer": "pipeline_write", "reader": "pipeline_read"}
 
@@ -51,13 +68,40 @@ def map_and_pull(ctx, plan, deploy, entries):
     py = deploy_session.resolve_venv(ctx["cluster"], globals_cfg) or "python3"
     scripts = plan.get("remote_dir") or ""
     digest_k = _digest_k(globals_cfg)
-    produced = []
-    for entry in entries:
+    dry = bool(ctx.get("dry_run"))
+    kv = [e for e in entries if e.get("kind") == "kvtest"]
+    workers = 1 if dry else _fanout_limit(len(entries))
+    if kv and not dry:
+        log("[map] kvtest 收集: {} 实例（fanout={}）".format(len(kv), workers))
+
+    def _one(entry):
         if entry.get("kind") == "kvtest":
-            produced += _kvtest_map(ctx, deploy, entry, scripts, plan,
-                                    globals_cfg, digest_k)
-        else:
-            produced += _python_map(ctx, deploy, entry, py, scripts, digest_k)
+            return _kvtest_map(ctx, deploy, entry, scripts, plan,
+                               globals_cfg, digest_k)
+        return _python_map(ctx, deploy, entry, py, scripts, digest_k)
+
+    t0 = time.time()
+    produced = []
+    if dry or workers <= 1:
+        for entry in entries:
+            produced += _one(entry)
+    else:
+        total = len(entries)
+        done = 0
+        last = t0
+        with ThreadPoolExecutor(max_workers=workers) as pool:
+            futs = [pool.submit(_one, e) for e in entries]
+            for fut in as_completed(futs):
+                produced += fut.result()
+                done += 1
+                now = time.time()
+                if done < total and now - last >= _PROGRESS_INTERVAL:
+                    log("[map] 收集进度: {}/{} 实例 ({:.0f}s)".format(
+                        done, total, now - t0))
+                    last = now
+    if not dry:
+        log("[map] map+trace 完成: {}/{} 实例 ({:.1f}s)".format(
+            len(entries), len(entries), time.time() - t0))
     _pull_products(ctx, plan, deploy, entries)
     _kvtest_partial(ctx, plan, entries)
     return produced
@@ -107,16 +151,40 @@ def _pull_products(ctx, plan, deploy, entries):
     if not log_dir:
         return
     local = os.path.join(ctx["ts_dir"], "logs", plan.get("name") or "")
-    for pattern in ("*.stats.json", "*.csvstats.json", "*.trace.json"):
-        deploy.pull_files(ctx, plan, posixpath.join(log_dir, pattern), local)
-    # kvtest：每进程独立目录，按实例目录逐个回拉
+    tasks = []
+    # 扁平层产物（python 引擎日志 map）；kvtest 产物在实例目录内
+    if any(e.get("kind") != "kvtest" for e in (entries or [])):
+        for pattern in ("*.stats.json", "*.csvstats.json", "*.trace.json"):
+            tasks.append((posixpath.join(log_dir, pattern), None))
+    # kvtest：每进程独立目录 → 定向到实例所在 worker 回拉。不传 worker 会
+    # 遍历全部工作单元（24 实例 × 3 pattern × 12 pod = 864 次盲拉）。
     for entry in entries or []:
         if entry.get("kind") != "kvtest" or not entry.get("inst_dir"):
             continue
         for pattern in ("*.stats.json", "*.csvstats.json", "*.trace.json"):
-            deploy.pull_files(ctx, plan,
-                              posixpath.join(entry["inst_dir"], pattern),
-                              local)
+            tasks.append((posixpath.join(entry["inst_dir"], pattern),
+                          entry.get("worker")))
+    if not tasks:
+        return
+    t0 = time.time()
+    if ctx.get("dry_run"):
+        for pattern, worker in tasks:
+            deploy.pull_files(ctx, plan, pattern, local, worker=worker)
+        return
+    workers = _pull_limit(len(tasks))
+
+    def _pull_one(task):
+        pattern, worker = task
+        return deploy.pull_files(ctx, plan, pattern, local, worker=worker)
+
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        list(pool.map(_pull_one, tasks))
+    n_files = 0
+    if os.path.isdir(local):
+        n_files = len([f for f in os.listdir(local) if f.endswith(
+            (".stats.json", ".csvstats.json", ".trace.json"))])
+    log("[map] 产物拉回: {} 文件 ({:.1f}s)".format(
+        n_files, time.time() - t0))
 
 
 def _kvtest_map(ctx, deploy, entry, scripts, plan, globals_cfg,
@@ -227,6 +295,7 @@ def _kvtest_partial(ctx, plan, entries):
     rows = [e for e in (entries or []) if e.get("kind") == "kvtest"]
     if not rows or ctx.get("dry_run"):
         return
+    t0 = time.time()
     cfg = plan.get("cfg") or {}
     local = os.path.join(ctx["ts_dir"], "logs", plan.get("name") or "")
     by_size = {}
@@ -234,6 +303,7 @@ def _kvtest_partial(ctx, plan, entries):
         by_size.setdefault(str(entry.get("size") or ""), []).append(entry)
     reducer = _script("partial_reduce", "kvtest_partial_reduce.py")
     flags = ctx.get("flags") or {}
+    reduced = 0
     for size, group in by_size.items():
         red_dir = os.path.join(local, "report", size)
         os.makedirs(red_dir, exist_ok=True)
@@ -273,6 +343,9 @@ def _kvtest_partial(ctx, plan, entries):
                "ds": size, "meta": meta, "instances": instances}
         try:
             reducer.run(job)
+            reduced += 1
         except Exception as exc:                   # noqa: BLE001
             log("[WARN] [map] kvtest partial reduce failed ({}): {}".format(
                 size, exc))
+    log("[map] partial reduce 完成: {} 组 ({:.1f}s)".format(
+        reduced, time.time() - t0))

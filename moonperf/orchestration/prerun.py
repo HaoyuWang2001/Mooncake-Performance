@@ -40,7 +40,7 @@ from moonperf.orchestration import lifecycle
 
 def pre_run(run_specs):
     """RunSpec → 运行上下文（ctx）。"""
-    log_phase("run 参数与环境")
+    log_phase("参数与环境")
     flags = run_specs["flags"]
     lifecycle.setup_stop(flags)                 # 停止文件 + verbose
 

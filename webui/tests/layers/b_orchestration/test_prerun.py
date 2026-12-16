@@ -252,9 +252,9 @@ def test_failure_handler_diagnostics_error_does_not_break(monkeypatch):
 def test_pre_run_logs_phase_dividers(prerun_env, capsys):
     fixtures.prerun.pre_run(fixtures.make_run_specs())
     out = capsys.readouterr().out
-    assert "──── run 参数与环境 ────" in out
-    assert "──── run 初始化 ────" in out
-    assert out.index("run 参数与环境") < out.index("run 初始化")
+    assert "════ 参数与环境 ════" in out
+    assert "════ run 初始化 ════" in out
+    assert out.index("参数与环境") < out.index("run 初始化")
 
 
 # ---- worker 节点集解析（E-518）：计划期 N 的唯一来源 ------------------------

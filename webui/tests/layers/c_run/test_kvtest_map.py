@@ -45,13 +45,89 @@ def test_kvtest_map_builds_single_pass_command():
 def test_pull_products_kvtest_per_instance_dirs():
     d = fixtures.RecordingCDeploy(exec_result="")
     map_mod._pull_products(_ctx(), PLAN, d, [ENTRY])
-    patterns = [c[1] for c in d.calls if c[0] == "pull_files"]
+    calls = [c for c in d.calls if c[0] == "pull_files"]
+    patterns = [c[1] for c in calls]
     assert ENTRY["inst_dir"] + "/*.stats.json" in patterns
     assert ENTRY["inst_dir"] + "/*.csvstats.json" in patterns
-    assert "/r/logs/*.stats.json" in patterns        # python 通用模式仍在
+    assert ENTRY["inst_dir"] + "/*.trace.json" in patterns
+    # 定向到实例所在 worker（不再遍历全部 pod 盲拉）
+    assert all(c[3] == ENTRY["worker"] for c in calls)
+    # 纯 kvtest 计划跳过扁平层通用 pattern（kvtest 产物在实例目录内）
+    assert "/r/logs/*.stats.json" not in patterns
 
 
-def test_kvtest_partial_builds_job(monkeypatch):
+def test_pull_products_mixed_keeps_python_flat_pattern():
+    d = fixtures.RecordingCDeploy(exec_result="")
+    py_entry = {"worker": "n2", "log": "/r/logs/put.benchmark_c1_t2_1MB.log",
+                "role": "writer", "size": "1MB"}
+    map_mod._pull_products(_ctx(), PLAN, d, [ENTRY, py_entry])
+    calls = [c for c in d.calls if c[0] == "pull_files"]
+    kv_calls = [c for c in calls if c[1].startswith(ENTRY["inst_dir"])]
+    flat_calls = [c for c in calls if not c[1].startswith(ENTRY["inst_dir"])]
+    assert kv_calls and all(c[3] == ENTRY["worker"] for c in kv_calls)
+    assert "/r/logs/*.stats.json" in [c[1] for c in flat_calls]
+    assert all(c[3] is None for c in flat_calls)
+
+
+def _kv_entries(n):
+    return [dict(ENTRY, worker="n{}".format(i), iid=i,
+                 log="/r/logs/i{}.log".format(i),
+                 inst_dir="/r/logs/n{}".format(i),
+                 log_base="/r/logs/n{}/kv.i{}".format(i, i))
+            for i in range(n)]
+
+
+def test_map_and_pull_parallel_fanout_and_summary(monkeypatch):
+    """map 并行（fanout 读 utils.FANOUT_WORKERS）+ 耗时汇总行上屏。"""
+    import threading
+    import time as _time
+    import utils
+
+    monkeypatch.setattr(utils, "FANOUT_WORKERS", 4)
+    active = {"now": 0, "max": 0}
+    lock = threading.Lock()
+    logs = []
+
+    def fake_map(ctx, deploy, entry, scripts, plan, globals_cfg, digest_k):
+        with lock:
+            active["now"] += 1
+            active["max"] = max(active["max"], active["now"])
+        _time.sleep(0.05)
+        with lock:
+            active["now"] -= 1
+        return [entry["log"] + ".stats.json"]
+
+    monkeypatch.setattr(map_mod, "_kvtest_map", fake_map)
+    monkeypatch.setattr(map_mod, "_pull_products", lambda *a, **k: None)
+    monkeypatch.setattr(map_mod, "_kvtest_partial", lambda *a, **k: None)
+    monkeypatch.setattr(map_mod, "log", lambda m: logs.append(m))
+    out = map_mod.map_and_pull(_ctx(), PLAN, fixtures.RecordingCDeploy(),
+                               _kv_entries(4))
+    assert len(out) == 4
+    assert active["max"] >= 2                  # 真并行（最多 4 路）
+    assert any("kvtest 收集: 4 实例（fanout=4）" in m for m in logs), logs
+    assert any("map+trace 完成: 4/4 实例" in m for m in logs), logs
+
+
+def test_map_progress_line_emitted(monkeypatch):
+    """进度行：done<total 且超过间隔时上屏 '收集进度: d/total 实例 (Ns)'。"""
+    import utils
+    monkeypatch.setattr(utils, "FANOUT_WORKERS", 2)
+    monkeypatch.setattr(map_mod, "_PROGRESS_INTERVAL", 0.0)
+    logs = []
+    monkeypatch.setattr(map_mod, "_kvtest_map", lambda *a, **k: [])
+    monkeypatch.setattr(map_mod, "_pull_products", lambda *a, **k: None)
+    monkeypatch.setattr(map_mod, "_kvtest_partial", lambda *a, **k: None)
+    monkeypatch.setattr(map_mod, "log", lambda m: logs.append(m))
+    map_mod.map_and_pull(_ctx(), PLAN, fixtures.RecordingCDeploy(),
+                         _kv_entries(4))
+    prog = [m for m in logs if "收集进度:" in m]
+    assert 1 <= len(prog) <= 3, logs
+    assert all("/4 实例 (" in m for m in prog)
+    assert not any("4/4 实例" in m for m in prog)
+
+
+def test_kvtest_partial_builds_job(monkeypatch, capsys):
     jobs = []
 
     class Reducer:
@@ -72,6 +148,7 @@ def test_kvtest_partial_builds_job(monkeypatch):
     assert inst["stats"] == "kvab.i1_p9101.kvtest_8KB.stats.json"
     assert inst["trace"] is None          # 本地没有 trace 产物时按缺省
     assert inst["role"] == "writer" and inst["iid"] == 1
+    assert "partial reduce 完成: 1 组" in capsys.readouterr().out
 
 
 def test_kvtest_partial_dry_run_noop():
