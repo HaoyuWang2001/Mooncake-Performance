@@ -8692,6 +8692,16 @@
     "test_apply_image_tag_user_snapshot_patches_snapshot_copy"
    ],
    "e2e": []
+  },
+  {
+   "id": "E-522",
+   "module": "kvtest",
+   "desc": "kvtest map trace 收集路径（issue #47）：_kvtest_trace 从真实 wrapper 日志 entry[\"log\"] 推导 glog 目录（.log 后缀换 .glog.d，与 run_kvtest.sh 紧贴 LOG_FILE 命名一致），不再用实例目录布局的 log_base 拼接（场景层 _instance_log 扁平覆盖后落空导致 trace.json 永不产出且静默）；trace.json 仍写实例目录 <log_base>.trace.json 供回拉/partial reduce",
+   "req": "",
+   "unit": [
+    "test_kvtest_trace_uses_flat_log_file_for_glog_dir"
+   ],
+   "e2e": []
   }
  ]
 }
