@@ -1,800 +1,151 @@
-# Mooncake 基准测试用例迁移方案
+# Mooncake-Performance
 
-针对 `yuanrong-datasystem` KV 性能用例向 **Mooncake Store** 的迁移实现。本目录包含：
-本地编排脚本、服务器端测试进程（Python/Shell 脚本）、场景配置文件与结果汇总工具。
+Mooncake Store 的性能基准测试套件：本地编排脚本从配置出发，在真机（ssh）或 Kubernetes
+集群上拉起测试进程，驱动清库 / 数据准备 / 预热 / 测量，收集结果并生成报表。
+适用于接口级吞吐/时延扫描（basic）与精排/召排生产-消费流水（pipeline），支持
+Python client 与 C++ `mooncake_kvtest` 两种引擎。
 
-## 1. 迁移背景
+- 架构与实现说明见 [DESIGN.md](DESIGN.md)（《Mooncake-Performance 系统架构设计说明书》）。
+- 被测接口清单见 [Mooncake-api.md](Mooncake-api.md)。
 
-原 `yuanrong-datasystem` 将测试区分为 `set_local` / `set_remote` / `get_local` / `get_cross_node` /
-`get_remote_direct` / `get_remote_cross` 等十余种 test_mode。迁移到 Mooncake 后，`mooncake_master`
-统一负责元数据与数据放置，客户端（real client）固定先访问 Master 获取元数据，再从目标 store
-segment 拉取/写入数据，因此**原多套拓扑语义可收敛为两种**：测试进程与 store 同节点
-（local_node）或不同节点（remote_node）。
+## 1. 系统定位
 
-## 2. 测试维度
+本套件是**测试编排与结果分析工具**，不是被压测服务的部署工具：
 
-### 2.1 操作类型（5 种）
+- 负责：读配置 → 在远端拉起/管理测试进程 → 驱动测试阶段 → 拉回统计产物 → 生成 CSV/HTML
+  报表；提供 WebUI 控制台（选配置、建实例、运行、停止、看日志/结果）。
+- 不负责：`mooncake_master` / `mooncake_store` 的部署与生命周期管理（需由运维/集群提前
+  启动，本套件只连接与测量）。
+
+## 2. 背景与动机
+
+原 `yuanrong-datasystem` 将测试区分为 `set_local` / `set_remote` / `get_local` /
+`get_cross_node` / `get_remote_direct` / `get_remote_cross` 等十余种 test_mode。迁移到
+Mooncake 后，`mooncake_master` 统一负责元数据与数据放置，客户端（real client）固定先
+访问 Master 获取元数据，再从目标 store segment 拉取/写入数据，因此**原多套拓扑语义可
+收敛为两种**：测试进程与 store 同节点（local_node）或不同节点（remote_node）。
+
+## 3. 系统约束与边界
+
+### 3.1 职责边界
+
+- `mooncake_master` 与 `mooncake_store` 由外部启动，本套件不管理其生命周期；
+- 拓扑判定基于 `global.json` 的 `mooncake_store_nodes`（仅用于指标行 local/remote 标注），
+  实际通信经 master 发现 store；
+- 编排机需为 Linux/WSL 或 Windows 原生 Python（Windows 下用 `python ...` 调用）；
+- 集群/节点变更、配置合规性由使用者负责；系统对缺失/冲突配置**显式报错**而非静默回退。
+
+### 3.2 测试维度
+
+**操作类型（5 种）**
 
 - `put`：单 key 写入
 - `get`：单 key 读取（校验返回值前 64 字节与预期一致）
-- `put_batch`：批量写入（一次 `put_batch` 调用写 `batch_size` 个 key，记录为一次 batch 操作的时延）
+- `put_batch`：批量写入（一次 `put_batch` 写 `batch_size` 个 key，记录为一次 batch 时延）
 - `get_batch`：批量读取（同上）
-- `mixed`：读写混合，`put_ratio` 比例的执行 put，其余执行 get
+- `mixed`：读写混合，`put_ratio` 比例执行 put，其余执行 get
 
-### 2.2 拓扑（2 种）
+**拓扑（2 种）**
 
 - `local_node`：测试进程（client）与 mooncake store 部署在同一节点
 - `remote_node`：测试进程（client）与 mooncake store 部署在不同节点
 
-**拓扑实现说明**：测试进程内置 Mooncake real client，无论数据实际存储在哪个节点，client 均先
-访问 `mooncake_master` 获取元数据，再向目标 store 发起传输。因此测试时只需保证：
-1）client 与 store 同节点（local_node）；2）client 与 store 不同节点（remote_node）。
-拓扑判定基于 global.json 的 `mooncake_store_nodes`（store 节点名列表）：client 节点 ∈ 列表即
-local_node，否则 remote_node。
-
-### 2.3 传输协议
+**传输协议（3 种）**
 
 - `tcp`：TCP 传输
-- `ub`：URMA/UB 传输（使用 `/dev/uburma` 设备，设备名在 global.json 的 `protocol.ub.device` 中配置）
+- `ub`：URMA/UB 传输（设备名在 `global.json` 的 `protocol.ub.device` 配置）
 - `rdma`：RDMA 传输（设备名不配置时自动发现）
 
-CLI 的 `--protocol` 可选值为 `tcp / rdma / ub`，优先级最高、可覆盖配置文件的协议值。
-（测试重点为 ub 与原生 tcp 的性能差异。）
+CLI `--protocol` 可选 `tcp / rdma / ub`，优先级最高、覆盖配置文件值（测试重点为 ub 与
+原生 tcp 的性能差异）。
 
-## 3. 场景分类与配置
+### 3.3 引擎 × 场景 × 部署
 
-测试用例按类别放在 `configs/` 子目录中；仓库只提交**两个模板**（`cluster.example.json`、
-`global.example.json`）与 **basic/pipeline 两个目录的全部场景配置**，工作副本
-`cluster.json` / `global.json` 为本地文件（不入库）：
+测试矩阵按三个正交维度描述：
 
-| 目录 | 说明 |
-| --- | --- |
-| `configs/basic/` | 接口级 benchmark（put/put_batch/put_from/upsert_from、get/get_batch/get_into/get_buffer、mixed `put_iface/get_iface`，各 × local/remote） |
-| `configs/basic/demo/` | basic 冒烟用例（simple-*，非主测试，用于打通验证） |
-| `configs/pipeline/` | 精排/召排 pipeline 场景（rank 42 + recall 6 + smoke 2；另 demo 2） |
-| `configs/pipeline/demo/` | pipeline 冒烟用例 |
-| `configs/cluster.example.json` | 集群基础设施模板（复制为 cluster.json 后修改） |
-| `configs/global.example.json` | 全局超参模板（复制为 global.json 后修改） |
+- **引擎 engine**：`python`（Python client）｜`kvtest`（C++ `mooncake_kvtest`）——谁发请求；
+- **场景 scenario**：`basic`（接口级逐接口扫描）｜`pipeline`（writer→reader 生产消费）——
+  负载形态与报表版式；
+- **部署 deploy**：`ssh`（真机节点）｜`k8s`（controller + Pod/Deployment）。
 
-接口清单、签名与梯队分类详见 **`Mooncake-api.md`**。
-
-### 3.0 统一口径：引擎（engine）× 场景（scenario）
-
-测试矩阵按两个正交维度描述（报表 `meta` 同名）：
-
-- **引擎 engine**：`python`（Python client）｜`kvtest`（C++ `mooncake_kvtest`）——决定“谁来发请求”；
-- **场景 scenario**：`basic`（接口级逐接口扫描）｜`pipeline`（writer→reader 生产消费）——决定“报表版式与负载形态”。
-
-2×2 组合即 `python:basic` / `python:pipeline` / `kvtest:basic` / `kvtest:pipeline`。
-配置里沿用历史字段 `scenario: "basic"|"pipeline"|"kvtest"`：`"kvtest"` 表示 **引擎 kvtest + 形态默认
-pipeline**；报表读取时统一归一化为 `scenario=pipeline|basic`
-+ `engine=kvtest|python`。日志标签按「操作归属」：`[kvtest]` = kvtest 引擎专属操作，
-`[pipeline]`/`[basic]` = 场景专属操作，`[k8s]` = 集群动作，其余为 `[verify]`/`[remove-keys]`/
-`[parallel]`/`[report]` 等语义标签。
-
-### 3.1 并发维度（params 组合）
-
-并发维度由场景配置中的 `params` 数组显式指定，每个元素为一个
-`{"num_clients": N, "num_threads": T}` 组合，逐组顺序执行。basic 场景的
-运行矩阵为 **params × data_size 的笛卡尔积**（外层 data_size、内层 params，
-CSV 行序与执行顺序一致）：
-
-- `num_clients`：独立测试进程数（basic 场景，单节点多 client）
-- `num_threads`：单进程内工作线程数
-
-默认场景扫描 22 组组合：
-`1×1, 1×4, 1×8, 1×16, 1×32, 2×1, 2×4, 2×8, 2×16, 2×32, 4×1, 4×4, 4×8, 4×16, 4×32, 8×1, 8×4, 8×8, 8×16, 16×1, 16×4, 16×8`。
-demo 冒烟用例（simple-*）均仅包含 `1×1` 一组。
-
-### 3.2 参数配置
-
-**分层公共默认（`_configs.json`）**：每个目录层级可放一个 `_configs.json`，
-加载用例时从场景根目录（如 `configs/pipeline/`）沿目录链逐层读取并合并——
-下层补充/覆盖上层（dict 递归深合并、其余类型整体替换），用例文件最后合并、
-永远最优先。`_configs.json` 本身不作为场景运行（收集时自动跳过 `_` 前缀文件）。
-basic 根基座 `configs/basic/_configs.json` 存放 20 个正式场景共用字段
-（`scenario/protocol/key_prefix/key_count/data_size/target_qps/duration/warmup`，`duration` 显式默认 0 = 不启用压测模式；`numa_bind` 已移交 global.json）。
-
-| 参数 | 说明 | 测试场景使用值 |
-| --- | --- | --- |
-| `operation` | 使用的 store 接口：`put / put_batch / put_from / upsert_from`（写）或 `get / get_batch / get_into / get_buffer`（读）；mixed 场景为 `"<写接口>/<读接口>"`（如 `put/get`、`put_batch/get_batch`、`put_from/get_buffer`） | 见各场景 |
-| `data_size` | **必填，数组形式**（如 `["8MB"]` 或 `["128KB", "1MB", "4MB", "8MB"]`）：数组内逐个 size 循环运行（basic 按 params × size 笛卡尔积；pipeline 每个 size 完整跑一轮写读流水）。不同尺寸间自动重建 `value.bin` 并（get 家族）重新预填充 store；运行日志/CSV 行以 size 后缀区分 | basic 默认 `["128KB", "1MB", "4MB", "8MB"]`；pipeline 默认按 work_mode 层供给：rank `["8MB"]`、recall `["3.5MB"]`（rank|recall 层 `_configs.json`，用例可覆盖）；预热 1MB |
-| `key_count` | key 数量 | 正式测量 1000（数据总量 8GB，适配单 store ~12GB 内存限制）；预热场景 100 |
-| `batch_size` | 单个 batch 操作包含的 key 数 | put_batch / get_batch 场景 16；mixed_batch 8 |
-| `put_ratio` | mixed 场景中 put 操作占比 | mixed 场景 0.5 |
-| `duration` | 压测时长（秒，可选） | 未配置：跑完 key_count 一遍即结束；配置：循环访问全部 key 直到到达时长（仅 get 家族：get / get_batch / get_into / get_buffer） |
-| `target_qps` | 总限速 QPS（可选）：按该总 QPS 对操作均匀限速（跨 client×thread 均分，绝对时间表自纠偏） | 空/0：计数模式极速连发（现行为）；设置后用于低压时延对比 |
-| `numa_bind` | 客户端 NUMA 绑定：为 true 时每个 client 进程绑定到本节点的一个 NUMA 节点（CPU 亲和，round-robin 轮询分配）。解析优先级：用例/层级显式值 > global.json（默认 true）> 代码缺省 true | `true` |
-| `parallel.fanout_workers` | 并发上限：kubectl exec / HTTP fan-out / 实例配置推送 / 启动 / 退出等待 / 产物整理（pod map+trace） | `16` |
-| `parallel.pull_workers` | 产物拉回并发（controller SFTP，受 sshd MaxSessions≈10 约束，勿超过） | `10` |
-| `k8s.reduce_on_controller` | kvtest 产物 pod→controller 单跳（kubectl cp），partial reduce 在 controller 执行（仅 stdlib，digest 延后），编排机只收一个 `partial.json.gz` 并 finalize/render；失败即报错（无本地回退） | `true` |
-| `k8s.remove_service` | run 级 remove 服务：测量期预热一个小 remove pod（常驻一个已初始化的 store 客户端），各 remove 阶段走热调用（~2s 而非每次 ~40s 冷启动）；服务不可用自动回退逐阶段 legacy | `true` |
-| `k8s.controller_keep_data` | 保留 controller 侧 per-run 中间产物（默认成功后清理，失败总是保留） | `false` |
-| `k8s_numa_node` | K8s basic 场景显式 NUMA 节点；通过 `numactl --cpunodebind/--membind` 同时绑定 CPU 和内存，未配置时 K8s basic 不绑定 | 未配置 |
-
-- **限速说明**：`target_qps` 为**整个场景的总 QPS**——编排器按组合拆给各 client 进程，客户端再按线程均分；与 `duration` 可组合（限速 + 定时循环）。注意：低压限速会显著拉长计数扫描耗时（如 1000 keys ÷ 100qps ≈ 10s/组合，22 组合 ≈ 220s），做低压对比时建议配精简 `params`。
-- **核分片（cpu_shard）**：`"cpu_shard": N`（basic/pipeline 根基座或用例，缺省 null 关闭）时每个 client 绑
-  **互不重叠的 N 个连续核**：client 按 NUMA 轮询分配（i→numa (i-1)%K），NUMA 内按启动序取
-  连续 N 核切片（池 = 该 NUMA 核集 − exclude_cpus）；池不足时切片回绕复用（同 NUMA 后到的
-  client 复用前面的片）。设置后优先于 numa_bind 轮询。每个 client 的实际绑定打印到 client 日志
-  `cpu binding:` 行并回显到编排器输出，META 行含结构化 bound_cpus。
-- **NUMA 绑定（numactl CPU+内存）**：`numa_bind` **默认开启**（解析优先级：用例/层级显式值 > global.json `numa_bind`（默认 true）> 代码缺省 true；仅显式 false 关闭）。开启时每个 client 进程由**编排器统一计算**最终 (NUMA 节点, CPU 列表)（池 = 节点核集 − exclude_cpus），启动点用 `numactl --physcpubind=<list> --membind=<node>` 包装，**CPU 与内存同时绑定**；basic 多 client 按 `node (i-1)%K` 轮询、pipeline 该节点上所有 client 进程（reader 先、writer 后）round-robin，规格经 `--client-binds` 下发给 runner（runner 不再自行计算）。客户端同时收到 `--cpu-bind <list>` 做二次确认并输出 `cpu binding:` 行（回显到编排器输出，META 行含 bound_cpus）。内存策略 `numa_membind`：`membind`（默认，严格——仅从本节点分配，耗尽即失败）| `preferred`（软回退）| `off`（仅 CPU）；解析优先级同 numa_bind。节点缺失 numactl 时 `numa_strict=false`（默认）降级为仅 CPU 绑定（客户端 `os.sched_setaffinity`）并 `[WARN]`，`numa_strict=true` 则硬失败。手动独立运行客户端仍可用 `--numa-node N` / `--cpu-bind CPULIST`（仅 CPU 亲和）。真机核验：`numastat -p <pid>` 或 `/proc/<pid>/status` 的 `Mems_allowed_list`。
-- **mixed 交替语义**：put 与 get **交替执行**（从 put 开始），`put k0, get k0, put k1, get k1, …`；
-  每个 get 读取本次 put 刚写入的 key（保证可见性），一侧配额先尽则另一侧连续收尾；配额 =
-  `put_ratio × key_count`（put）/ 余量（get）。
-- 零拷贝接口（put_from / upsert_from / get_into / get_buffer）在场景进程内自动 `register_buffer` 并注销，
-  无需额外配置。
-- `upsert_from` 为插入或覆盖写：首轮创建 key，duration 模式后续轮次循环覆盖同一批 key，不执行轮间删除。
-- **pipeline 同样由 operation 指定接口**：`writer.operation`（写接口，`put_batch` 等）与
-  `reader.operation`（读接口，`get` 等）真实驱动调用（见 3.3）。
-
-> 压测模式（duration）备注：**全部 basic 操作均支持**。get 家族循环读取预填数据；put 家族与
-> mixed 以"完整 key 遍历"为一轮——put 跑满一轮后由客户端清除**自己的** key（`batch_remove`，
-> 维护动作不计时、不产生 RESULT）再进入下一轮；mixed 按 put/get 交替，put 侧写满一轮后清空
-> 本轮 put key 继续循环。多客户端/多线程按 key 分片各清各的，互不干扰。
-
-### 3.3 pipeline（精排/召排）模式
-
-精排/召排是**生产-消费（pipeline）**测试模式，与单接口 benchmark 并列。通过
-`scenario: "pipeline"` 识别。
-
-**配置组织**（平铺后）：`configs/pipeline/` 下为根基座 `_configs.json` + 四个平铺目录
-`rank/`、`recall/`、`smoke/`、`demo/`。每层 `_configs.json` 逐层继承：根基座（scenario/
-protocol/key_prefix/notify_pipeline/warmup/duration/batch_size）→ rank|recall 层基座
-（work_mode、base_qps、data_size、writer/reader 骨架）→ 用例叶子（仅档位差异字段）。
-**双角色用例**（smoke/）在叶子里用 writer/reader 的 `count_per_node`/`port_base` 部署 split（dual 已移除）。numa_bind 属全局配置
-（global.json，默认 true，用例/层级可覆盖）。字段语义详见 configs/pipeline/README.md。
-`--config-dir` 恒递归：`--config-dir configs/pipeline/rank` 跑全部 rank 档，
-`--config-dir configs/pipeline/smoke` 跑双角色最小集。
-
-**配置命名**：`{work_mode}_{traffic_mode}_{w}w{notify}r_{倍数}x.json`
-（名字里的 `{notify}r` 即 notify_count 扇出数；`1w` = writer.count_per_node=1，`2w` = 真双写
-writer.count_per_node=2；历史文件名的 `_n{N}` 后缀已随档位目录废止一并去除——N 现为集群
-节点数，与配置文件无关）
-
-| 参数 | 说明 | rank 值 | recall 值 |
-| --- | --- | --- | --- |
-| `work_mode` | rank(精排) / recall(召排) | `rank` | `recall` |
-| `traffic_mode` | `balanced`=均衡（按 QPS 均匀节流）/ `pulse`=脉冲（每秒窗口集中突发） | 两者皆测 | 两者皆测 |
-| `base_qps` | 单节点基准写入 QPS（节点内全部 writer/client 均分） | 105 | 35 |
-| `qps_multiple` | QPS 倍数（单节点写入 = base × 倍数；集群总写入再 × N） | 1 / 2 / 3 | 1 / 2 / 3 |
-| `notify_count` | 每个 writer 每批写完后**随机选择**的 reader 数（业务模型"1写10读"中的 10 读；单 writer 家族 = 名字中的 r 数；须 ≤ reader 池 cpn×N） | 档位相关：10r 档=10，稀疏档=读者总数 | 1 |
-| `client` | **kvtest split-pod 部署块**：`{count_per_node, port_base}`——每节点 client Pod 数（总数 = cpn×N，每个 Pod 内一个 writer + 一个 reader 进程）；**dual（单进程双角色）已移除**（Q29），pipeline（python）配置出现该块即报错 | 不使用 | kvtest smoke 用 |
-| `writer` | `{count_per_node, operation, notify_threads, port_base}`：每节点 writer 数（总数 = cpn×N）/ 写接口（`put_batch`/`put`/`put_from`/`upsert_from`，真实驱动调用）/ notify 发送线程池 / HTTP /start 端口段（默认 9101） | cpn=1（notify_threads=notify_count） | cpn=1 |
-| `reader` | `{count_per_node, operation, num_threads, port_base}`：每节点 reader 数（池 = cpn×N，须 ≥ notify_count）/ 读接口（`get`/`get_batch`/`get_into`/`get_buffer`）/ 消费线程数 / HTTP /notify 端口段（默认 9201） | 见下方档位表 | 恒 1 |
-| `store_count_per_node` | **记录性元数据**：每节点 mooncake store 数（store 由外部部署、master 发现，编排器不管理）；进 CSV `store_count` 列（值如 `N*1`） | 1 | 2 |
-| `data_size` | **必填，数组形式**：逐个 size 循环，每个 size 完整跑一轮写读流水（value.bin 自动按尺寸重建）；单 size 写 `["8MB"]`，扫描写 `["512KB", "8MB"]` | `["8MB"]` | `["3.5MB"]` |
-| `warmup` | `{duration}`：相同部署形态下的短暂运行（writer 同 pacing 写+notify、reader 真实读取），激活 writer→store、writer→reader、reader→store 链路；warmup 项带标记**不计入指标** | 5s | 5s |
-| `duration` | 压测时长（秒） | 30 | 30 |
-| `batch_size` | writer 每批写入的 key 数（reader 按 notify 批处理） | 1 | 1 |
-| `key_count` | **pipeline 已移除**（残留字段 WARN+忽略）：key 空间由 store 容量自动推导（`floor(store × 0.9 / data_size / writers)`），先删后写回绕。basic 模式仍使用该参数（固定 key 空间模型） | — | — |
-
-rank 档位矩阵（平铺于 `configs/pipeline/rank/`；每档均跑 pulse/balanced × 1x/2x/3x；canonical
-cpn = 旧 2 节点参考值，2 节点集群上池恰等于扇出数即广播语义）：
-
-| 档位（{w}w{notify}r） | notify_count | writer cpn | reader cpn |
-| --- | --- | --- | --- |
-| 1w1r / 1w2r | 1 / 2 | 1 | 1 |
-| 1w4r / 1w8r | 4 / 8 | 1 | 2 / 4 |
-| 1w10r / 1w16r | 10 / 16 | 1 | 5 / 4 |
-| 2w10r（真双写） | 10 | **2**（每节点 2 writer，总 2N） | 5 |
-
-recall（1w1r，notify=1，恒 cpn=1）平铺于 `configs/pipeline/recall/`。
-
-**smoke/ 双角色最小场景集**（split：writer/reader 进程分离；校验条件 notify ≤ reader 进程数）：
-
-| 用例 | base_qps | 倍数 | 业务模型 | client 数 | store 数（记录） | 数据 |
-| --- | --- | --- | --- | --- | --- | --- |
-| rank_smoke | 105 | 1 | 1写10读（notify=10，**需 N≥6**） | N×2（cpn=2，端口 9301/9302） | N×1 | 8MB |
-| recall_smoke | 35 | 1 | 1写1读（notify=1） | N×6（cpn=6，端口 9301..9306） | N×2 | 3.5MB |
-
-store 节点由 **global.json 的 `mooncake_store_nodes`**（cluster.json 节点名列表，可多个）统一标识，
-各场景配置**不再携带 store_node**；该列表仅用于指标行的 local/remote 拓扑标注（local = 该节点 ∈
-store 节点列表），实际通信仍经 master 发现 store。
-
-- **面向集群（N 语义）**：不再配置 writer/reader 的部署节点（`client_nodes` 字段已删除）。编排器按
-  **整个集群**部署：writer 总数 = `writer.count_per_node × N`、reader 池 = `reader.count_per_node × N`，
-  其中 **N = SSH 通道 cluster.json 全部 nodes / k8s 通道全部 Ready 节点**（master 也计入——该部署上
-  master 参与压测）。配置文件名里的 `n{N}` 是历史归档语义（原 reader 侧节点数），现仅作档位标注。
-  **端口段可配**：`writer.port_base`（默认 9101，writer HTTP /start 触发端口）与
-  `reader.port_base`（默认 9201，reader HTTP /notify 端口）；端口按**节点内编号**分配——每节点
-  第 i 个进程用 `port_base + i`（k8s 下每个 pod 独立网络命名空间，**全部 pod 用同一端口
-  port_base**）；
-- **etcd rendezvous 架构**（取代旧的 reader IP 手工注入）：① 各 reader 进程自选端口绑听
-  HTTP `/notify` 服务并**自注册**到 etcd（`mcbench/<run_id>/readers/<index>` = host/port/node，
-  host 优先 POD_IP、兜底 SETUP_FABRIC_IP）；② 编排器轮询 etcd 等**全部 reader 就绪**；③ 各
-  writer 从 etcd **拉取全量 reader 列表**后注册自身（`writers/<gid>` = 其 /start 地址）；
-  ④ 编排器等全部 writer 就绪后**逐个 POST HTTP `/start` 触发**（k8s 直连 pod IP / SSH 节点内
-  回环 curl，秒级完成，对 30s+ 压测窗口无影响）；⑤ writer 统一起跑（先 warmup 后测量）。
-  屏障超时 = global.json `rendezvous_timeout_s`（默认 120s）。键前缀无 TTL，靠清理保证：
-  运行启动清整个 `mcbench/`、每 size/场景结束/失败/STOP 清 `run_id` 前缀；
-- **split（唯一拓扑）**：writer/reader 是两个独立进程，各自用
-  `writer.port_base` / `reader.port_base`（默认 9101 / 9201）；writer 注册自身并等待
-  `/start`，reader 先注册再收 `/notify`；notify 校验 `notify_count ≤ reader 进程数`。
-  **dual（单进程 `--role both`）已移除**（Q29）。**writer 与 reader 输出严格分离**：
-  `*.writer_<node>_w<gid>.log` 与 `*.reader_<node>_r<idx>_p<port>.log` 两个日志，
-  CSV 按后缀归组（writer 行 / reader 行含 queue_wait），**绘图天然按角色分开**
-  （writer 仅 latency 图；reader 出 latency + queue-wait 图），历史混合日志仍兼容解析；
-- **store 空间约束（唯一 key 空间来源）**：pipeline **没有 key_count 参数**——可写 key 空间完全由 store 容量决定：
-  `per-writer 上限 = floor(effective × 0.9 / data_size / writers)`（每 size 重算）并经 `--key-count` **恒注入**。
-  **容量解析（探测恒执行）**：A = global.json `store_total_size`（配置），B = master metrics 探测总量
-  （`segment_total_capacity_bytes`）——**两者同时获得时 effective = min(A, B)**（A>B = 用满集群实际容量；
-  A<B = 只允许使用部分容量），仅一方则直接采用；**双缺 → 场景在创建任何资源前秒级 FAIL**（零残留）。
-  日志前置：启动摘要打印 `store capacity: configured=…, probed=…, effective=… (source)`；场景头
-  （`=== scenario … ===` 之后、configmap/deployment/staging 之前）打印每 size 的预览块
-  `8MB: 32 writers x 72 keys = 17.3 GiB (of 20 GiB effective, 0.9 headroom)`。writer 写满自己 key 段后回绕——
-  put 家族**未计时 `batch_remove` 旧 key 再写**、`upsert_from` 直接覆盖写，性能样本始终是真实写入；CSV
-  `key_count` 列记录实际生效的 per-writer 上限。basic 模式保留自身的 `key_count`，其 `key_count × data_size`
-  校验同样使用 effective；
-- **规模行为（32-client 实测）**：/start 触发、/shutdown 关闭、日志拉取均为**有界并行**
-  （并发 8；单次失败自动重连重试一次），32 客户端下三段合计从 ~3 分钟降至 ~10 秒，同时消除
-  writer 起跑的墙钟时延差；`/shutdown` 探测前先查 pid（marker 校验），已死客户端直接跳过
-  （避免逐客户端 rc=7 超时与 WARN 刷屏）；store 预算缺失（自动发现被跳过）与无界 key 空间
-  都会在日志中**显式 WARN**；
-- **k8s 通道（pipeline 已支持）**：每角色一个 **Deployment**（`benchmark-deployment.yaml.tpl`
-  渲染；pod=进程、replicas=count_per_node×N、`topologySpreadConstraints` maxSkew=1 软均匀
-  分布、Recreate 不自动补副本）；pod 内仍 `sleep infinity` + `kubectl exec` 启动进程（脚本经
-  ConfigMap 挂载，与 basic 同机制）；**注意 k8s 全部同角色 pod 监听同一端口**（每 pod 独立
-  网络命名空间）；
-- **负载语义（qps 为单节点语义）**：base_qps × qps_multiple = **单节点**写入 QPS，由该节点的
-  全部 writer（cpn 个）均分（每 client = 节点速率 / cpn，如 105qps 双 client 各 52.5）；集群总
-  写入 = 节点速率 × N（小数速率由窗口预算累积保证长期精确）；
-- **扇出语义**：每批写入后从 reader 池随机选 notify_count 个 reader，单次 HTTP 请求携带整批 key
-  （读总量 = 写入批数 × notify_count）；reader 侧**按 notify 批入队处理**（queue 深度单位 = 待处理
-  notify 批数，`max_depth` 以此计）；
-- **warmup 语义**：正式测量前以相同部署形态运行 warmup.duration 秒（notify 带 warmup=1 标记，writer
-  不输出 RESULT、reader 照常读取但不记录，SUMMARY 计入 warmup_total）；
-- **异步通知**：`writer.notify_async=true` 时，写入后提交 HTTP notify 即继续按目标 QPS 写入；
-  `notify_queue_size` 控制每个 writer 的发送队列容量（按目标 HTTP 请求计，不含正在发送的请求），
-  `notify_threads` 控制固定发送线程数。rank 配置使用 8192 条队列，队列满时才阻塞写入，不丢弃通知。
-  未设置 `notify_queue_size` 时回退到旧字段 `notify_max_inflight`（默认 256），旧字段现作为队列容量别名。
-  rank 已开启异步，其他配置默认 false（每批等待通知结束）。`notify_inflight_peak` 现在只统计正在发送的请求。
-  HTTP 请求使用按目标地址分组的长连接池，每个连接同时只处理一个请求，每个目标最多保留两条空闲连接；
-  接收端支持 HTTP/1.1、Content-Length，发送端完整读取响应后复用连接，连接异常后丢弃、不自动重试。
-  warmup 的通知在测量前排空，正式通知在测量结束后排空再退出；排空时间不计入配置的测量时长。
-  writer SUMMARY 和 CSV 记录 notify 提交/成功/失败、在途峰值、背压及排空耗时、平均/最大 HTTP 时延。
-  另记录 `notify_queue_peak`、`notify_queue_wait_avg_ms/max_ms`（入发送队列到开始发送的等待时间），
-  以及 `notify_connections_created/reused`（包含 warmup 的连接创建/复用次数）。TOTAL 行队列/在途峰值取各实例最大值。
-  异步发送不会消除接收端瓶颈；队列满时仍会背压，HTTP 超时仍计为失败且不自动重试。
-  **notify 热路径默认走轻量实现（C++ kvtest 之外，Python 侧也尽量少占 GIL）**：发送端用裸 socket
-  长连接，只按 Content-Length 定界读响应，不再为每个响应构造 `http.client` 响应对象和 email 头解析器；
-  接收端自实现 HTTP/1.1 keep-alive（手写 query 解析、预置响应字节），跳过
-  `BaseHTTPRequestHandler` 的请求行正则、头解析器与 Date 头拼装。`MC_NOTIFY_HTTP=legacy` 可切回旧
-  实现做 A/B 或回退。线程争用另可用 `BENCH_GIL_SWITCH_INTERVAL`（秒，默认不改解释器行为）调小
-  GIL 切换间隔（如 0.001），实际生效值写入 writer/reader SUMMARY 的 `gil_switch_interval`。
-  本地微基准（无需集群）：`python3 scripts/bench_notify_gil.py --server fast --threads 8`。
-- **operation 角色化**：`writer.operation`（写接口）与 `reader.operation`（读接口）**真实驱动调用**
-  ——writer 支持 `put_batch`（整批一次调用）/`put`、`put_from`、`upsert_from`（逐 key 调用），reader 支持
-  `get`/`get_into`/`get_buffer`（逐 key）与 `get_batch`（整批一次调用）；时延样本 = 单次接口调用
-  （逐 key 接口每 key 一条、批量接口每批一条，RESULT 行携带 key_count，total/qps 均按 key 计）；
-- **RESULT 行首字段为本地墙钟时间戳**（`HH:MM:SS.micro`，tab 分隔第 2 列）：仅用于性能问题
-  定位与跨日志关联（与客户端进度行 `[HH:MM:SS]` 同风格），不参与时延测量与 CSV 聚合；
-  跨节点墙钟存在偏差，reader 时延始终以本地 `perf_counter` 计；CSV 解析器自动兼容
-  新旧两种格式（旧日志无时间戳列）；
-  `notify_pipeline` 收敛为预检步骤（`exist`），`get/getBuffer` 步骤名不再承担读数据职责；
-- **指标输出**：每个 writer 一行、每 writer 聚合一行、每个 reader 一行、全 reader 聚合一行
-  （instance=TOTAL），`role/node/instance/topology` 列区分；
-- **FAIL 处理**：场景失败时先优雅 shutdown reader（使其落盘 SUMMARY/RESULT）→ kill 残留进程 → 
-  拉取全部远程日志，再继续后续场景（端口随进程结束释放，避免级联失败）；k8s 通道失败保留
-  pod/Deployment 与 namespace 供排查（打印 exec/describe 命令），STOP / `--clean-up` 收场；
-- **运行**：
+`engine × scenario × deploy` 共 8 格，全部支持。配置目录按引擎与场景组织：
 
 ```
-python benchmark.py --config configs/pipeline/rank/rank_pulse_2w10r_3x.json
-python benchmark.py --config-dir configs/pipeline        # 递归跑全部 pipeline 场景（含 smoke/ demo/）
-python benchmark.py --config-dir configs/pipeline/rank   # 跑 rank 全部档位（含子目录）
-python benchmark.py --config-dir configs/pipeline/smoke  # 双角色最小场景集（rank_smoke + recall_smoke）
+configs/
+├── _ssh/                 # 真机三件套模板（cluster/global/profile，example → 本地 json）
+├── _k8s/                 # k8s 三件套 + templates/benchmark-pod.yaml.tpl
+├── python/{basic,pipeline}/   # Python 引擎配置
+├── kvtest/{basic,pipeline}/   # kvtest 引擎配置
+└── _spdiag_trees/ _trace_trees/   # 诊断/追踪树定义
 ```
 
-### 3.4 数据集
+配置里沿用历史字段 `scenario: "basic"|"pipeline"|"kvtest"`：`"kvtest"` 表示引擎 kvtest +
+形态默认 pipeline，报表读取时统一归一化为 `scenario=pipeline|basic` + `engine=kvtest|python`。
 
-- **文件结构**：数据按场景持久化在 `remote_data_dir/<scenario>/` 下：
-  - `value.bin`：value 内容，`data_size` 字节，固定随机种子 `data_seed=42` 生成；
-  - `keys.txt`：全部 key 列表（每行一个），与正式测试的 key 集合一致；
-- **共享 value**：全部 key 共享同一份 `value.bin` 内容（与原 datasystem 一致），get 场景通过校验
-  返回数据前 64 字节是否与预期一致来判断成功；
-- **可复现性**：固定种子保证数据文件被删除后重新生成的内容完全一致；`generate-data` 阶段自动检测
-  `value.bin` 大小是否匹配当前 `data_size`，匹配则跳过生成，避免重复浪费；
-- **预热数据隔离**：预热使用独立前缀 `mc_warmup*{scenario}*{pid}_*`，测试结束后即删除，不污染
-  正式数据（`mc_bench_*`）与持久化数据集。
+**用例矩阵**
 
-## 4. 用例矩阵
+- basic：10 种操作各一个场景（写：put/put_batch/put_from/upsert_from；读：
+  get/get_batch/get_into/get_buffer；混合：mixed、mixed_batch），位于
+  `configs/python/basic/`；`demo/` 为冒烟用例。
+- pipeline：精排/召排配置位于 `configs/python/pipeline/`（rank 42 个 + recall 6 个 +
+  smoke 2 个 + demo 2 个）与 `configs/kvtest/pipeline/`（kvtest smoke/demo）；
+  档位与字段见 [DESIGN.md](DESIGN.md) §3.7。
 
-basic：10 种操作各一个场景（`configs/basic/` 顶层平铺，client 节点由
-`_configs.json` 的 `client_node` 统一指定，改一处全部生效；CSV `topology`
-列按 client 节点 IP 是否属于 store 节点自动判定 local/remote）：
+### 3.4 数据集与可复现性
 
-| 操作族 | 配置 |
-| --- | --- |
-| 写 | put、put_batch、put_from、upsert_from |
-| 读 | get、get_batch、get_into、get_buffer |
-| 混合 | mixed（put/get）、mixed_batch（put_batch/get_batch） |
+- 数据按场景持久化在 `remote_data_dir/<scenario>/`：`value.bin`（`data_size` 字节、固定
+  种子 `data_seed=42`）与 `keys.txt`；全部 key 共享同一 value，get 校验前 64 字节。
+- 固定种子保证删除后重算内容一致；`generate-data` 先检查文件大小匹配则跳过。
+- 预热使用独立前缀 `mc_warmup*{scenario}*{pid}_*`，测试结束即删，不污染正式数据
+  （`mc_bench*{scenario}*{index:08d}`）。
+- 数据生成与 key 空间细节见 [DESIGN.md](DESIGN.md) §3.7。
 
-pipeline：正式配置平铺在 `configs/pipeline/rank/`（42 个）与 `configs/pipeline/recall/`
-（6 个）下（见 3.3 档位矩阵表），`smoke/` 为当前主打的**双角色最小场景集**（2 个），
-demo/ 另有 2 个传统分离角色冒烟配置。
+## 4. 快速开始与初始配置
 
-## 5. 测试部署架构
+### 4.1 前置条件
 
-```
-+-----------------------------------------------------------+
-| 编排机（Linux/WSL）                                        |
-|   benchmark.py : 读配置 -> 生成 env.sh -> scp 上传(5文件)    |
-|                  -> ssh 驱动阶段 -> scp 收集 -> 汇总整理      |
-+----------------------------+------------------------------+
-                            | ssh / scp（仅上传 5 个文件）
-+----------------------------+------------------------------+
-| 节点A：mooncake_master + mooncake_store（store 实例）        |
-|                                                            |
-|   local_node 场景: client 测试进程也运行在本节点              |
-+----------------------------+------------------------------+
-                            | tcp/ub/rdma
-+----------------------------+------------------------------+
-| 节点B：仅 client 测试进程                                    |
-|                                                            |
-|   remote_node 场景: client 测试进程运行在本节点               |
-+-----------------------------------------------------------+
-```
+- 集群中 `mooncake_master`、`mooncake_store` 已手动启动；
+- 编排机安装 Python 依赖：`pip install -r requirements.txt`（**paramiko**——SSH 纯 Python
+  实现，密码/密钥登录，无需外部 ssh/scp/sshpass，Windows 原生可用；**datasketches**——
+  尾部 p99/p999/p9999 的 REQ sketch，pod 镜像也需安装）；
+- 节点缺省走密钥登录（`ssh_key` 空 = 默认密钥 + ssh-agent），`cluster.json` 配 `passwd`
+  可走密码登录（每节点独立，明文、已 gitignore）；
+- 服务器已安装 mooncake Python 包；
+- k8s 通道额外要求：controller 有 `kubectl` + kubeconfig 与 namespace/pod/configmap 权限；
+  镜像含 mooncake SDK + `python3` + `bash` + `tar`（`kubectl cp`），ub 协议还需
+  `urma_admin`。
 
-说明：
+### 4.2 部署三件套（必须同时存在）
 
-- `mooncake_master` 与 `mooncake_store` 由运维手动启动，本套件不管理其生命周期；
-- store 实例部署在 `mooncake_store_nodes` 指定的节点上；local 场景 client 与 store 同节点，
-  remote 场景 client 在不同节点；
-- 每个 benchmark 运行由 `run_benchmark_basic.sh` 在本节点并行拉起 `num_clients` 个
-  `mooncake_benchmark_client.py` 进程（basic），每个进程内再开启 `num_threads` 个工作线程；
-- **不再上传 JSON 配置文件**：benchmark.py 读取 JSON 后生成 `env.sh`（环境变量形式），仅上传
-  `env.sh` + `run_benchmark_basic.sh` + `run_benchmark_pipeline.sh` + `mooncake_benchmark_client.py`
-  + `env.mooncake.sh` 五个文件到服务器。
-
-## 6. 输出指标
-
-| 指标 | 含义 | 单位 |
-| --- | --- | --- |
-| throughput_mb_s / throughput_gb_s | 吞吐量（1024 进制，1 MB/s = 1024² B/s），详见下方公式 | MB/s、GB/s |
-| qps | 实测成功 QPS（success/ok / wall_s）；TOTAL 行汇总并发实例成功 QPS | ops/s |
-| total | 总操作数；pipeline 场景按 key 数计（writer 为写入 key 数，reader 为读取 key 数） | ops |
-| success / ok、fail、fail_rate | 成功数 / 失败数 / 失败率（fail / total） | ops、% |
-| min_ms / avg_ms / p50_ms / p90_ms / p95_ms / p99_ms / p999_ms / p9999_ms / max_ms | 成功请求时延分布 | ms |
-| >2000us ... >20000us | 成功请求时延严格超过对应微秒阈值的样本数 | ops |
-| queue_wait_avg_ms / queue_wait_max_ms / max_depth | reader 队列积压诊断：notify 到达→出队等待（平均/最大）与最大队列深度 | ms、ops |
-
-- 时延基于全部 client 上报的成功操作样本精确统计（失败样本计入 fail/fail_rate，不计入时延百分位）；
-- `total_bytes` 与吞吐量仅统计**成功操作**的传输字节数（失败操作未实际搬运数据）；
-- 吞吐量公式（均为 1024 进制）：
-  - basic：`吞吐 = 成功操作字节数 / 全局墙钟时间`；
-  - pipeline 单实例行：`吞吐 = 成功接口调用字节数 / 成功接口调用耗时之和`（接口忙时，剔除
-    脉冲定速下的空闲等待，衡量接口真实能力）；
-  - pipeline TOTAL 行：`吞吐 = 各实例忙时吞吐之和`（保留多实例聚合视角）；
-- 每条结果（CSV 行）同时打印本次运行配置的核心参数：`data_size`、`key_count`、
-  `batch_size`（put_batch / get_batch 场景）、`put_ratio`（mixed 场景）、`duration`（仅配置时）；
-- **basic 与 pipeline 使用不同 CSV Schema**：basic 30 列（`node` 列填 client 管理网 IP，
-  含 `num_clients/key_count/put_ratio/target_qps/duration/warmup_duration/ok` 等；pipeline 专属
-  列 role/instance/client_count/notify_*/base_qps/qps_multiple/notify_pipeline/
-  traffic_mode 已移除）；pipeline 42 列（`node` 列同样统一为管理网 IP），
-  每个 writer 与 reader 各一行 + 各聚合（TOTAL）一行。pipeline 的 `client_count` 为
-  **本行角色对应的客户端进程总数**（split 写行取 writer 总数、读行取 reader 总数；
-  kvtest split-pod 同 Pod 内两进程也分别计入），已合并旧的 `writer_count`/`reader_count` 两列；
-- **pipeline 多行输出**：每个 writer 一行（指标取 pipeline_write 时延）、全 writer 聚合一行、
-  每个 reader 一行（指标取 pipeline_read 时延，含 node/instance/topology 列以区分不同节点与 store
-  的通信路径差异）、全 reader 聚合一行；
-  reader 的 pipeline_read 时延为 reader 节点本地对 `store.get` 接口调用的耗时（`time.perf_counter()`
-  计时，不依赖跨节点时钟同步；exist 预检与数据校验不计入时延）。writer 时延样本为每次 `put_batch`
-  接口调用的耗时，total/success/fail 均按 key 数计（qps = 成功 key 数 / duration），TOTAL 行将
-  全部 writer 写入的 key 数或全部 reader 读取的 key 数叠加后除以 duration。reader 行附
-  queue_wait/max_depth 列用于观察积压是否发生及严重程度（writer 行为空）；
-- **basic mixed（put/get）拆分输出**：put 与 get 分别统计、各输出一行（operation 列取
-  `put` / `get`，`put_ratio` 列标识混合来源）；
-- **benchmark_detail.csv**：pipeline 场景仅保留 writer/reader 的 TOTAL 行（先 writer 后 reader），
-  `config_name` 列组首填充便于横向对比。
-
-## 7. 配置文件
-
-测试使用一个 Python 编排程序（`benchmark.py`）+ 服务器端 Python 测试程序
-（`scripts/mooncake_benchmark_client.py`）+ Shell 启动脚本（`scripts/run_benchmark_basic.sh` / `scripts/run_benchmark_pipeline.sh`），
-行为由 JSON 配置文件驱动。
-配置流程：benchmark.py 读取 `cluster.json` + `global.json` + 场景 JSON → 合并生成
-`scripts/env.sh`（环境变量形式）→ 连同手工调优面板 `scripts/env.mooncake.sh`
-（见 7.2.1）一起 scp 上传到服务器。mooncake_benchmark_client.py
-从环境变量读取配置，同时也支持显式 CLI 参数覆写。
-
-### 7.1 configs/cluster.json（集群基础设施）
-
-仓库仅提供 `configs/cluster.example.json` 模板，使用前先复制为 `configs/cluster.json` 并修改
-（该文件不入库，已被忽略）。
-
-| 字段 | 说明 |
-| --- | --- |
-| venvs | 服务器端 Python 虚拟环境**字典**（名称 → 解释器路径，如 `{"mooncake-benchmark": "/root/venvs/mooncake-benchmark/bin/python"}`），供 global.json 的 `venv` 按名称选用；旧版字符串形式 `"venv": "路径"` 仍兼容 |
-| exclude_cpus | **保留核**（系统进程/其他用户专用）：从本节点所有 client 的绑核结果中剔除（`--numa-node` 核集与 `--cpu-bind` 列表都生效，空集报错）；per-node 注入 `MC_EXCLUDE_CPUS`，节点级 `nodes.<name>.exclude_cpus` 覆盖全局值；如 `"0-7,64-71"` |
-| nodes | 可用节点列表，每个节点含 `ip`（仅用于 ssh/scp 登录，管理网地址）、`fabric_ip`（内网高性能网卡地址，作为 `MC_FABRIC_IP`（客户端 local_hostname）与 `MC_TCP_BIND_ADDRESS`（TCP transport 绑定地址）以及 `MOONCAKE_LOCAL_HOSTNAME`（TENT RPC 通告地址）注入该节点 env.sh，**必填**——缺省时 transport 绑定错误地址会导致 client 初始化挂死，可省略则回退到 ip）、`ssh_user`、`ssh_port`、`ssh_key`（空 = 默认密钥 + agent）、`passwd`（可选 = SSH 密码登录，paramiko 原生支持） |
-
-节点示例：
-
-```
-"nodes": {
-  "store1": { "ip": "127.0.0.1", "fabric_ip": "127.0.0.1", "ssh_user": "root", "ssh_port": 22, "ssh_key": "" },
-  "node1": { "ip": "127.0.0.1", "fabric_ip": "127.0.0.1", "ssh_user": "root", "ssh_port": 22, "ssh_key": "" },
-  "writer_node1": { "ip": "127.0.0.1", "fabric_ip": "127.0.0.1", "ssh_user": "root", "ssh_port": 22, "ssh_key": "" },
-  "writer_node2": { "ip": "127.0.0.1", "fabric_ip": "127.0.0.1", "ssh_user": "root", "ssh_port": 22, "ssh_key": "" },
-  "reader_node1": { "ip": "127.0.0.1", "fabric_ip": "127.0.0.1", "ssh_user": "root", "ssh_port": 22, "ssh_key": "" },
-  "reader_node2": { "ip": "127.0.0.1", "fabric_ip": "127.0.0.1", "ssh_user": "root", "ssh_port": 22, "ssh_key": "" }
-}
-```
-
-节点命名约定：`store1`（store 节点，basic `_local` 场景客户端）、`node1`（非 store 客户端，basic
-`_remote`）、`writer_nodeX` / `reader_nodeX`（pipeline 角色节点，n{N} 即 reader_node1..N）。
-
-#### k8s 通道的 cluster.json（`configs/_k8s/cluster.json`）
-
-k8s 形态下 `cluster.json` **只描述 controller**（执行 kubectl 的入口），不再列举工作节点；
-工作 pod 由编排器按场景自动创建（basic：一配置一 pod，名 `mc-<ts>-<cfg>`）。
-
-```json
-{
-  "venvs": {},
-  "controller": {
-    "ip": "127.0.0.1",
-    "ssh_user": "root", "ssh_port": 22, "ssh_key": "", "passwd": "",
-    "kubectl": "kubectl", "kubeconfig": ""
-  },
-  "k8s": {
-    "namespace": "mooncake-bench",
-    "kubecontext": "",
-    "image": "<含 mooncake SDK 的镜像>",
-    "template": "configs/_k8s/templates/benchmark-pod.yaml.tpl",
-    "controller_workspace": "/tmp/Mooncake-Performance",
-    "pod_workspace": "/tmp/Mooncake-Performance"
-  }
-}
-```
-
-- `controller.ip=127.0.0.1`（或 `localhost`）→ 本地直接跑 kubectl（便于 minikube/单机测试）；
-  其他 IP → 经 SSH 到 controller 执行 kubectl。
-- `k8s.namespace` 必须由用户固定指定：启动前必须**不存在**，由编排器创建；运行结束/异常/`--clean-up`
-  删除；中途被强杀的 namespace 会写入根目录 `.state`，下次启动先回收再创建。
-- `kubecontext` 为空 = controller 当前 context；多集群时填 context 名。
-- **非交互 SSH**：controller 命令不会 source `.bashrc`。若 `kubectl` 不在默认 PATH，
-  把 `controller.kubectl` 填成绝对路径（controller 上 `command -v kubectl`）；
-  `controller.kubeconfig` 留空 = `ssh_user` 的 `$HOME/.kube/config`，非默认位置时填绝对路径
-  （`echo $KUBECONFIG` / `ls $HOME/.kube/config`）。启动时会打印 controller/kubectl/
-  kubeconfig/context 诊断信息。
-- store 容量探测只认 `global.json master_metrics_url`（完整 URL 且**必须带端口**，推荐 svc DNS
-  形式，如 `http://mooncake-master.mooncake.svc.cluster.local:<port>/metrics`）；代码不内置任何
-  host/port 默认值，不配置即跳过探测（pipeline 场景需改用 `store_total_size`）。k8s 模式经
-  controller 依次尝试：① `kubectl get svc` 把 svc DNS 翻成 ClusterIP 后直连（controller 是集群
-  节点且 Service 声明了该端口时可用）② `kubectl get endpoints <svc>` 取 `targetRef.name` 定位
-  后端 pod，再 `kubectl exec` 进 pod 内 `curl localhost:<port>/metrics`（零集群改动，端口未通过
-  Service 暴露时也可用）。ssh 模式编排器直连、失败回退首个节点 ssh curl。label 多序列
-  （per-segment）按 SUM 聚合、`master_total_capacity_bytes` 优先。
-- `controller_workspace`（宿主机）与 `pod_workspace`（容器）分离；各自自动建立
-  `scripts/ data/ logs/`（宿主机另有 `pods/` 存放渲染后的 YAML）。
-- `venvs` 可留空；`global.venv` 也留空时容器内默认 `python3`。
-
-**pod 模板**：`configs/_k8s/templates/benchmark-pod.yaml.tpl` 由编排器渲染后 `kubectl apply`。
-占位符必须原样保留（渲染后残留 `{{MC_` 会直接报错）：
-`{{MC_POD_NAME}}`、`{{MC_IMAGE}}`、`{{MC_NAMESPACE}}`、`{{MC_RUN_LABEL}}`、
-`{{MC_ROLE_LABEL}}`、`{{MC_CONFIGMAP_NAME}}`、`{{MC_SCRIPTS_MOUNT}}`、`{{MC_WORKDIR_MOUNT}}`。
-模板硬性要求：容器常驻（`sleep infinity`）、downward API 提供 `POD_IP`、
-`scripts` ConfigMap 卷 + `workdir` emptyDir 卷、labels（`app/run/role`）、
-默认不设 `nodeSelector`（使用全部可用节点）。`imagePullPolicy`/resources/UB
-device plugin 按集群自行维护。
-`RUN_LABEL` = `<ts>-<cfg>`（写 `labels.run`，用于清理）；`ROLE_LABEL` 是 pod 的逻辑角色
-（如 `client-0`），**不是** k8s 节点名。
-
-**k8s 失败处理（kvtest / basic / pipeline 统一）**：失败分两类，输出都很短：
-
-- **容器没起来**（镜像/调度问题：`ErrImageNeverPull`/`ImagePullBackOff`/
-  `CreateContainerError`/`FailedCreatePodSandBox`/`FailedScheduling`/`CrashLoopBackOff`）：
-  先打印一行 `[FAIL] scenario <cfg> failed at stage 'deploy ...': <reason>`，随后是
-  `kubectl get pods -o wide` 的全量 pod 列表，以及可直接复制的
-  `kubectl describe pod <pod>` / `kubectl get events` 命令。**不打印 describe/events 内容**，
-  并跳过 fail-cleanup（没有实例/数据需要清理）。
-- **容器正常、某个执行阶段失败**：先打印一行
-  `[FAIL] scenario <cfg> failed at stage '<阶段>': <异常>`（阶段如
-  `remove-keys (pre-run, 3.5MB)` / `launch writers` / `measurement`），随后是全量 pod 列表
-  与每个 pod 一行原始日志目录（`ssh <host> -> <host_log_root>/<run>/<pod>/`）。
-  **不再拉取/截取任何日志**，也没有每 pod 的 exec/describe 提示；原始 log/glog/exitrc
-  留在节点现场。失败阶段本身是 `remove-keys` 时不会再重试 store remove-all（避免再等一个
-  RPC 超时）。
-
-任何失败（含部署失败）都保留 pod、Deployment 与 namespace，打印上述信息后进入等待
-（不自动退出）：按 STOP/Ctrl+C 或 `--clean-up` 收场，挂起期间每 5 分钟提示一次；
-下次运行会自动回收遗留 namespace。
-
-### 7.2 configs/global.json（业务无关全局超参）
-
-与业务无关的全局超参数与服务器端路径独立放在 `configs/global.json`，由 `--global` 指定
-（默认即该路径）；仓库提供 `global.example.json` 模板，本地工作副本不入库。
-
-| 字段 | 说明 |
-| --- | --- |
-| master_type | **必填**，选择连接 mooncake master 的方式：`"etcd"`（走 etcd_endpoints）或 `"http"`（走 master_addr） |
-| venv | 选用 cluster.json `venvs` 中的**名称**（如 `"mooncake-benchmark"`）；留空且仅一条时自动取用 |
-| etcd_endpoints | **etcd 模式**：经 etcd 连接 master 的完整 URI，如 `etcd://192.168.84.151:2379;192.168.84.149:2379`（分号分隔多节点）。`master_type="etcd"` 时必须非空；客户端把该 URI 原样传给 `setup` 的 `metadata_server` 与 `master_server_addr`。**pipeline 场景必填**（与 master_type 无关）：同一 etcd 兼作 rendezvous 协调面（reader 注册 / writer 发现 / start 触发，见 3.3）；要求 etcd client 端口开放**明文 HTTP gRPC gateway**（标准 etcd 部署默认开启） |
-| rendezvous_timeout_s | pipeline rendezvous 屏障超时（等 reader 注册 / 等 writer 就绪），默认 120 秒；超时报错并列出已注册/缺失清单 |
-| master_addr | **http 模式**：mooncake_master rpc 地址（必须用内网高性能网卡 IP），如 `192.168.84.151:50051`；`master_type="http"` 时必须非空 |
-| metadata_server | **http 模式**：`setup` 的 metadata_server 参数，如 `http://192.168.84.151:9999/metadata`（master 的 HTTP 元数据端口，必须用内网 IP）；可省略，默认 `http://{master_addr}/metadata` |
-| protocol.ub.device | ub 设备名；`"auto"`（或空）= 运行期 `urma_admin` 自动探测首个 `bonding_dev_*`；也可显式指定（如 `bonding_dev_0`），显式时不再探测 |
-| mooncake_store_nodes | store 节点名列表（取自 cluster.json 的 nodes），可多个；仅用于指标行 local/remote 拓扑标注 |
-| local_buffer_size | client 本地传输暂存缓冲，建议 ≥ num_threads × data_size；支持字节数（number）或字符串（如 `"1GB"`，1024 进制） |
-| store_total_size | **mooncake store 总空间约束**（可选）：字符串（`"20GB"`，1024 进制）或字节数。探测恒执行（B = master metrics 的 `segment_total_capacity_bytes`）；**两者都有时 effective = min(A, B)**（A>B 用满集群、A<B 只用部分），单源直用，双缺则 pipeline 场景 FAIL。pipeline 的 per-writer 上限 = `floor(effective × 0.9 / data_size / writers)`（0.9 = 对象元数据+在途批次余量）；basic 的 `key_count × data_size` 校验同样用 effective |
-| master_metrics_url | **可选**：mooncake master 的 Prometheus metrics **完整 URL，必须带端口**（如 `http://mooncake-master.mooncake.svc.cluster.local:17702/metrics`）。不配置 = 跳过探测（pipeline 需 `store_total_size`）。k8s 模式经 controller：svc DNS 翻 ClusterIP 直连，失败则 endpoints 定位后端 pod 后 `kubectl exec` 内网 curl；ssh 模式编排器直连、失败回退首个节点 ssh curl。不内置 host/port 默认值 |
-| tenant_id | 租户标识，默认 "default" |
-| data_seed | 数据生成固定随机种子 |
-| remote_dir | **仅 SSH 通道**：服务器端脚本/配置根目录 |
-| remote_data_dir / remote_results_dir | **仅 SSH 通道**：服务器端数据 / 结果目录 |
-
-> k8s 通道不读这三个字段：数据/日志由 `cluster.k8s.pod_workspace` 派生
-> （`pod_workspace/data`、`pod_workspace/logs/<ts>`）；脚本 staging 在 controller 的
-> `controller_workspace/scripts/<run_label>`，ConfigMap 挂载到 `pod_workspace/scripts`。
-
-> 已迁移至 `env.mooncake.sh` 手工调优面板（global.json 同名字段已删除）：`ylt_log_level`、
-> `global_segment_size`（更早还有 `mc_hifreq_log_sample_rate`）。SDK 调优旋钮统一由面板管理，
-> global.json 仅保留编排决策输入、部署路径与硬件/身份属性。注意覆盖顺序：面板在 env.sh 之后
-> source，**即使 global.json 写回同名字段也会被面板覆盖**。
-
-> **master 连接方式由 `master_type` 显式选择**（必填，`"http"` 或 `"etcd"`）。两套地址
-> （`etcd_endpoints` 与 `master_addr`/`metadata_server`）可以同时填写，只有选中的一套生效，
-> 未选中仅存档。etcd 模式下 env.sh 只导出 `MC_MASTER_TYPE`/`MC_ETCD_ENDPOINTS`（客户端
-> 把同一 etcd URI 传给 setup 两参数）；http 模式只导出 `MC_MASTER_TYPE`/`MC_MASTER_ADDR`/
-> `MC_METADATA_SERVER`。
-
-### 7.2.0 env.sh 环境变量前缀分类
-
-env.sh 生成的环境变量按**消费者**分五组（各用独立前缀，Mooncake C++ 进程仅读取 `MC_` 前缀）：
-
-| 前缀 | 组 | 读者 | 说明 |
-|---|---|---|---|
-| `MC_` | Mooncake C++ 进程直读 | C++ SDK `getenv` | 仅 `MC_TCP_BIND_ADDRESS`、`MC_YLT_LOG_PATH`（runner 逐 client inline 注入） |
-| `MOONCAKE_` | Mooncake legacy 身份变量 | C++ SDK `getenv` | `MOONCAKE_LOCAL_HOSTNAME`：TENT 的 `rpc_server_hostname`（钉死通告地址） |
-| `SETUP_` | wrapper→setup() 传参 | mooncake_benchmark_client.py 读取后显式传给 `store.setup()` | `SETUP_PROTOCOL/MASTER_TYPE/MASTER_ADDR/METADATA_SERVER/ETCD_ENDPOINTS/FABRIC_IP/UB_DEVICE/LOCAL_BUFFER_SIZE/TENANT_ID/RANDOM_SEED` |
-| `BENCH_` | 仓库基准逻辑自用 | 仅本仓库 | `BENCH_SCENARIO/WORK_MODE/OPERATION/KEY_PREFIX/KEY_COUNT/DATA_SIZE/BATCH_SIZE/PUT_RATIO/DURATION/WARMUP_DURATION/REMOTE_DATA_DIR/EXCLUDE_CPUS` + pipeline 族（`BENCH_NOTIFY_*`、`BENCH_GIL_SWITCH_INTERVAL`） |
-| `ORCH_` | 编排/runner 传输层 | runner 脚本 | `ORCH_VENV`（python 解释器）、`ORCH_CPU_SHARD`（绑核分片） |
-
-env.mooncake.sh（面板）全部为 `MC_` 前缀（Mooncake 进程直读），与 env.sh 无同名冲突。
-`LD_LIBRARY_PATH` 不再生成——如需注入请手写 env.mooncake.sh（在 env.sh 后 source，优先级正确）。
-
-**k8s 通道差异**：env.sh 共享同一份（ConfigMap 挂载）；`SETUP_FABRIC_IP`、
-`MC_TCP_BIND_ADDRESS` 和 `MOONCAKE_LOCAL_HOSTNAME` 写 `$POD_IP`（晚绑定，pod spec
-downward API 提供；后者是 TENT 的 `rpc_server_hostname`）；
-`SETUP_UB_DEVICE` 由容器内 `urma_admin show` 自动探测（取首个 bonding_dev_*，
-仅 ub 协议时）；绑核相关变量不注入（容器不做 numactl）。
-
-**日志编码**：run 日志统一 UTF-8。WebUI 启动的进程由 runmgr 注入
-`PYTHONUTF8=1` / `PYTHONIOENCODING=utf-8`；CLI 重定向时入口会
-`reconfigure` 非 tty 的 stdout/stderr，因此 Windows 下中文日志不再乱码。
-
-**编排器日志带时间戳**：所有 `[benchmark]` 日志行以 `[HH:MM:SS]` 开头；阶段分割行
-（`──── 阶段 ────` / `  ── 子阶段 ──`）不带时间戳，且前置一个空行，便于快速定位
-「run 参数与环境 / run 初始化 / 场景 engine×scenario / 资源创建 / 清库 remove-keys /
-启动实例 / 测量 / 收集 / 清理收尾 / 运行收尾 / 停止收尾」。中文只保留在分割行、`store mem` 的
-`本测试实际将使用容量` 与 `[探测]/[配置]`、心跳、kvtest 退出进度和 `/stop` 通知；
-其余一律英文（`Results` / `benchmark log`、`params:`、`key pool` / `key space`、
-upload/configmap/deployment/pod 的动作词、`health gate` / `rendezvous`、`NUMA/bind` 等）。
-**verbose 开关**：CLI `--verbose`/`-v`、环境变量 `MC_BENCH_VERBOSE=1`、
-WebUI 运行框勾选 `verbose`。默认打印：参数与环境摘要（controller/镜像/namespace/配置路径）、
-`store mem` 两行容量结论、workspace/pre-run/namespace、upload scripts 与 configmap、
-deployment/pod ready、每个 stage 的 `running.../done rc=…`（标签带引擎/场景，如
-`[kvtest] remove-keys`）、health gate/rendezvous、测量心跳、日志拉取汇总（文件数/实例数/
-耗时/字节）。细节（逐文件清单、kubectl 命令、describe 尾部、多次 DNS 解析）只进
-`benchmark.log`（log_detail）。
-**测量心跳**：`global.json` 的 `heartbeat_interval_s`（默认 60，0=关闭）对全部 2×2
-引擎×场景生效，格式 `[<tag>] 测试已进行 hh:mm:ss，剩余 hh:mm:ss，预计结束于 hh:mm:ss`
-（无固定时长时只打已进行时间）。kvtest 退出等待每 10s 打一行
-`[kvtest] 实例正在退出: x/n (xs)`。
-
-**client 启动环境快照**：每个 benchmark client 进程启动的最开始会打印一行
-`[client-env] pid=... argv=...`，包含 `POD_IP / NODE_NAME / LD_LIBRARY_PATH /
-SETUP_FABRIC_IP / MC_FABRIC_IP / MC_TCP_BIND_ADDRESS / MOONCAKE_LOCAL_HOSTNAME /
-SETUP_UB_DEVICE / MC_URMA_TRANS_MODE / SETUP_PROTOCOL`（未设置为 `<unset>`）；runner 在启动每个
-client 前也会 echo 同样的快照（实时进入编排日志）。
-
-### 7.2.1 scripts/env.mooncake.sh（手工调优面板）
-
-mooncake store/SDK 级调优环境变量独立放在 `scripts/env.mooncake.sh`（git 跟踪，手工编辑），
-与编排器生成的 `env.sh` 分离——调优项可自由增删改而不会在每次运行时被覆盖。
-
-多用户 workspace 模式下实际读取的是 `workspace/hub/users/<工号>/env.mooncake.sh`
-（`mc-config init` 从模板复制，随 hub 共享）；该面板**运行时实时读取、不进实例快照**，
-改完对下一次 run 生效。仓库内 `scripts/env.mooncake.sh` 仅作为模板与旧布局默认值。
-
-当前面板启用 TENT（`MC_USE_TENT=1`），默认通过 `MC_TENT_CONF` 启用 UB，
-沿用 `SETUP_UB_DEVICE` 选择单个 UB 设备，并设置 1 MiB slice 和 2 个 worker。
-`MC_URMA_BONDING_MODE=BALANCE` / `MC_URMA_BONDING_LEVEL=PORT` 与 TE 共用；
-需使用包含 TENT bonding 支持的 Mooncake 构建。预先设置非空 `MC_TENT_CONF` 可替换默认配置。
-TENT 不使用 setup 的 `device_names` 作为 UB 过滤器，因此自定义 JSON 时应自行设置
-`transports.ub.device_filter`。`MC_UB_NUMA_AFFINITY_ENABLE`、`MC_MAX_WR` 等 classic TE
-参数不等同于 TENT UB 的配置；进程的 numactl CPU/内存绑定仍由编排器独立控制。
-客户端 wheel / kvtest 可执行文件须编入 TENT，且运行时可找到 `libtent_metrics.so` 和 URMA 依赖。
-
-- **内容**：连接与容错（`MC_STORE_CLIENT_SETUP_RETRIES`/`MC_STORE_WARMUP`/
-  `MC_STORE_CLIENT_METRIC_BANDWIDTH`）、客户端资源（`MC_GLOBAL_SEGMENT_SIZE`）、
-  ylt RPC 连接池（`MC_YLT_RPC_POOL_*`/`MC_OFFLOAD_RPC_THREAD_NUM`）、日志
-  （`MC_HIFREQ_LOG_SAMPLE_RATE`/`MC_LOG_ENABLE`/`MC_LOG_DIR`/`MC_YLT_LOG_LEVEL`/
-  `MC_YLT_LOG_MAX_FILE_SIZE`/`MC_YLT_LOG_MAX_FILES`）、传输层（`MC_SLICE_SIZE`/
-  `MC_WORKERS_PER_CTX`/`MC_NUM_CQ_PER_CTX`/`MC_MAX_WR`/`MC_URMA_TRANS_MODE`/
-  `MC_OFFLOAD_PUSH`）。
-- **部署**：`deploy_scripts` 自动随 env.sh / runner / client 一起推送到所有参与节点；
-- **加载**：两个 runner 脚本在 `source env.sh` 之后 source 本文件（带 `-f` 防御检查，
-  文件缺失不报错）；generate-data / remove-keys / prepare-store / benchmark / pipeline
-  全模式生效；
-- **覆盖顺序**：`env.sh`（编排器生成）→ `env.mooncake.sh`（同名变量以本文件为准）→
-  命令行 inline 注入（如 `MC_YLT_LOG_PATH`，永远最优先）；
-- **所有权变更**：以下变量已从 global.json / 编排器硬编码迁移至本文件（原字段/生成行
-  已删除，写回 global.json 也会被本文件覆盖）：`MC_HIFREQ_LOG_SAMPLE_RATE`（原
-  `mc_hifreq_log_sample_rate`，默认 `0.01` 即 1% 采样）、`MC_YLT_LOG_LEVEL`（原
-  `ylt_log_level`）、`MC_YLT_LOG_MAX_FILE_SIZE`/`MC_YLT_LOG_MAX_FILES`（原编排器
-  硬编码 50MB/3）、`MC_GLOBAL_SEGMENT_SIZE`（原 `global_segment_size`，纯客户端 0）。
-
-### 7.3 日志体系
-
-客户端进程的日志**按来源三流分离**（read / writer / client-glog），互不混写：
-
-| 日志流 | 承载内容 | 落点 |
-|---|---|---|
-| Python（`log()`/`emit()`/RESULT） | 进度打点、META/SUMMARY/RESULT | **`MC_WRITER_LOG` 文件**（客户端启动即 `sys.stdout` 重绑到该日志；basic/stage/pipeline 的 writer 与 reader 进程各自一个日志文件；未设时回退 stdout 兼容手工 CLI；`MC_READER_LOG` 已随 dual 移除） |
-| C++ SDK glog（`LOG()`/`MC_LOG()`） | setup 期连接证据：`ConnectToCvmSubmasters`、`connected to submaster`、`Loaded partition routing`、`Version mismatch`、`MountSegment` 等 | SDK 默认写 **OS fd1（stdout）**（`MC_LOG_ENABLE=on` 且未设 `MC_LOG_DIR` 时）；runner 把 fd1+fd2 收进 **`<GLOG_FILE>`**（Python fatal traceback 也在其中）。若需 SDK 自管日志文件，可设 `MC_LOG_DIR`（实测可靠），但本仓库默认不用它——stdout 单一流最简单 |
-| C++ ylt easylog（coro_rpc 内部） | 连接池事件、建连失败细节（connect/fail/refuse/timeout） | `<LOG_FILE>.ylt.log`（绝对路径，multi-client 带 `===== client.N =====` 分节头） |
-
-**节点身份（报表口径）**：报告里的「节点」= **节点 IP**——k8s 场景取
-`pod.status.hostIP`（宿主节点 IP），ssh 场景取节点管理 IP；同一宿主上的多个
-client pod 在节点级合并为一个节点（pod 名保留在 `meta.pod` 与客户端名中，明细
-不丢）；取不到 IP 或 ssh 配置出现重复 IP 时回退原节点名。历史产物（IP 未记录）
-沿用 pod 名/节点名。
-
-glog 文件名：`<base>.writer_<node>_w<gid>.glog` /
-`<base>.reader_<node>_r<idx>_p<port>.glog`；basic/stage `LOG_FILE` 去掉 `.log` 换 `.glog`
-（basic 多客户端逐 client 拆分后合并）。WebUI 已把 `.glog` 归入日志分组。
-
-关键说明：
-
-- **Python 输出实时可见**：客户端启动即把 stdout/stderr 设为行缓冲，重定向到文件也逐行落盘；
-  关键阶段（连接 master、setup 完成、generate-data/remove-keys/prepare 起止、pipeline 各阶段）都有带时间戳的
-  `[HH:MM:SS]` 进度行——挂死时最后一行即挂点（如 `connecting to mooncake master (...)` 表示
-  卡在 setup/建连，`remove-keys start (scope=full)` 之后无 `remove-keys done` 表示卡在 `remove_all`）。
-- **glog 级别不可从 Python 调整**：`store.so` 加载路径不调用 `InitGoogleLogging`，未初始化时
-  glog 全部输出到 stderr 且 `GLOG_v`/`minloglevel` 环境变量不生效——只能通过捕获 stderr 获取。
-  若其他库恰好初始化过 glog，日志会改写到 `/tmp/python3.<host>.<user>.log.*`，可用
-  `ls /tmp/python*.log*` 排除。
-- **ylt easylog 配置**：级别经 `MC_YLT_LOG_LEVEL`（env.mooncake.sh，默认 `info`），
-  路径由 run_benchmark_*.sh 强制设为绝对路径（修复默认相对 `logs/rpc.log` 随 cwd 丢失的问题）；
-  轮转上限 `MC_YLT_LOG_MAX_FILE_SIZE=50MB`、`MC_YLT_LOG_MAX_FILES=3`（均在 env.mooncake.sh）。
-  **空 `.ylt.log` 为已知行为**：Mooncake 以 async 写且 `flush_every_time=false`（硬编码）初始化
-  easylog，info 级日志量通常不足以撑满 ofstream 缓冲，叠加客户端 `os._exit`（双 free 规避）
-  跳过静态析构 flush → 缓冲内容永不落盘。诊断 coro_rpc 问题时在 env.mooncake.sh 临时改
-  `MC_YLT_LOG_LEVEL=debug` 靠日志量自然落盘（尾部可能缺最后几 KB）；per-RPC 高频诊断日志
-  走 glog（`MC_LOG`）不依赖该文件。未来 Mooncake 将 `flush_every_time` env 化
-  （`MC_YLT_LOG_FLUSH`）后取消面板注释即逐条实时落盘。
-- **MC_LOG 异步刷盘**：C++ `MC_LOG` 走 ring buffer + 后台线程 + 1s 周期 flush，`kill -9` 会丢
-  最后一秒日志。排查挂死时先 `kill -TERM`（atexit flush）或等待 ≥1s 再读文件；编排器 FAIL
-  清理路径已按 `kill → sleep 1 → kill -9` 顺序执行。
-
-诊断 grep：
+首次使用前按部署形态复制模板并修改（`*.example.json` 入库，`*.json` 本地工作副本不入库）：
 
 ```bash
-# glog 侧：连接建立证据
-grep -E "ConnectToCvmSubmasters|connected to submaster|Loaded partition routing|Version mismatch" <LOG_FILE>
-# ylt 侧：coro_rpc 建连细节（连接池对 submaster 的建连失败在这）
-grep -iE "connect|fail|refuse|timeout" <LOG_FILE>.ylt.log
+# 真机三件套
+cp configs/_ssh/cluster.example.json configs/_ssh/cluster.json
+cp configs/_ssh/global.example.json  configs/_ssh/global.json
+cp configs/_ssh/profile.example.json configs/_ssh/profile.json
+# k8s 三件套
+cp configs/_k8s/cluster.example.json configs/_k8s/cluster.json
+cp configs/_k8s/global.example.json  configs/_k8s/global.json
+cp configs/_k8s/profile.example.json configs/_k8s/profile.json
 ```
 
-### 7.4 configs/<category>/<scenario>.json（场景配置）
+最少必填项（完整字段见 §7 与 [DESIGN.md](DESIGN.md) §2.3 / §3.1）：
 
-场景配置按类别放在子目录中：
-
-- `configs/basic/` — 接口级 benchmark（20 个正式场景）
-- `configs/basic/demo/` — 冒烟用例（simple-*，非主测试）
-- `configs/pipeline/` — 精排/召排场景（48 个正式场景）
-- `configs/pipeline/demo/` — 冒烟用例
-
-多用户 workspace 下个人场景配置放 `workspace/hub/users/<工号>/<engine>/<scenario>/`，
-必须镜像 `<engine>/<scenario>/` 布局（身份由路径钉死）；参见 7.8。
-
-basic 场景字段：
-
-| 字段 | 说明 |
+| 文件 | 上手必填 |
 | --- | --- |
-| scenario | 场景名（basic 场景统一为 "basic"，共享同一 key 空间） |
-| work_mode | 业务类型（basic 场景为 operation 名，仅记录） |
-| operation | put / put_batch / put_from / upsert_from / get / get_batch / get_into / get_buffer；mixed 为 "<写>/<读>"（如 "put/get"） |
-| protocol | tcp / ub / rdma（ub 的设备名在 global.json `protocol.ub.device` 中配置） |
-| client_node | client 所在节点（决定 ssh 目标） |
-| key_prefix | key 前缀 |
-| key_count / data_size / batch_size / put_ratio | 见 3.2 |
-| duration | 压测时长（秒，可选），仅 get / get_batch 支持 |
-| params | 并发组合数组 `[{"num_clients": N, "num_threads": T}, ...]`，逐组顺序执行 |
-| warmup | 预热配置 `{duration: N}`（默认 5s）：以**正式同规模**（同 key_count/data_size，独立前缀 `mc_warmup*`）循环执行正式操作至到期，预热数据即删；纯读族先一次性批量预填（put 为 create-only，写/混场景不预填以免正式轮 no-op） |
+| `cluster.json`（ssh） | `nodes`（每节点 `ip`、`fabric_ip` 必填——缺省会导致 transport 绑定错误地址而挂死；`ssh_user`/`ssh_port`/`ssh_key` 或 `passwd`）、`venvs` |
+| `cluster.json`（k8s） | `controller`（`ip`、`kubectl`、`kubeconfig`）、`k8s`（`namespace` 须启动前不存在、`image`、两个 workspace、模板） |
+| `global.json` | `master_type`（必填：`etcd` 走 `etcd_endpoints`；`http` 走 `master_addr` + `metadata_server`）、`mooncake_store_nodes`、`protocol.ub.device`；pipeline 场景必填 `etcd_endpoints`（兼作 rendezvous） |
+| `profile.json` | 诊断工具开关；本机暂不诊断也可保持默认（enable=false） |
 
-pipeline 场景字段见 3.3（含 `writer`/`reader` 角色块，无顶层 store_node）。
+> `--config` 按给定路径**原样**解析（相对当前目录或绝对路径），不默认拼接 `configs/` 前缀。
+> `cluster/global/profile` 三者必须同时存在，缺失时报错并提示从 example 复制。
 
-### 7.5 测试阶段（--mode）
+### 4.3 多用户配置中心（workspace + CodeHub）
 
-- `generate-data`：按固定种子生成数据文件并持久化
-- `remove-keys`：`--scope key-prefix` 仅清理本场景 key（`batch_is_exist` + `batch_remove` 分类统计不存在/失败）；`--scope full` 使用 `remove_all()`——**单次调用只入队 master oplog 放行窗口内的对象**（`--oplog_batch_max_entries` 默认 1024；背压下溢出对象被静默跳过、不报错），因此客户端**重复调用直到某轮 cleared==0** 才算收敛（默认最多 32 轮、轮间 1s；超限即 `exit 1`）。轮数/间隔可用 `--remove-all-max-passes` / `--remove-all-pass-delay` 或环境变量 `MC_REMOVE_ALL_MAX_PASSES` / `MC_REMOVE_ALL_PASS_DELAY` 调整（≤1 = 单次 legacy 行为）
-- `prepare-store`：先以同一 drain 原语清空（`remove_all` 循环至 cleared==0，失败/未收敛 `exit 1`），再 `batch_is_exist` 检查存在性，仅对缺失 key 执行 `put_batch` 补写
-- `benchmark`：`--warmup true|false`，预热在正式测量前执行小规模运行
-- `pipeline`：生产-消费 pipeline 模式（精排/召排，按 `--role writer|reader` 分派）
-
-### 7.6 各操作类型完整流程
-
-- `put / put_batch`：generate-data → remove-keys → warmup → benchmark
-- `get / get_batch`：generate-data → prepare-store（先检查数据是否存在）→ warmup → benchmark
-- `mixed`：generate-data → remove-keys → prepare-store → warmup → benchmark
-
-`duration`（可选，全部 basic 操作支持）改变 benchmark 阶段的负载形态：缺省跑一遍结束；设置后
-get 家族循环读取预填数据直至到时；put 家族与 mixed 以"完整遍历自己 key 分片"为一轮，put 侧跑满
-一轮后客户端清除自己的 key（维护动作不计时、不产生 RESULT）再进入下一轮，直至到时。阶段流程不变。
-
-### 7.6.1 remove-keys 触发时机
-
-层级约定：**场景** = 一次 `benchmark.py` 调用（可含多套配置）；**配置** = 单个配置文件运行。
-
-每次 remove-keys 阶段都带两道闸（`global.json` → `pipeline` 块）：
-
-- `remove_skip_when_clean`（默认 `true`）：执行前先探测 master 指标，已分配空间 ≤ 1% 容差
-  （`_STORE_CLEAN_TOLERANCE`）即判定 store 已空、**直接跳过**该阶段（省去约 40s 的客户端
-  冷启动）；探测不可用（未配置/不可达）时照常执行，绝不懈怠。
-- `remove_release_timeout_s`（默认 `120`，`0` = 关闭）：remove-all 只是把删除入队，master
-  通过 oplog 异步回放，空间不会立刻归零。执行后每 2s 轮询直到 allocated ≤ 1% 容差或到时；
-  到时后仍按 `require_clean_store` 决定 WARN/FAIL（等待使严格模式不再被 oplog 延迟误伤）。
-  仅 `--scope full` 做释放等待；`key-prefix` 只做跳过预检（共享 store 等不到归零）。
-
-**k8s remove 服务（`k8s.remove_service`，默认开启）**：kvtest 在**测量窗口开始**
-后台创建极小 remove Deployment（requests 10m/32Mi，limits 200m/256Mi，挂本 run 的
-ConfigMap），进程内只初始化一次 store 客户端（`remove_service.py`，纯客户端不挂
-segment，local_buffer 16MB），监听 loopback `:9401` 的 `/health` 与 `/remove`。
-之后的 remove 阶段（config-end / sweep / fail-cleanup）若 store 非空，直接热调用：
-`full` 复用客户端 drain 循环、`key-prefix` 复用同一分类实现（env 里的
-`BENCH_KEY_PREFIX/SCENARIO/COUNT`）；返回 cleared/passes/elapsed，RPC 失败或未收敛
-按失败处理。服务创建/健康/调用任一步失败 → 记 WARN 并**自动回退**逐阶段 legacy
-（`run_stage`），行为不回归。释放等待仍在编排机（`_wait_store_released`）。
-
-以上闸门与执行统一收敛在编排侧唯一入口 `_remove_keys_stage()`（precheck → `run_stage` →
-释放等待），所有站点（basic/pipeline/kvtest/sweep/fail-cleanup）都经它执行；命令与日志
-路径由 `run_stage` 统一组合。**kvtest config-end 的 remove 日志随之从扁平路径移入 pod
-子目录**（与 pre-run / `pull_logs` 的 per-pod glob 布局一致）。
-
-basic 场景：
-
-| 时机 | 动作 | 日志 |
-| --- | --- | --- |
-| 场景启动 | 无 | — |
-| 配置启动 | remove-all（`--scope full`）+ 预检/释放等待 | `<配置名>.remove-keys.log` |
-| put/put_batch/mixed 每个 combo 运行前 | remove-all（`--scope full`，保证写入隔离）+ 预检/释放等待 | `<配置名>.remove-keys.log`（覆盖） |
-| 配置结束 | 仅删除本配置写入的 key（`--scope key-prefix`，仅预检） | `<配置名>.remove-keys-end.log` |
-| 场景结束 | remove-all（`--scope full`，兜底失败配置遗留）+ 预检/释放等待 | `final.remove-keys.log`（scp 回 results 的 `logs/` 目录） |
-
-pipeline / kvtest 场景：
-
-| 时机 | 动作 | 日志 |
-| --- | --- | --- |
-| 场景启动 | 无 | — |
-| 配置启动 | remove-all（`--scope full`）+ 预检/释放等待 | `<配置名>.remove-keys.log` |
-| 配置结束 | remove-all（`--scope full`；pipeline 运行期清空了 `MC_KEY_COUNT`，key-prefix 不可用）+ 预检/释放等待 | `<配置名>.remove-keys-end.log` |
-| 场景结束 | remove-all（`--scope full`，兜底）+ 预检/释放等待 | `final.remove-keys.log`（scp 回 results 的 `logs/` 目录） |
-
-场景结束的 remove-all 在**最后一个成功配置**的主节点上执行（该配置返回的 runner/日志目录可复用）；
-配置失败时其配置结束清理不会执行，因此场景结束兜底必须执行。该步骤失败仅 `[WARN]`，不影响整体结果汇总。
-
-### 7.7 key 格式
-
-正式数据：`mc_bench*{scenario}*{index:08d}`，例：`mc_bench*basic*00000000`（basic 各场景共享同一
-key 空间，靠 remove-keys 串行隔离）。
-预热数据：`mc_warmup*{scenario}*{pid}*{index:08d}`，测试结束即删除。
-
-### 7.8 多用户配置中心（workspace + CodeHub）
-
-个人部署三件套、手调面板与场景配置放在 CodeHub 配置仓的 `users/<工号>/` 下，
-本地 clone 到 `workspace/hub/`；框架模板/校验仍在 `configs/`。
-
-```
-workspace/.user                  # 工号（不存在 = 旧布局，存在 = 严格 workspace 模式）
-workspace/hub/users/<工号>/
-  _ssh|_k8s/{cluster,global,profile}.json
-  env.mooncake.sh                # 运行时实时读取，不进实例快照
-  <engine>/<scenario>/*.json
-```
+团队使用时，个人部署三件套、手调面板与场景配置放在 CodeHub 配置仓的
+`users/<工号>/` 下，本地 clone 到 `workspace/hub/`；框架模板/校验仍在 `configs/`：
 
 ```bash
 ./mc-config init --user <工号> --remote <CodeHub URL>   # 无 URL 也可本地 git init
@@ -803,498 +154,331 @@ workspace/hub/users/<工号>/
 ./mc-config whoami
 ```
 
-Windows 原生环境（PowerShell / cmd）用 `python mc-config ...`（`py mc-config ...`
-等价）；`./mc-config` 依赖 shebang，仅 Linux/WSL（及 PATH 里有 `python3` 的 Git
-Bash）可用。
+Windows 原生环境用 `python mc-config ...`（`py mc-config ...` 等价）；`./mc-config` 依赖
+shebang，仅 Linux/WSL（及 PATH 里有 `python3` 的 Git Bash）可用。
 
+- 目录：`workspace/.user`（工号；不存在 = 旧布局，存在 = 严格 workspace 模式）；
+  `workspace/hub/users/<工号>/` 下 `_ssh|_k8s/{cluster,global,profile}.json`、
+  `env.mooncake.sh`、`<engine>/<scenario>/*.json`。
 - 场景继承：用户目录先继承框架同层 `_configs.json`，再叠用户链；`extends` 支持
-  `./base.json` 与 `@工号/<路径>`，递归解析、环检测；
-- 实例快照同时冻结框架根与用户根（`MC_CONFIGS_INHERIT_ROOT` +
-  `MC_CONFIGS_USERS_ROOT`），运行期不读活 hub；
-- CodeHub 服务端 `pre-receive` 只做结构兜底（只放行 `users/<单段工号>/`、JSON
-  可解析、禁符号链接/超大文件），推送者身份不可知，“只写自己”由 `mc-config push` 保证。
-- WebUI 侧边栏「配置用户」可在 `local`（框架配置）与各工号之间切换；用户管理
-  对话框支持网页内初始化（工号 + CodeHub URL）与一键同步/推送。选其他用户时
-  配置维护只读（后端 `users/<别人>/` 返回 403）。
+  `./base.json` 与 `@工号/<路径>`。
+- 实例快照同时冻结框架根与用户根，运行期不读活 hub。
+- WebUI 侧边栏「配置用户」可在 `local`（框架配置）与各工号间切换；用户管理对话框支持
+  网页内初始化与一键同步/推送；选其他用户时配置维护只读。
 
 完整说明（三层职责、状态机、建仓步骤、报错语义）见
 [docs/multi-user-config.md](docs/multi-user-config.md)。
 
-## 8. 运行方式
-
-### 8.1 部署形态与配置分割
-
-部署配置按形态分割（测试用例共享）：
-
-```
-configs/
-├── _ssh/     # 真机三件套（cluster/global/profile，example 已提供）
-├── _k8s/     # k8s 三件套（同上 + templates/benchmark-pod.yaml.tpl）
-├── basic/ pipeline/ …  # 测试用例：两种形态同一套
-└── _spdiag_trees/
-```
+### 4.4 首个冒烟运行
 
 ```bash
-# 真机通道（默认，缺省旗标兼容旧行为）
-python benchmark.py -f configs/basic/put.json
-# k8s 通道（basic：每配置一个 pod；pipeline：每角色一个 Deployment，pod=进程）
-python benchmark.py --k8s -f configs/basic/put.json
+# 确认三件套就绪后，先跑 demo 冒烟用例
+python benchmark.py --config-dir configs/python/basic/demo
+# k8s 通道加 --k8s
+python benchmark.py --k8s --config-dir configs/python/basic/demo
 ```
 
-前置条件：
+## 5. 使用
 
-- 集群中 mooncake_master、mooncake_store 已手动启动；
-- 编排机安装 Python 依赖：`pip install -r requirements.txt`（**paramiko**——SSH 传输纯 Python
-  实现，密码/密钥登录，无需外部 ssh/scp/sshpass 二进制，Windows 原生可用；**datasketches**——
-  尾部 p99/p999/p9999 的 REQ sketch，pod 镜像也需安装）；节点缺省走密钥
-  登录（`ssh_key` 空 = 默认密钥 + ssh-agent），配 `passwd` 字段走密码登录（每节点独立，明文
-  存于 cluster.json，已 gitignored）；
-- **k8s 预运行脚本**：`k8s-deployment/scripts/k8s-prerun.sh` 会在 benchmark
-  流程开始前在 controller 上执行一次（检查/导入镜像等自定义前置操作）；
-  返回非零即终止运行；standalone `--clean-up` 与 dry-run 不执行。
-- **k8s 通道额外前置**：
-  - controller（`127.0.0.1` 可本地）有 `kubectl` + kubeconfig，具备
-    **namespace/pod/configmap 的 create/delete** 权限；
-  - 镜像含 mooncake SDK + `python3` + `bash` + **`tar`**（`kubectl cp` 依赖），
-    ub 协议还需 `urma_admin`；
-  - `configs/_k8s/cluster.json` 配 `k8s.image/namespace/workspaces`；
-  - 脚本经 ConfigMap 挂载（只读），per-pod 值（fabric IP / urma 设备）容器内自动解析；
-- 服务器已安装 mooncake Python 包。
+### 5.1 CLI 运行方式
 
-首次使用前，按部署形态复制模板并修改（三件套都在 `_ssh/` 与 `_k8s/` 下）：
-
-```
-# 真机三件套（必须同时存在）
-cp configs/_ssh/cluster.example.json configs/_ssh/cluster.json
-cp configs/_ssh/global.example.json  configs/_ssh/global.json
-cp configs/_ssh/profile.example.json configs/_ssh/profile.json
-# k8s 三件套（必须同时存在）
-cp configs/_k8s/cluster.example.json configs/_k8s/cluster.json
-cp configs/_k8s/global.example.json  configs/_k8s/global.json
-cp configs/_k8s/profile.example.json configs/_k8s/profile.json
-```
-
-> `--config` 按给定路径**原样**解析（相对当前目录或绝对路径），不再默认拼接 `configs/` 前缀。
-
-```
+```bash
 # 运行 basic 类别下全部场景（恒递归，含 demo/；仅排除 _ 前缀碎片）
-python benchmark.py --config-dir configs/basic
-# 只运行 basic 类别下指定场景
-python benchmark.py --config configs/basic/get.json
-# 运行 demo 冒烟用例
-python benchmark.py --config-dir configs/basic/demo
+python benchmark.py --config-dir configs/python/basic
+# 只运行指定场景
+python benchmark.py --config configs/python/basic/put.json
+# k8s 通道（basic：每配置一个 pod；pipeline：每角色一个 Deployment，pod=进程）
+python benchmark.py --k8s --config configs/python/basic/put.json
 # 多值：逗号分隔多个目录/文件，两者可并存（--config-dir 展开在前，--config 文件在后）
-python benchmark.py --config-dir configs/basic/demo,configs/pipeline/demo --config configs/basic/get.json
+python benchmark.py --config-dir configs/python/basic/demo,configs/python/pipeline/demo \
+    --config configs/python/basic/get.json
 # 指定集群/全局配置文件
-python benchmark.py --cluster configs/cluster.json --global configs/global.json \
-    --config configs/basic/put.json
+python benchmark.py --cluster configs/_ssh/cluster.json --global configs/_ssh/global.json \
+    --config configs/python/basic/put.json
 # 关闭预热；仅打印命令不执行
-python benchmark.py --config configs/basic/put.json --no-warmup --dry-run
-# 覆盖传输协议（tcp/rdma/ub，优先级最高，覆盖 JSON 配置值）
-python benchmark.py --config configs/basic/put.json --protocol tcp
+python benchmark.py --config configs/python/basic/put.json --no-warmup --dry-run
+# 覆盖传输协议
+python benchmark.py --config configs/python/basic/put.json --protocol tcp
 # 独立清理：删除 cluster.json 全部节点的远程测试目录
 python benchmark.py --clean-up
 # 运行并追加清理阶段（与 --config/--config-dir 共现时）
-python benchmark.py --config configs/basic/get_local.json --clean-up
+python benchmark.py --config configs/python/basic/get.json --clean-up
 ```
 
-### 8.2 停止与清理
+常用开关：`--no-report`（跳过 HTML 报表）、`--png`（旧 PNG 图，须与 `--pull-raw-logs` 同开）、
+`--pull-raw-logs`（回拉原始客户端日志）、`--keep-intermediates`（保留中间产物）、
+`--rebuild-report <ts>`（从本地产物重建报表与 CSV）、`--monitor-mem/--monitor-urma`。
+
+### 5.2 测试阶段与关键语义
+
+- `generate-data`：按固定种子生成数据文件并持久化；
+- `remove-keys`：清库（`full` 清全库 / `key-prefix` 只清本场景 key）；
+- `prepare-store`：检查并补写缺失 key（读场景用）；
+- `benchmark`：接口级测量（可预热）；
+- `pipeline`：生产-消费流水（writer/reader 分角色）。
+
+各操作类型流程：put/put_batch → generate-data → remove-keys → warmup → benchmark；
+get/get_batch → generate-data → prepare-store → warmup → benchmark；
+mixed → generate-data → remove-keys → prepare-store → warmup → benchmark。
+
+**要点**（深细节见 [DESIGN.md](DESIGN.md) §3.5 / §3.7）：
+
+- `duration`（可选）：缺省跑一遍结束；设置后循环访问到时长（全部 basic 操作支持）。
+- `target_qps`：整个场景总 QPS，跨 client×thread 均分，可配 `duration` 组合。
+- 并发由场景配置 `params` 数组指定（`{num_clients, num_threads}`），basic 运行矩阵 =
+  `params × data_size` 笛卡尔积。
+- 默认扫描 22 组组合（`1×1 … 16×8`）；demo 冒烟仅 `1×1`。
+- remove-keys 阶段带预检（store 已空则跳过）与释放等待（oplog 回放），全站点统一入口，
+  触发时机与闸门参数见 [DESIGN.md](DESIGN.md) §3.5。
+
+### 5.3 停止与清理
 
 WebUI 点击「停止」或命令行 Ctrl+C 时，benchmark **不会立即被杀**，而是先进入清理阶段：
 
-- **k8s**：删除本次运行的 namespace（级联删除 pods/configmaps）；
-- **SSH**：按 `.state` 台账终止远端 client/stage/profiling 进程（reader 先 HTTP /shutdown）；
-- 默认等待 60s（环境变量 `MCWEB_STOP_GRACE` 可调），超时才强制 kill；后台再做一次兜底清理；
+- k8s：删除本次运行的 namespace（级联删除 pods/configmaps）；
+- SSH：按 `.state` 台账终止远端 client/stage/profiling 进程（reader 先 HTTP `/shutdown`）；
+- 默认等待 60s（`MCWEB_STOP_GRACE` 可调），超时才强制 kill；后台再做兜底清理；
 - 第二次 Ctrl+C 立即强制退出（跳过剩余清理）；
-- **停止也会出报表**：清理前先把当前场景的原始日志回拉并本地重算，产出
-  `logs/<配置名>/report/report.html` 与 `report/overview.html`（`early_stop` 标注
-  「提前停止/数据不完整」）；`MC_STOP_REPORT=0` 可关闭（大 run 停止时会多花几十秒拉日志）；
+- **停止也会出报表**：清理前回拉日志本地重算，产出带 `early_stop` 标注（「提前停止/
+  数据不完整」）的报表；`MC_STOP_REPORT=0` 可关闭；
 - 普通停止**保留**远端日志/数据与 controller workspace；只有 `--clean-up` 才删除；
-- 本地 `webui/data/runs/<id>.log` / `outputs/` 保留用于排查；run 状态先 `stopping`，最终 `stopped`；
-- scheduler 执行中的任务同样走优雅停止（stop 文件 + 信号 + grace）。
+- 本地 `webui/data/runs/<id>.log` / `outputs/` 保留；run 状态先 `stopping`，最终 `stopped`；
+- scheduler 执行中任务同样走优雅停止（stop 文件 + 信号 + grace）。
 
-运行框还提供红色 **clean-up** 按钮：二次确认后启动 standalone clean-up
-（k8s 删除配置的 namespace/pods/configmaps 与 controller workspace；SSH 删除
-cluster.json 所有节点的 remote_dir；本地 outputs/日志保留）。该操作使用当前选择的
-mode + cluster + global，**不需要 profile**，不可恢复。
+WebUI 运行框还提供红色 **clean-up** 按钮：二次确认后启动 standalone clean-up（k8s 删
+namespace/pods/configmaps 与 controller workspace；SSH 删全部节点 `remote_dir`；本地
+outputs/日志保留），无需 profile，不可恢复。
 
-## 9. 结果目录结构
+### 5.4 WebUI
 
-```
-outputs/<时间戳，如 20261010-1308>/
-├── <配置名>.csv                # 各用例性能明细（按配置文件名；pipeline 42 列）
-├── benchmark_detail.csv        # 全部用例汇总（pipeline 仅 writer/reader TOTAL 行）
-├── report/
-│   └── overview.html           # run 总览：各场景摘要卡 + 链接 + 节点日志量
-├── profiling/                  # run 级异常值台账（跨配置聚合）
-│   ├── outliers.json
-│   └── outliers.slices.txt
-└── logs/
-    ├── final.remove-keys.log   # 场景结束兜底 remove-all 日志（最后一个成功配置节点）
-    └── <配置名>/               # 每个配置一个子目录
-        ├── report/
-        │   ├── report.html     # 场景完整报表（自包含：内联 ECharts + TopK 数据）
-        │   └── data.js         # 全量数据（同目录时报表自动加载，供客户端深查）
-        ├── <配置名>.generate-data.log
-        ├── <配置名>.prepare-store.log
-        ├── <配置名>.remove-keys.log
-        ├── <配置名>.<run>.log.stats.json   # ← 默认只回传该紧凑统计（原始日志留远端）
-        ├── profiling/<节点 IP>/  # 该配置的 profiling 产物（目录名=节点显示名；多配置互不覆盖）
-        │   ├── spdiag.show.txt
-        │   ├── spdiag_tree.<接口>.txt   # 自动生成的文本打点树（见 10.4）
-        │   └── perf.data / *.out ...
-        └── (pipeline) <配置名>.benchmark_c1_t1.{writer_<node>_w<gid>,reader_<node>_r<idx>_p<port>}.log[.stats.json] / .glog
-            （--pull-raw-logs / 失败路径 / 小 run 自动回拉时才有原始 .log；
-             脚本级启动失败时可能保留非空 .nohup 诊断文件，成功时自动清理）
-```
-
-**k8s 宿主机日志持久化**：pod 的 logs 目录挂 hostPath，日志实际落
-`<k8s.host_log_root>/<run_id>/<pod名称>/…`（默认 `/var/lib/mooncake-bench`，可配）。
-pod/namespace 删除后日志仍在节点盘上；CLEAN-UP **不自动删除**，只提示逐节点清理命令。
-报表「现场索引」列出每节点/pod 的远程路径、日志体积与登录命令（ssh / kubectl exec）。
-
-## 10. 本地分析工具
-
-### 10.1 HTML 报表（默认产物，logstats map + report reduce）
-
-结果分析默认不再生成 PNG 散点图，而是**可独立打开的 HTML 报表**（与 WebUI 解耦）：
-
-- **map（远端就地）**：`scripts/logstats.py` 在节点/pod 内逐客户端日志统计，产出
-  `<log>.stats.json`（全局精确计数/分位数、对数定梯直方图、1s/1min 桶、per-op 统计、
-  SUMMARY 字段、错误码 + 首错误 ±20 行摘录、Top-100 慢点、异常窗口自检）。编排器默认
-  **只回传 stats**，且只回传**真正产出的**文件——map 失败（远端 python 异常/venv 为空/
-  超时）只 WARN 并让报表缺该客户端，不会把跑完的性能测试判失败；每文件超时
-  `MC_MAP_TIMEOUT`（默认 900s，0=不限）并打印 `[map] … 1.2s` 耗时。
-  原始日志留在节点（失败路径、`--pull-raw-logs`，或「`.log` + `.glog` 合计 ≤100MB」的
-  小 run 才自动回拉——阈值把 SDK glog 体积算在内，避免把 GB 级 glog 拖回来）。
-- **kvtest（C++ 场景）= 两阶段数据面（map 在 pod，reduce 分两跳）**：
-  ① **pod 内单遍 map**（`scripts/logstats.py --kvtest-map-instance`）：每个**进程**
-  在自己的目录 `<pod>/<role>_i<iid>_p<port>/` 里读一次 `latency_samples.csv`，就地读
-  `summary.json`，写 `stats.json`（直方图/REQ digest/慢点/异常）与 `csvstats.json`
-  （正式窗口逐 op 计数/字节/均值/极值 + summary 的 notify/queue/verify）；`meta.bytes`
-  = 该进程目录 apparent size（写产物前采集）。samples/summary **不传输**，留在节点现场；
-  ② **controller partial reduce**（`scripts/kvtest_partial_reduce.py`，仅 stdlib + staged
-  `report.py`/`logstats.py`）：合并除 digest 外的全部聚合（计数/均值/直方图/时间桶/trace/
-  instances 块），尾部 p99/p999/p9999 置 `null` 并携带 `_digest_pending`（按 scope 去重），
-  输出**一个** `partial.json.gz`；不建 logsite、不注入监控；
-  ③ **编排机 finalize/render**：合并 all/writer/reader 三个 scope 的 digest 回填 9 个尾部
-  值、注入 monitors/monitor_sites、构建「现场日志」表、写 `reduced.json`，再渲染
-  `report.html`/`data.js`/`meta.json` 与 run 级 `overview.html`。CSV **只读** `reduced.json`
-  （instances + role_summaries），与报表同口径。依赖：pod 与编排机需 datasketches
-  （缺失即报错）；controller 零第三方库。**无回退**：gzip/trace/产物缺失、digest 缺失、
-  controller 失败都直接报错（原始日志仍在节点）。Ctrl+C 的 STOP 走同一 map→partial 流程
-  （controller 不可达则 WARN 跳过报表、清理照常），报表标 `early_stop`。
-  `--rebuild-report` 从 `report/<ds>/reduced.json` 重渲染（缺失时可由
-  `partial.json.gz` finalize 补齐；两者都没有才报错），并按 `report/cfg.json`→
-  实例快照→仓库配置的优先级发现生效配置，重算该配置的 `<cfg>.csv` 与 run 级
-  `benchmark_detail.csv`（重算不出行的配置读回既有 CSV，不覆盖）。
-- **形态与引擎解耦**：报表格式由 `meta.scenario`（`basic`|`pipeline`）决定，
-  `meta.engine`（`python`|`kvtest`）只做标注（副标题「引擎 …」）；kvtest 场景可在配置里用
-  `scenario` 声明形态。旧产物
-  `mode="kvtest"` 在读取/重建时归一化为 `scenario="pipeline" + engine="kvtest"`
-  （此前把引擎写进形态槽位，导致 kvtest 报表同一节点 writer/reader 两行重复）。
-- **中间产物清理（默认开启，成功才清）**：每个配置的所有单元都通过校验
-  （`report.html` 非空且完整、`data.js` 非空、单元数与 stats 分组一致）后，删除
-  `logs/<配置>/` 下除 `report/`、`profiling/` 外的全部中间产物——`*.stats.json`、
-  `*.trace.json`、回拉的原始 `.log`/`.glog` 等；kvtest 本就不回拉 samples/summary
-  （除非显式 `--pull-raw-logs`/`--png`），`report/<ds>/partial.json.gz` 与
-  `reduced.json` 作为可重建产物保留。run 级 `benchmark_detail.csv`、各配置
-  `<cfg>.csv`、`overview.html` 与 `profiling/`（监控 CSV）**始终保留**。逃生口：
-  `--keep-intermediates`（或 env `MC_KEEP_INTERMEDIATES=1`）保留整个 run；
-  `--pull-raw-logs` / `--png` 因用户显式要原始日志而跳过；失败配置、STOP/Ctrl+C、
-  `--no-report` 的 run 一律保留。注意：被清理的成功 run 仍可由 reduced 重建报表
-  （`--rebuild-report`），不再需要 samples/stats。
-- **reduce（编排器本地）**：`scripts/report.py` 合并 stats（直方图相加还原集群分位数），
-  渲染 `report.html`（自包含、可单文件分享；同目录 `data.js` 提供全量深查）与
-  `overview.html`（run 总览）。**`data.js` 必须与 report.html 同目录**：从磁盘双击打开时
-  自动加载全量客户端；经 WebUI「在新标签页打开报表」（`/api/file?mode=raw`）时相对路径
-  取不到 data.js，客户端表退化为 p99 前 20 名并在卡片里明确提示。
-- **视觉体系**：图表视觉 token 来自开源项目 **Lieflat Charts**
-  （`webui/web/vendor/lieflat/`，PolyForm Noncommercial 1.0.0，见同目录 NOTICE.md），
-  使用其 **Wire（编辑部红）** 色系——灰阶承载全部数据，荧光橙只给一个视觉焦点
-  （失败 / 疑似泄露 / 最大值）；亮色纸灰底、暗色炭黑底自动适配；每张图附「图型 · 系列 ·
-  数据来源」来源行。
-- **展示方式**：主时间线默认 **1s 桶**（跨度 >1 天自动切 1min 桶，此时 HTML 只内嵌
-  分钟序列、1s 完整留在 data.js）——
-  双桶策略（时间档 1s~1 天 + 自适应按样本数），横轴恒为时间轴；对象可选
-  总体（含角色）/ 节点聚合 / 单客户端并多选叠加对比（多选用指标切换）；
-  QPS 柱 + p50/p99/p999/最大 线 + 失败柱，悬停查看该桶全部统计量、滚轮缩放；点击客户端
-  行可加入对比；异常窗口在图上以橙色竖线标注；Top-100 慢点另有 G15 慢点分布图。
-- **新增图型（Lieflat 语法）**：F14 时延分布直方图（p50/p99 位置标注）、F5 状态分布横条、
-  G10 进程 RSS 增幅正负条、F11 QPS 达成率刻度、G15 慢点分布（jitter strip）；节点监控
-  仍为「节点监控（内存 / URMA 端口）」卡片。
-- **三路径**：done / failed / stopped 都会出报表（kvtest 的 stopped 会先发
-  `/stop` 让 C++ 落盘样本再收集，报表标注 `early_stop`）。done/failed 走远端 map；stopped 在清理
-  前回拉原始日志、本地重算（不再静默无产物）。三种路径的报表都标注「提前停止/异常」。
-- **重建**：`benchmark.py --rebuild-report <ts>`（传时间戳目录名，**不要**带 `outputs/`
-  前缀）仅用本地 stats/原始日志（kvtest 为 `partial.json.gz`/`reduced.json`）重建报表，
-  覆盖「run 正常结束但报表阶段失败」；远端重建需重新 map，暂未自动实现。重建同时
-  **重算 CSV**：按 `logs/<cfg>/report/cfg.json`（run 时持久化的生效配置，含继承与
-  运行期键）→ 实例快照 `snapshot/files/**/<cfg>.json` → 仓库 `configs/` 同名配置的
-  优先级发现配置，走与 run 时相同的 `write_scenario_csv` 重算各 `<cfg>.csv` 并重组
-  run 级 `benchmark_detail.csv`；重算不出行的配置读回既有 CSV 原样合并（空结果不
-  覆盖成功 run 的 CSV），cluster 配置无法发现时仅拓扑列降级、不报错；CSV 失败
-  WARN + rc=1，报表仍重建（与 run 时「CSV 失败算 run 失败」同源）。rank+recall
-  组合父目录（自身无 `logs/`）递归重建每个子 run 并从子 `overview_units.json`
-  重渲染父总览。成功 run 的 python 引擎侧 stats 已清理，无 reduced/CSV 可用时重建
-  会报「no local stats or raw logs found」；需要保留时用 `--keep-intermediates` 重跑。
-  本地重算会从文件名/目录回填 `size/role/node`（如
-  `<cfg>.<run>_8MB.reader_<node>_r0_p9201.log`），因此多 data_size 与读写角色
-  仍能正确分块。
-- **开关**：`--no-report` 只跳过 HTML 报表（per-unit `report.html` 与 run 级
-  `overview.html`，场景级报表、STOP/失败的部分报表、kvtest 的 finalize/render 一并生效）。
-  绘图**默认关闭**，显式 `--png` 才生成旧 PNG 图（`plot_latency.py`，含 kvtest 点位图）；
-  `--png` 必须与 `--pull-raw-logs` 同开（否则报错），`--pull-raw-logs` 也决定是否把
-  原始客户端日志拉回本地（kvtest 默认不回拉任何原始/中间产物：pod map 在原地完成，
-  正常路径只回传一个 `partial.json.gz`）。`--keep-intermediates`
-  保留全部中间产物。两个独立的监控开关 `--monitor-mem on|off` 与
-  `--monitor-urma on|off` 覆盖 `profile.json` 的对应工具；WebUI 运行表单
-  总会发送两者（默认关闭），内存紧张的环境可关掉它们避免监控 DaemonSet
-  与压测争内存。
-  保留报表成功后的全部中间产物。`--dry-run` 仍全部跳过。
-- **现场日志大小（单一 `meta.bytes` 口径）**：kvtest 每进程 `meta.bytes` = 其目录
-  `<pod>/<role>_i<iid>_p<port>/` 的 apparent size（pod 内 map 开始前 **`os.lstat`** 求和，
-  含样本/glog/产物；不得跟随 `.glog.d/` 的 `<prog>.INFO` 软链，否则每段 glog 双计、目录虚高 ~2×），
-  pod 行按 `remote_path`（进程目录）去重、嵌套 glog trace 不叠加，节点行=各条目之和+监控产物；
-  python 引擎为已知产物字节合计。「数据量与优化」的「留存」区块（map 侧
-  目录实测）仅保留合计行（各节点进程目录 + profiling 之和；每节点行 DR-60
-  起不再展示）。不再有 `du -sb` 快照/`site_sizes.json`。
-- **k8s 节点级监控（容器内采样、宿主工具借用）**：每宿主一个 monitor
-  DaemonSet（hostPID + nsenter/chroot 借用宿主的 mdcli），产物落在
-  `logs/<配置>/profiling/<节点 IP>/`（目录名即报表节点显示名；历史 run 的 pod 名
-  目录仍按 `monitor.config.json` 的 `node_ip` 标图）。**时间基准**：kvtest 采样器
-  在启动时注入编排器时钟 `EPOCH_BASE`，行时间戳 = `EPOCH_BASE + 节点时钟流逝`，
-  与 `/start` 的 stats 时间窗同域——编排机与节点时钟相差几分钟也不会再把监控
-  采样裁空；python 引擎仍用节点绝对时间（其 stats 本身就是节点钟）。若时间窗
-  仍与采样无交叠（旧产物/异常时钟），reduce 会**回退全量采样并注记**「疑似时钟
-  偏差」。**URMA slot** 以 `mdcli` 报错里的 `available slot id` 为准（profile 的
-  `slot` 仅作首选提示），自动切换并记录 probe 日志。有监控产物但没有可用序列时
-  不再整卡消失：卡片渲染「占位说明」列出原因（URMA 采集失败原文 / CSV 无数据行 /
-  时间窗无交叠）；完全未开监控才隐藏整卡。
-- **待办（已记录）**：store 容量周期采样时间线（P3）、增量 map / 节点日志轮转上限、
-  按点数预算的更细粒度分层、k8s 事后一次性 pod 远端重建。
-- **产物版本标记**（旧 run 兼容）：`stats.json` 带 `meta.bucket_unit`（时间桶 t 恒为
-  epoch 秒）与 `meta.hist_version`（v2 = 0.001ms 起 ratio 1.2、108 档到 ~250s；无标记的
-  旧产物按 v1 的 81 档 2.16s 解释）；`trace.json` 带 `meta.bins="us-v1"`（µs 值用 µs
-  阶梯，无标记的旧 trace 不显示直方图分位，避免把 µs 当 ms 误读）。
-- 依赖：无第三方库（ECharts 5.5.1 已 vendor 在 `webui/web/vendor/echarts.min.js`）。
-
-#### SDK 全链路（C++ trace）—— 报表内的第二层统计
-
-在 Python 侧打点（RESULT）之外，报表还解析 **Mooncake SDK 自己打到 glog 的请求级
-trace 行**（`scripts/tracestats.py`，map 阶段就地统计），两族格式：
-`trace_id[...] breakdown[<op>] name[value] ...`（写 put 家族 / get_into / batch / slice）
-与 `trace_id[...] get_breakdown name[value] ...`（读 get_buffer，解析时归一化为
-`breakdown[get_buffer]`）。括号感知解析，`start_time` 含空格、`-1` 为拿不到时间戳的
-哨兵。它给出每个样本请求的**端到端时延与各阶段时延的树状分解**，远细于 Python 侧的
-单点时延：
-
-- **读 get_buffer**（`get_breakdown` 行）：`total ≈ query + select(local_endpoints+select_replica) + alloc + read`，
-  其中 `read ≈ read_a + read_transfer_window + read_b`（A/B 分段；`read_ab_valid=0` 时 A/B 为 -1/0）
-- **读 get_into**（`breakdown[get_into]`）：`total ≈ query + select(local_endpoints+select_replica) + read`，
-  其中 `read = offload_rpc + transfer_data + release_buffer + read_overhead`
-- **写 put/put_from/upsert/upsert_from**（`breakdown[op]`，行内带 `engine[tent|classic]` 标记）：
-  `total ≈ prep_total(buf_alloc+memcpy+split) + checksum + prepare + query(upsert)/put_start(put) + <传输段> + put_end(put)/finalize(upsert) + cache_invalidate + revoke`
-  - `engine[classic]` 传输段：`memwrite_total(submit+queue+urma+teardown)`
-  - `engine[tent]` 传输段四相位（加和 ≈ 传输总跨度）：`admit + queue_prep + wire_span + propagate`
-    （`admit=dispatch−start`、`queue_prep=first_post−dispatch`、`wire_span=terminal−first_post`、`propagate=ready−terminal`）
-- 报表展示：方向页签（读/写/其它）+ op 选择、样本/分位卡、**阶段 p50 堆叠构成**、
-  独立 1s/1min 时间线（样本数柱 + 端到端 p50/p99）、**树形阶段分位表（含残差
-  total−阶段和）**、Top-50 慢请求（含前三耗时阶段）、状态分布；未知的 `*_us` 字段
-  自动归入「其它阶段」。
-- **数值口径**：`*_us` 单位是微秒，直方图用独立 µs 阶梯（0.001µs 起、ratio 1.2、
-  120 档到 ~3.4s）；`-1` 表示该阶段拿不到时间戳，只计入样本数与 neg，不参与
-  平均/分位（平均分母为「有效样本数」）；读写方向优先按字段判定、字段缺失时按 op 名兜底。
-- **采样门控**：主行仅在采样命中（`MC_HIFREQ_LOG_SAMPLE_RATE`）或失败时出现，
-  **样本数 ≠ 请求总数**，报表显示实际采样率。仓库当前配置为 `1`：若 SDK 语义是
-  「全量」，每请求约 0.4–0.6KB trace，50k QPS 约 30MB/s、单小时上百 GB，会明显干扰
-  磁盘/日志 I/O 与 map 耗时（map 还要两遍扫 glog）——**长跑前请先按需下调**（如 0.01），
-  并在真实环境确认该变量的采样语义。
-- **多副本限制**：put/upsert 的 `memwrite_*` 与 slice 明细仅代表最后一个副本的传输，
-  `memwrite_total_us` 为全部副本合计（SDK 侧限制，报表脚注说明）。
-- **slice 明细/统计行**（`breakdown[<op>.slice]` 慢块、`breakdown[<op>.slice_stats]` TENT 每请求聚合）
-  P1 仅计 `slice_lines`（不进 op 聚合），逐 slice 分析后续补充。
-- **引擎维度**：每个写 op 在 trace.json 记录 `engine` 分布（tent/classic 计数），供报表脚注核对；
-  两引擎的传输字段并列在树中，逐行缺省字段自动跳过（残差按行各自成立）。
-- 原始 `.glog` 默认留远端（hostPath），报表「现场索引」列出其路径/体积与登录命令；
-  `--rebuild-report` 也能从本地 `.glog` 重算 trace 统计。
-
-### 10.1.1 plot_latency.py（旧 PNG 图，`--png` 兼容模式）
-
-根据客户端日志中的 RESULT 行绘制**点线图**：横轴 = 第 i 个请求，纵轴 = 时延(ms)；
-横向虚线标注 `avg`/`max`（恒定）与 `p99`/`p999`/`p9999`（样本量门控：分别需 ≥100/1000/10000 个样本，不足则不加线，不同颜色 + 数值），`1ms`/`2ms` 灰色点划参考线；
-高于离群阈值的样本从主序列剥离并以红色 `x` 单独标注。
-
-```bash
-# 单个日志（图落在日志同目录，即 outputs/<ts>/logs/<配置名>/）
-python scripts/plot_latency.py --log outputs/20261019-1012/logs/put/put.benchmark_c1_t8_8MB.log
-# 整个配置目录（递归扫描 *.log，逐文件出图；pipeline_read 日志自动加绘 queue_wait 图）
-python scripts/plot_latency.py --log outputs/20261019-1012/logs/rank_pulse_1w2r_1x_n2
-# 指定离群阈值（缺省自动 = p99 × 10 取整）与输出目录
-python scripts/plot_latency.py --log <日志> --outlier 50 --out /tmp/figs
-```
-
-- 仅 `OK` 样本进入主序列；ERR/MISS/离群数量见图题角注与控制台输出
-- pipeline reader 日志（7 字段 RESULT）自动额外生成 `<日志主干>.queuewait.png`
-  （queue_wait 独立按自身分布计算离群阈值）
-- **横轴时间线**：新格式日志（首字段时间戳）横轴为时间（HH:MM:SS 刻度），顶部次轴同时
-  标注 request #i；旧格式日志自动回退为 request#i 横轴
-- **离群双图**：存在离群值时每个统计量出两幅——原名图（包含离群值，红 x 标注，分位线按
-  全量计算）+ `.trimmed.png`（剔除离群值，分位线按剔除后数据重算）；无离群仅单图
-- 依赖 matplotlib：`pip install matplotlib`；输出 PNG（dpi 150）
-- **自动调用**：仅在 `--png` 模式下由 benchmark.py 主流程结束调用（子进程隔离，失败仅
-  `[WARN]`）；默认产物是 10.1 的 HTML 报表
-
-### 10.2 run_schedule.py（夜间定时串行执行）
-
-在指定时刻串行运行命令（夜间无人值守性能测试），命令输出追加写入各自指定的
-文件。脚本与计划位于 `schedule/` 目录，纯标准库无第三方依赖：
-
-```bash
-cd schedule && cp plan.example.json plan.json   # 编辑自己的计划（plan.json 已 gitignore）
-python run_schedule.py --plan plan.json
-python run_schedule.py --plan plan.json --dry-run   # 白天核对执行计划
-```
-
-### 10.2.1 WebUI（webui/backend，本地网页控制台 + HTTP API）
-
-后端纯标准库（stdlib）、双平台（Windows/Linux），在编排机上启动后即可通过网页或
-HTTP API 完成"选配置 → 运行 → 看日志/结果/图 → 改配置 → 管计划"的全流程：
+后端纯标准库、双平台（Windows/Linux），启动后通过网页或 HTTP API 完成「选配置 → 运行 →
+看日志/结果 → 改配置 → 管计划」全流程：
 
 ```bash
 python -m webui.backend.main                       # http://127.0.0.1:8080
 python -m webui.backend.main --port 8080 --bind 0.0.0.0   # 开放局域网（无鉴权，内网用）
-python -m pytest webui/tests -q                     # 测试（亦可 python webui/tests/test_*.py 直跑）
+python -m pytest webui/tests -q                    # 测试
 ```
 
-能力（详见 `webui/API.md`，`GET /api/help` 同样返回）：
+能力概览（详见 `webui/API.md` 与 `GET /api/help`）：
 
-目录结构学习 Services-Deployment：`backend/`（routers 按域拆分）+ `web/`（前端成品，
-vendored Vue3 + Element Plus 约 1.8MB 入库，无构建、离线可用，URL 前缀 /static/）+
-`data/`（运行时状态，gitignored）+ `tests/`，侧边栏导航 + 亮暗双主题（首次跟随系统，localStorage 持久化）：
+- **配置维护**：运行框（配置树勾选、cluster/global/profile 下拉、选项、运行按钮）+ 左右
+  分栏在线编辑（复用编排器校验，通过后原子写回）；
+- **性能测试（实例管理）**：创建实例（不运行）→ 纵向实例卡片（运行/停止/删除/详情）；
+  实例可反复运行，每次生成独立 run；支持 Rank+Recall 组合并行（k8s）；
+- **实例详情**：多页签、日志查看（搜索/分页/续接）、Rank+Recall 分屏日志、跳转结果；
+- **运行结果**：runs 列表、单窗格/对比模式、CSV 表格/图片/JSON/文本预览、HTML 报表新
+  标签页打开；
+- **Schedule**：计划增删改 + 启停 scheduler；触发时刻若 benchmark 在跑会等它结束再执行；
+- **并发规则**：多实例可并行，但共享资源（namespace、SSH 节点 IP、etcd 端点、master/
+  metrics 同 store）命中即 409；同一实例不可并发；scheduler 执行中拒绝新 run；
+- **用户管理**：侧边栏切换配置用户、网页内初始化/同步/推送、选他人只读；
+- 界面规范 token 化、亮暗双主题、日志恒深底；`webui/web/` 为 vendored 成品，**无构建步骤**。
 
-- **配置维护**：运行框（通栏最上方：选中文件展示【目录/文件分开，目录先执行】+ cluster/global/
-  profile 下拉【候选来自通用配置自动推导】+ dry-run/no-warmup/no-report/PNG 绘图/
-  拉取原始日志/保留中间产物/protocol 选项 + 运行按钮；PNG 绘图必须与拉取原始日志同开）；
-  左列**通用配置**（configs 根下全部 `*.json`，过滤 `*.example.json` 模板）+ **运行配置**
-  （configs 下所有非 `_` 目录的层级树）；右侧编辑器在线编辑（写入前自动校验——复用编排器自身
-  的场景配置校验；校验通过原子写回、不备份）。树用**复选框**选择运行范围：勾目录=整目录
-  收编（子孙不可单独取消）、勾文件=独立选中（父目录半选）、目录选中后其下已独立选中的文件
-  自动去重（取消目录后恢复独立选中）；提交为 `--config-dir a,b` + `-f x,y` 多值形式，目录先执行
-- **性能测试（实例管理）**：运行框保留为**创建模板**——选择 mode/启动方式/cluster/global/
-  profile/配置树/选项后点「创建实例」（命名弹窗，留空自动命名），**创建不运行**；运行框右侧保留
-  CLEAN-UP（集群级清理，纳入并发守卫）。下方是**纵向实例卡片列表**：名称/类型（单任务或
-  Rank+Recall）/状态/mode/集群（及 namespace）/配置数量/最近一次运行的 id/耗时/rc/产物链接，
-  每张卡片按钮为 **运行 / 停止 / 删除(确认，运行中拒绝) / 详情**；实例可反复运行，每次运行
-  生成独立 run（历史抽屉按 run 列出，点击跳实例详情或结果）
-- **实例详情（新页签）**：顶部**浏览器式页签**可同时打开多个实例（× 关闭、sessionStorage
-  记忆），内容为实例信息快照 + 操作（运行/停止/删除/改名/**跳转至结果详情**/**查看报表**）
-  + 日志查看
-  （复制、自动换行开关、搜索高亮与 ↑↓ 跳转、按页自动加载）。**Rank+Recall 组合实例的日志
-  上下分屏**分别显示 rank / recall 两路，并可切换「合并日志」查看含父进程行的原始流；
-  跳转结果取 run 产物目录的顶层父目录（`rank/`、`recall/` 子目录在结果页内浏览）
-- **Rank + Recall 并行（k8s）**：创建实例时启动方式切换为该模式，分别选择 rank/recall 的
-  cluster 与 global 配置（可对应不同 namespace、etcd/master 服务），配置树中可一次勾选
-  两类测试；父任务按继承后的 `work_mode` 自动分组并同时启动两个 benchmark。统一日志以
-  `[rank]` / `[recall]` 标记，产物收在同一 run 的 `rank/`、`recall/` 子目录；停止会同时
-  通知两边并按各自 namespace 清理。该模式要求选择中两类配置均非空
-- **Rank + Recall 并行（真机 CLI）**：使用
-  `python3 scripts/run_rank_recall.py --ssh ...`；rank/recall 可共用 worker
-  cluster 配置，但必须指向两套独立 Store/global 配置，避免两边的 remove-keys
-  互相删除数据。kvtest smoke 已为两边配置不同的 HTTP 与传输端口基址。完整命令见
+### 5.5 夜间定时执行
+
+`schedule/` 下纯标准库调度器：
+
+```bash
+cd schedule && cp plan.example.json plan.json   # 编辑计划（plan.json 已 gitignore）
+python run_schedule.py --plan plan.json
+python run_schedule.py --plan plan.json --dry-run   # 白天核对执行计划
+```
+
+支持混合触发模型：显式 `date`+`time` 睡到该时刻，或省略时刻链式（上一条完成 +
+`wait_seconds`）；失败按 `on_fail`（continue/abort）。计划格式见 `schedule/README.md`。
+
+### 5.6 配置继承与维护
+
+场景配置支持目录层级公共默认：每个目录可放 `_configs.json`，加载用例时沿目录链逐层
+读取并合并（dict 递归深合并、其余整体替换），用例文件最后合并、永远最优先；
+`_configs.json` 本身不作为场景运行（`_` 前缀跳过）。
+
+- 框架层：`configs/<engine>/_configs.json`（钉 `engine`）、
+  `configs/<engine>/<scenario>/_configs.json`（钉 `scenario` + 团队默认）、
+  子目录级 `_configs.json`（如 rank/recall 层）。
+- 用户层：`workspace/hub/users/<工号>/<engine>/<scenario>/` 下的配置先叠框架同层链再叠
+  用户链；可用 `extends` 引用基线（`./base.json` / `@工号/<路径>`）。
+- 身份由路径 `<engine>/<scenario>` 两段钉死，配置内声明冲突直接报错。
+- 继承链顺序、双根与快照冻结细节见 [DESIGN.md](DESIGN.md) §3.2；配置树与通道隔离见
+  `configs/README.md`。
+
+### 5.7 日志
+
+- 所有 `[benchmark]` 日志行带 `[HH:MM:SS]` 前缀；阶段分隔线（`──── 阶段 ────`）不带
+  时间戳、前置空行，便于定位阶段；默认打印摘要与进度，细节（逐文件清单、kubectl 命令等）
+  只进 `benchmark.log`。
+- `--verbose` / `-v` / `MC_BENCH_VERBOSE=1` / WebUI 勾选 verbose 输出细节。
+- 日志编码统一 UTF-8（Windows 不再乱码）。
+- 客户端日志按来源三流分离（Python 输出 / SDK glog / ylt easylog），
+  `<配置名>.log`、`<配置名>.glog`、`<配置名>.log.ylt.log` 分文件；详见
+  [DESIGN.md](DESIGN.md) §3.4。
+- 挂死排查：最后一行进度即挂点（如 `connecting to mooncake master (...)`、`remove-keys
+  start` 后无 done）；glog 侧 `grep -E "ConnectToCvmSubmasters|connected to submaster|
+  Loaded partition routing|Version mismatch"`。
+
+## 6. 输出与产物
+
+### 6.1 结果目录结构
+
+```
+outputs/<时间戳，如 20261010-1308>/
+├── <配置名>.csv                # 各用例性能明细（basic 30 列 / pipeline 42 列）
+├── benchmark_detail.csv        # 全部用例汇总（pipeline 仅 writer/reader TOTAL 行）
+├── report/
+│   └── overview.html           # run 总览：摘要卡 + 链接
+├── profiling/                  # run 级异常值台账（outliers.json / slices.txt）
+└── logs/
+    ├── final.remove-keys.log   # 场景结束兜底 remove-all 日志
+    └── <配置名>/
+        ├── report/{report.html, data.js}
+        ├── <配置名>.<阶段>.log
+        ├── <配置名>.<run>.log.stats.json
+        ├── profiling/<节点 IP>/{spdiag.show.txt, spdiag_tree.<接口>.txt, perf.data…}
+        └── (pipeline/kvtest) 原始 .log/.glog（按需回拉或失败路径保留）
+```
+
+- 默认只回传紧凑统计 `*.stats.json`，原始日志留远端；成功配置的中间产物默认在校验后清理
+  （`--keep-intermediates` 保留）。
+- k8s 宿主机日志持久化在 `<k8s.host_log_root>/<run_id>/<pod>/`（默认
+  `/var/lib/mooncake-bench`）；namespace 删除后仍在节点盘，CLEAN-UP 不自动删。
+
+### 6.2 指标一览
+
+每条结果记录吞吐、QPS、总数/成功/失败、时延分布（min/avg/p50/p90/p95/p99/p999/p9999/
+max）、>2000us…>20000us 阈值计数，pipeline reader 另含 queue_wait/max_depth；
+`total_bytes` 与吞吐只统计成功操作；basic 与 pipeline CSV 列不同；pipeline 每个 writer /
+reader 各一行 + 各 TOTAL 行。
+
+完整指标定义、吞吐公式与 CSV Schema 见 [DESIGN.md](DESIGN.md) §2.5。
+
+### 6.3 HTML 报表
+
+默认产物为**可独立打开的 HTML 报表**（与 WebUI 解耦）：远端节点/pod 内就地 map
+（`scripts/logstats.py`）→ 编排机本地 reduce（`scripts/report.py`），产出
+`report/report.html`（自包含，可单文件分享）+ 同目录 `data.js`（全量深查数据）+
+run 级 `overview.html`。
+
+- 展示主时间线（默认 1s 桶）、客户端/节点对比、QPS 柱 + 分位线 + 失败柱、悬停统计；
+- 内置 SDK 全链路 trace 统计（按接口阶段树形分解与残差）；
+- 三路径（done / failed / stopped）都出报表，stopped 标注 `early_stop`；
+- 重建：`python benchmark.py --rebuild-report <ts>`（传时间戳目录名，不带 `outputs/` 前缀），
+  同时重算 CSV；
+- 视觉 token 来自 Lieflat Charts（`webui/web/vendor/lieflat/`，PolyForm Noncommercial
+  1.0.0）；ECharts 已 vendor，无第三方依赖。
+
+报表结构、kvtest 两阶段数据面（pod map → controller partial → 编排机 finalize）、
+中间产物清理与 `--rebuild-report` 语义见 [DESIGN.md](DESIGN.md) §2.4 / §2.5 / §3.7。
+
+### 6.4 性能诊断（profiling）与 spdiag 树
+
+运行期间自动激活诊断工具（spdiag / perf / bpftrace 调度与 off-CPU），结束后收集采样并
+生成异常值追踪；`profile.json` 控制各工具开关；`--profile` 可显式指定；诊断故障仅
+`[WARN]` 不影响测试结果。产出位于 `logs/<配置名>/profiling/<节点 IP>/` 与 run 级
+`profiling/outliers.json`。
+
+手动追踪：`python profiling/profiling.py --trace outputs/<ts> --at HH:MM:SS.micro`；
+spdiag 文本打点树由 `profiling/spdiag_tree.py` 生成（定义在 `configs/_spdiag_trees/*.json`，
+带残差对账）。详见 [profiling/README.md](profiling/README.md)。
+
+### 6.5 旧 PNG 图（`--png` 兼容模式）
+
+显式 `--png` 时才由 `scripts/plot_latency.py` 绘制点线图（须与 `--pull-raw-logs` 同开）。
+离群双图与门控规则见 [DESIGN.md](DESIGN.md) §2.5；单日志/目录用法见该脚本 `--help`。
+
+## 7. 配置参考
+
+### 7.1 cluster.json
+
+- **ssh 通道**（`configs/_ssh/cluster.json`）：`venvs`（名称→解释器路径字典）、
+  `exclude_cpus`（保留核，如 `"0-7,64-71"`，节点级 `nodes.<name>.exclude_cpus` 覆盖）、
+  `nodes`（每节点 `ip` 管理网、`fabric_ip` 必填、`ssh_user`、`ssh_port`、`ssh_key`、
+  可选 `passwd`）。节点命名约定：`store1`（store 节点，basic local）、`node1`/`node2`…
+  （非 store client）；节点名即配置里引用的名字。
+- **k8s 通道**（`configs/_k8s/cluster.json`）：`controller`（`ip`；`127.0.0.1` 本地直跑
+  kubectl，否则 SSH 到 controller；`ssh_*`、`kubectl`、`kubeconfig`）与 `k8s`
+  （`namespace` 须启动前不存在、`kubecontext`、`image`、`template`、
+  `controller_workspace`、`pod_workspace`）。
+- 字段逐项说明、k8s 模板占位符与失败处理见 [DESIGN.md](DESIGN.md) §3.1。
+
+### 7.2 global.json
+
+与业务无关的全局超参与服务器端路径（`--global` 指定，默认该路径）：
+
+- 连接：`master_type`（必填 `"etcd"`/`"http"`）、`etcd_endpoints`（pipeline 必填，兼作
+  rendezvous）、`master_addr`、`metadata_server`、`tenant_id`、`data_seed`；
+- 拓扑与硬件：`mooncake_store_nodes`、`protocol.ub.device`（`"auto"` 或显式设备名）、
+  `local_buffer_size`（建议 ≥ num_threads × data_size）、`store_total_size`、
+  `master_metrics_url`（可选；完整 URL 且必须带端口，不内置默认值）；
+- 路径（仅 ssh）：`remote_dir`、`remote_data_dir`、`remote_results_dir`、`venv`；
+- 其它：`rendezvous_timeout_s`（默认 120）、`heartbeat_interval_s`（默认 60，0 关闭）。
+
+字段逐项说明、`master_metrics_url` 探测链、容量解析（effective = min(配置, 探测)）与
+remove-keys 闸门（`pipeline` 块的 `remove_skip_when_clean` /
+`remove_release_timeout_s` / `require_clean_store` 等）见 [DESIGN.md](DESIGN.md) §3.1 / §3.5。
+
+### 7.3 env.sh 与 env.mooncake.sh
+
+- `env.sh` 由编排器按三件套 + 场景配置**生成**并分发，按消费者分前缀（`MC_` 供 Mooncake
+  C++ 进程直读、`MOONCAKE_` legacy 身份、`SETUP_` wrapper→setup 传参、`BENCH_` 仓库基准
+  逻辑、`ORCH_` 编排传输）；前缀分组表与 k8s 差异见 [DESIGN.md](DESIGN.md) §3.1。
+- `env.mooncake.sh` 是**手工调优面板**（`scripts/env.mooncake.sh` 为模板，多用户下实际
+  读 `workspace/hub/users/<工号>/env.mooncake.sh`）：SDK 调优变量（传输、日志、
+  连接池等）放这里，每次运行时实时读取、不会被编排器覆盖；加载顺序
+  `env.sh → env.mooncake.sh → 命令行 inline 注入`。详细变量清单见 `configs/README.md`
+  与脚本内注释。
+
+### 7.4 场景配置
+
+- 目录：`configs/<engine>/<scenario>/`；多用户下个人场景放
+  `workspace/hub/users/<工号>/<engine>/<scenario>/`（必须镜像布局）。
+- basic 常用字段：`operation`、`protocol`、`client_node`、`key_prefix`、`key_count`、
+  `data_size`（数组，逐个循环）、`batch_size`、`put_ratio`、`duration`、`target_qps`、
+  `params`（并发组合数组）、`warmup`、`numa_bind`/`cpu_shard`；
+- pipeline 常用字段：`work_mode`、`traffic_mode`、`base_qps`、`qps_multiple`、
+  `notify_count`、`writer`/`reader`、`store_count_per_node`、`data_size`、`warmup`、
+  `duration`、`batch_size`；`key_count` 已移除（由 store 容量推导 key 空间）；
+- 字段完整语义、档位矩阵、继承与校验规则见
+  [DESIGN.md](DESIGN.md) §2.1 / §3.2 / §3.7，场景目录另有
+  `configs/python/basic/README.md`、`configs/python/pipeline/README.md`、
   `configs/kvtest/pipeline/README.md`。
-- **运行结果**：左侧 runs 列表（跳入自动聚焦最新）；右侧单窗格 / **对比模式**（上下双窗格
-  并排查看，CSV 表格与图片直接对照）；**同文件锁定**默认开启（上窗格选文件后下窗格自动
-  匹配同名文件）；支持 CSV 表格渲染、图片直接显示、JSON pretty、文本分页；
-  文件分组新增**「报表」**（`.html`）：选中后在面板点击「在新标签页打开报表」，HTML 报表
-  内联 ECharts 可独立打开/分享（同目录 `data.js` 自动加载全量深查数据）
-- **Schedule**：计划增删改 + 启停 scheduler；触发时刻若 benchmark 在跑会**等它结束**
-  再执行（scheduler 等待期允许手动发起 run，响应带 warning）
-- **并发规则（多实例）**：可同时运行多个实例，但按共享资源守卫——k8s 的
-  `(controller, context, namespace)` 相同、SSH 节点 IP 集合相交、global 的 etcd 端点或
-  master/metrics 相同（同 store 容量）任一命中即 409 并标明占用实例；同一实例不可并发运行；
-  scheduler 任务执行中拒绝新运行、scheduler 任务等待所有实例空闲。不同集群 + 不同栈可真正并行
-  （Rank+Recall 组合实例正是如此）。共享资源同时被占用时硬并行会互相摧毁：namespace 创建失败、
-  端口/`value.bin` 冲突、`mcbench/` 被互清、store 被双方同时打爆
-- 运行历史与日志持久化于 `webui/data/runs/`；实例定义持久化于 `webui/data/instances/`
-  （均 gitignore），删除实例直接移除定义（runs/日志/outputs 保留）；删除结果在 Windows 原生进系统回收站、WSL/Linux 永久删除
-- **界面规范（webui-design skill）**：设计 token 化（`--mc-space/font/radius/term-*`，深青主色亮
-  `#0e7490`/暗 `#27b3c9`）；日志/终端亮暗双主题恒深底；状态文案中文化（运行中/停止中/已完成/
-  失败/已停止/未运行）；危险操作统一 `confirmDanger`（确认键 danger）；每页至多一个 primary 实心
-  按钮（次级 plain、行内 link、刷新 circle+tooltip）；禁用按钮说明原因；空状态 `el-empty` 带下一步；
-  数字列 tabular-nums；相对时间（悬停绝对）；动效 <300ms 且尊重 `prefers-reduced-motion`；
-  仅图标按钮带 `aria-label`。规范文件：`.opencode/skills/webui-design/SKILL.md`（源
-  Services-Deployment，回归 lint：`webui/tests/test_style.py`）
 
-触发模型（混合）：任务显式带 `date`+`time` 则睡到该时刻（已过点立即执行）；
-省略时刻则链式（上一条完成 + `wait_seconds`）。失败按 `on_fail`（continue/abort）。
-输出文件带 `===== 起止/rc/耗时 =====` 分隔头，多次运行追加不丢历史。
-计划文件格式详见 `schedule/README.md`。
+### 7.5 配置目录结构
 
-- **进程台账 `.state`**：所有远端 client 进程（pipeline reader/writer、basic 客户端）启动即记录
-  （ip/节点/端口/pid/marker，仓库根 `.state`，已 gitignore；**WebUI 管理的每个 run 使用独立
-  `webui/data/runs/<id>.state`**，Rank+Recall 子任务为 `<id>.state.rank|recall`，多个实例并发
-  时台账互不干扰）；正常/失败退出自动清除对应行。编排器每次
-  启动、`--clean-up` 与 **WebUI 停止 run** 时自动 **reap** 残留：kill 前校验远端 `/proc/<pid>/cmdline`
-  含台账 marker（basic 直启客户端 = `mooncake_benchmark_client`；pipeline 的 pid 是
-  `run_benchmark_pipeline.sh` bash 包装进程，python 客户端为其子进程，防 pid 重用误杀）、有端口的
-  reader 先 HTTP /shutdown 优雅关停，再 **树杀**（`pgrep -P` 连同子进程一并 TERM → KILL，
-  防止只杀包装进程孤儿化客户端）。手动终止编排器后再次运行即可自动清场上次残留。
+```
+configs/
+├── _ssh/     # 真机三件套（cluster/global/profile，example 为模板）
+├── _k8s/     # k8s 三件套 + templates/benchmark-pod.yaml.tpl
+├── python/   # 引擎配置：_configs.json（engine 钉死）+ basic/ + pipeline/
+├── kvtest/   # 引擎配置：_configs.json + basic/ + pipeline/
+├── _spdiag_trees/ _trace_trees/
+└── README.md # 通道隔离硬约束、profile 工具配置
+```
 
-### 10.3 性能诊断配置（profiling/）
+## 8. 注意事项
 
-benchmark 运行期间自动激活诊断工具（spdiag / perf / bpftrace 调度与 off-CPU），结束后
-收集采样并生成异常值追踪。`configs/_ssh/profile.json` / `configs/_k8s/profile.json`
-（模板 `profile.example.json`，已 gitignore）控制各工具 enabled 开关；`--profile <路径>`
-显式指定。cluster/global/profile 三者必须同时存在，缺失时报错并提示从 example 复制。
-诊断进程纳入 `.state` 台账，崩溃后可清理；诊断故障仅 `[WARN]` 不影响测试结果。
-产出：`outputs/<ts>/logs/<配置名>/profiling/<节点>/{spdiag.show.txt, perf.data, runqlat.out}`（**按配置隔离**，多配置 run 互不覆盖）+
-run 级异常值台账 `outputs/<ts>/profiling/outliers.json` 与时间窗切片；手动追踪
-`python profiling/profiling.py --trace outputs/<ts> --at HH:MM:SS.micro`。
-详见 `profiling/README.md`。
+- API 语义以 `mooncake_api.md` 为准：`put` 为 create-only（key 存在时 no-op 不覆盖），
+  put 类场景必须保证先 remove-keys 再 put（编排流程已保证，remove-keys 失败终止场景）；
+- `get` 缺失时返回空 bytes，本套件 value 恒非空，以空结果判定 MISS；
+- 数据路径错误码为 int 负值（如 OBJECT_NOT_FOUND），`remove-keys` 通过 `batch_is_exist`
+  前置判定区分「key 不存在」与「删除失败」；
+- 构造使用 `MooncakeDistributedStore()` + `setup(...)`，`setup` 返回非 0 报错退出；
+- `local_buffer_size` 需满足 `num_threads × data_size` 的并发占用；
+- `generate-data` 自动检测 `value.bin` 大小，匹配则跳过；种子/尺寸变更自动重生成；
+- `--clean-up` 删除 cluster.json 全部节点远程测试目录；独立使用仅清理即退出，与运行参数
+  共现时在跑完全部配置后追加清理；
+- k8s 失败默认保留现场并 hold 等 STOP/`--clean-up`（`--clean-up` 时不 hold），下次运行自动
+  回收遗留 namespace；
+- JSON 配置中不要写跨通道专属键（程序 WARN 并忽略），详见 `configs/README.md`。
 
-### 10.4 spdiag 打点树（profiling/spdiag_tree.py + configs/_spdiag_trees/）
+## 9. 延伸文档
 
-运行结束后自动把收集到的 spdiag 表按**接口打点树定义**（`configs/_spdiag_trees/*.json`，
-如 `get_buffer.json`）挂载统计并生成**文本树**：`outputs/<ts>/logs/<配置名>/profiling/<节点>/spdiag_tree.<接口>.txt`。
-
-- 树定义：`root{point, module, kind(root|phase|nested|leaf), order, children, glue_note}`，
-  以 `(point, module)` 精确匹配 spdiag 输出行；新增接口 = 放一个新 JSON 文件
-- 对账：`residual = parent.avg − Σ(子节点 avg)` 自动计算并附在树内（父与全部子节点
-  有数据才对账）；`|r| > 1µs 且 > 2%·parent.avg → ALERT`（打点缺失/嵌套关系变更信号）
-- 文本树带树形符号（`├─ └─`），可直接 cat 阅读；WebUI「运行结果」页选择该文件即渲染
-  为可折叠/缩放的树状图（nested=包含盒、phase 横向按 order、nodata 半透明、残差 chip）
-- 手动重生成：`python profiling/spdiag_tree.py --spdiag spdiag.show.txt --tree configs/_spdiag_trees/get_buffer.json [-o out.txt]`
-
-### 10.5 测试体系（registry 驱动）
-
-测试与规则**一一对应**，规则登记处为机器可读的 `webui/tests/registry.json`
-（每条：一句话 desc / 模块 / 关联单元测试 / E2E 检查）。双向强制由
-`webui/tests/test_registry.py` 负责：规则引用的测试必须存在、**每个测试必须归属某条规则**（孤儿红灯）。
-
-- **模块选择**：conftest 按 registry 给每个测试打模块 marker（report /
-  benchmark / kvtest / webui / profiling / utils），`pytest -m <模块>` 只跑相关子集。
-- **改动定位**：`python3 scripts/test_scope.py --since <ref>` 按改动文件→模块→测试清单输出；
-  每批默认只跑这个范围。
-- **触发策略**：单元层默认跑模块相关子集；**E2E**（重资源，见 `webui/tests/e2e/`）默认不跑，
-  批次触及 E2E 登记行为时**询问用户**；全量单测仅用户主动要求排查时执行（见
-  `~/.config/opencode/skills/where-it-all-began/` 的测试触发策略）。
-- **E2E 镜像策略**：镜像唯一来源是 lab 沙箱 `configs/_k8s/cluster.json` 的
-  `k8s.image`，且必须是 `<name>:latest`（日期 tag/stub 直接硬失败）——集群重启与
-  bench client 消费同一值，READY 后核对 rank pods；`check_image_consistency` 再断言
-  bench 日志镜像 = rank pods 镜像 = `:latest`。构建流水线只保证 `latest` 指向最新。
-- **沉淀**：真实事故修复后回写 registry 一条规则（必要时附 E2E 检查），防止同类回归靠人脑回忆。
-
-## 11. 注意事项与待验证项
-
-- API 语义以 `mooncake_api.md` 为准：`put` 为 create-only（key 存在时 no-op 不覆盖），因此 put
-  类场景必须保证先 remove-keys 再 put（编排流程已保证，remove-keys 失败会终止场景）；
-- `get` 缺失时返回空 bytes `b""`，本套件 value 恒非空，故以空结果判定 MISS；
-- 数据路径错误码为 int 负值（如 OBJECT_NOT_FOUND），`remove-keys` 通过 `batch_is_exist` 前置判定区分
-  "key 不存在"与"删除失败"，失败即报错退出；
-- 构造使用无参 `MooncakeDistributedStore()` + `setup(...)`，`setup` 返回非 0 即报错退出；
-- `local_buffer_size` 需满足 `num_threads × data_size` 的并发占用，避免缓冲区不足；
-- `generate-data` 阶段自动检测：每次运行前 ssh 检查 `value.bin` 的文件大小是否匹配当前 `data_size`，
-  匹配则跳过 generate-data，避免重复生成浪费。种子变更或数据大小变更时自动触发重新生成；
-- `--clean-up` 参数：删除 cluster.json 中**全部节点**的远程测试目录（`rm -rf $MC_REMOTE_DIR`）。
-  独立使用（不带 --config/--config-dir）时仅执行清理即退出；与运行参数共现时在跑完全部配置后追加清理。
+| 文档 | 内容 |
+| --- | --- |
+| [DESIGN.md](DESIGN.md) | 系统架构设计说明书：分层、横切机制、测试与验证体系 |
+| [webui/API.md](webui/API.md) | WebUI HTTP API |
+| [docs/multi-user-config.md](docs/multi-user-config.md) | 多用户配置中心（workspace + CodeHub） |
+| [configs/README.md](configs/README.md) | 配置树、通道隔离、profile 工具 |
+| [profiling/README.md](profiling/README.md) | 性能诊断工具、spdiag 树、异常值追踪 |
+| [Mooncake-api.md](Mooncake-api.md) | 被测接口清单、签名与梯队分类 |
+| [schedule/README.md](schedule/README.md) | 夜间调度计划格式 |

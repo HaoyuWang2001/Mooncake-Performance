@@ -55,7 +55,7 @@ benchmark.py main()
 2. sweep-end 被 `try/except` 包裹 → **WARN-only**（`:5653-5667`）：`[WARN] sweep-end remove-keys failed: ...`。
 3. 随后 `scp_pull(<remote_log_dir>/final.remove-keys.log*)` 拉回本地 `outputs/<ts>/logs/`。
 4. `_verify_store_clean(cluster, globals_cfg, "final", "sweep end")`（`:5663`；实现 `:548`）：
-   - 经 master metrics 复核 store 是否为空（探测链见主 README 的 master_metrics 说明）；
+   - 经 master metrics 复核 store 是否为空（探测链见 `DESIGN.md` §3.1 / §3.5）；
    - 默认 **WARN**，仅 `global.json pipeline.require_clean_store=true` 时 **硬失败**。
 5. 最后 `cleanup_pods` → `cleanup_k8s_namespace`（`_k8s_keep_ns` 时不删）。
 
