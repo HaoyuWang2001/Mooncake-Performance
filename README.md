@@ -149,8 +149,8 @@ cp configs/_k8s/profile.example.json configs/_k8s/profile.json
 
 ```bash
 ./mc-config init --user <工号> --remote <CodeHub URL>   # 无 URL 也可本地 git init
-./mc-config sync                                        # pull --ff-only
-./mc-config push                                        # 只提交 users/<我的工号>/
+./mc-config sync                                        # 别人目录跟随远端、自己目录保留本地
+./mc-config push                                        # 只提交 users/<我的工号>/（越界自动瘦身）
 ./mc-config whoami
 ```
 

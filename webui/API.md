@@ -102,10 +102,12 @@ cluster/global/profile 及任意其他通用文件）；`categories` = configs �
 `remote` 留空 = 本地 `git init`。
 
 ### POST /api/workspace/sync
-→ 复用 `mc-config sync`（`pull --ff-only`；脏工作区/无上游 → 400）。
+→ 复用 `mc-config sync`（结构化同步：别人目录取远端版本并覆盖本地改动，自己目录保留
+本地状态；远端与本地双向改自己目录 / 无上游 → 400）。
 
 ### POST /api/workspace/push
-→ 复用 `mc-config push`（只提交 `users/<当前工号>/`，缺省提交信息；越界/落后 → 400）。
+→ 复用 `mc-config push`（只提交 `users/<当前工号>/`，缺省提交信息；落后或待推送历史越界
+时自动瘦身为「远端 + 仅自己目录净改动」再推；未提交的越界已跟踪改动 → 400）。
 可选 `{"message":"..."}` 覆盖提交信息。
 
 ---

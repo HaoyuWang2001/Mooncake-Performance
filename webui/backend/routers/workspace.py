@@ -3,8 +3,8 @@
 
     GET  /api/workspace/status  用户列表、绑定工号、hub 状态
     POST /api/workspace/init    绑定工号 + clone/初始化 CodeHub 仓（mc-config init）
-    POST /api/workspace/sync    pull --ff-only（mc-config sync）
-    POST /api/workspace/push    只提交 users/<工号>/（mc-config push）
+    POST /api/workspace/sync    结构化同步（mc-config sync）
+    POST /api/workspace/push    只提交 users/<工号>/（mc-config push，越界自动瘦身）
 
 命令实现全部复用 ``moonperf/workspace.py``（CLI 与 WebUI 单一事实来源），
 本模块只负责：参数解析、输出捕获、ConfigError -> 400、git 操作串行化。

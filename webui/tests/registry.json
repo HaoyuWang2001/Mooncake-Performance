@@ -8499,7 +8499,7 @@
   {
    "id": "E-512",
    "module": "benchmark",
-   "desc": "mc-config 本地生命周期（批次 B1）：init 无远端可用（本地 git init + users/<工号>/ 骨架 + 首次提交），--remote 注入 CodeHub URL 并推送；init 幂等且不覆盖用户改动、工号绑定排他；sync 走 pull --ff-only，push 只提交 users/<工号>/ 且越界/落后/脏工作区显式拒绝；whoami 输出工号/origin/ahead-behind；git 子进程输出显式按 UTF-8 解码（GBK 区域设置下中文提交信息不再崩溃）",
+   "desc": "mc-config 本地生命周期（批次 B1）：init 无远端可用（本地 git init + users/<工号>/ 骨架 + 首次提交），--remote 注入 CodeHub URL 并推送；init 幂等且不覆盖用户改动、工号绑定排他；push 只提交 users/<工号>/ 且越界已跟踪改动显式拒绝（未跟踪越界文件仅 WARN 忽略）；whoami 输出工号/origin/ahead-behind；git 子进程输出显式按 UTF-8 解码（GBK 区域设置下中文提交信息不再崩溃）",
    "req": "",
    "unit": [
     "test_init_offline_creates_repo_and_skeleton",
@@ -8508,13 +8508,30 @@
     "test_init_rejects_invalid_user",
     "test_init_with_remote_pushes_skeleton",
     "test_sync_pulls_other_users_and_own_updates",
-    "test_sync_refuses_dirty_workspace",
     "test_push_rejects_paths_outside_user_namespace",
-    "test_push_refuses_when_behind",
+    "test_push_warns_untracked_outside_but_pushes_own",
     "test_push_without_changes_is_noop",
     "test_whoami_reports_binding_and_state",
     "test_git_subprocess_decodes_as_utf8",
     "test_push_accepts_unicode_commit_message"
+   ],
+   "e2e": []
+  },
+  {
+   "id": "E-526",
+   "module": "benchmark",
+   "desc": "mc-config 结构化同步（issue #54）：sync 别人目录取远端版本（本地未提交/已提交改动直接被覆盖），自己目录保留本地状态（未提交经 stash、已提交重放为单提交）；远端改自己目录而本地未动时正常采纳，远端与本地双向改动自己目录时显式拦截且工作区原样不动；push 仅推自己目录，落后/待推送历史越界（手动 merge 等）自动瘦身为「远端 + 仅自己目录净改动」，工作区干净但 ahead>0 仍正常推送",
+   "req": "",
+   "unit": [
+    "test_sync_keeps_dirty_own_dir_and_pulls_others",
+    "test_sync_overwrites_dirty_other_dir_with_remote",
+    "test_sync_slims_committed_other_dir_changes",
+    "test_sync_adopts_remote_own_when_local_unchanged",
+    "test_sync_intercepts_bidirectional_own_dir_change",
+    "test_sync_intercepts_committed_local_vs_remote_own",
+    "test_push_behind_auto_slims_and_pushes",
+    "test_push_clean_tree_but_ahead_still_pushes",
+    "test_push_after_manual_merge_slims_history_and_pushes"
    ],
    "e2e": []
   },

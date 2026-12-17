@@ -4,8 +4,10 @@ git 只作为传输层，由本工具封装（用户不需要直接敲 pull/push
 
 - ``init``   绑定工号、准备 hub clone、生成 ``users/<工号>/`` 骨架
              （部署三件套 + env.mooncake.sh + 场景目录）；
-- ``sync``   把 hub 更新到 origin 的最新（``pull --ff-only``，脏工作区硬报错）；
-- ``push``   只提交 ``users/<工号>/``，其它路径显式拒绝；
+- ``sync``   结构化同步：别人目录取远端版本（本地改动直接被覆盖），自己目录
+             保留本地状态；远端与本地同时改自己目录时显式拦截；
+- ``push``   只提交 ``users/<工号>/``，其它路径显式拒绝；落后或待推送历史越界
+             时先自动瘦身为「远端 + 仅自己目录净改动」再推；
 - ``whoami`` 工号 / hub 路径 / origin / ahead-behind。
 
 URL 不内置：``init --remote <URL>`` 由用户注入；没有 URL 时在本地
@@ -81,19 +83,134 @@ def _ahead_behind(hub):
     return int(out[0]), int(out[1])
 
 
-def _status_paths(hub):
-    paths = []
+def _status_entries(hub):
+    """(code, path) 列表；code 为 porcelain 两位状态码（未跟踪为 "??"）。"""
+    entries = []
     for line in _git_ok(hub, "status", "--porcelain",
                         "--untracked-files=all").splitlines():
         if not line.strip():
             continue
-        body = line[3:]
+        code, body = line[:2], line[3:]
         if " -> " in body:
             old, new = body.split(" -> ", 1)
-            paths.extend([old.strip('"'), new.strip('"')])
+            paths = [old.strip('"'), new.strip('"')]
         else:
-            paths.append(body.strip('"'))
-    return paths
+            paths = [body.strip('"')]
+        for path in paths:
+            entries.append((code, path))
+    return entries
+
+
+def _status_paths(hub):
+    return [path for _code, path in _status_entries(hub)]
+
+
+def _current_branch(hub):
+    return _git_ok(hub, "rev-parse", "--abbrev-ref", "HEAD").strip()
+
+
+def _origin_ref(hub):
+    """上游远端跟踪 ref（origin/<branch>）；没有则显式报错。"""
+    up = _upstream(hub)
+    if up:
+        return up
+    ref = "origin/" + _current_branch(hub)
+    if _git(hub, "rev-parse", "--verify", "--quiet", ref).returncode == 0:
+        return ref
+    raise ConfigError(
+        "当前分支没有上游：先 `mc-config push` 建立 origin/<branch>")
+
+
+def _ab_against(hub, ref):
+    """(behind, ahead)：HEAD 相对给定远端跟踪 ref。"""
+    out = _git_ok(hub, "rev-list", "--left-right", "--count",
+                  "{}...HEAD".format(ref)).split()
+    return int(out[0]), int(out[1])
+
+
+def _changed_paths(hub, a, b, *pathspec):
+    args = ["diff", "--name-only", "--no-renames", a, b]
+    if pathspec:
+        args += ["--", *pathspec]
+    return [p for p in _git_ok(hub, *args).splitlines() if p.strip()]
+
+
+def _merge_base(hub, a, b):
+    proc = _git(hub, "merge-base", a, b)
+    if proc.returncode != 0:
+        return None
+    return proc.stdout.strip() or None
+
+
+def _rebase_own_dir(hub, user, keep_message=None):
+    """把本地 hub 对齐到远端：别人目录取远端版本，自己目录保留本地状态。
+
+    策略（结构化同步）：
+    - 自己目录之外的路径一律取远端版本（本地未提交/已提交改动直接被覆盖）；
+    - 自己目录仅单向远端改动（本地未动）→ 正常采纳远端；
+    - 自己目录远端与本地同时改动 → ConfigError（本地工作区原样不动）；
+    - 本地自己目录的已提交改动重放为单个提交，未提交改动经 stash 保留。
+
+    返回 dict：``overwritten``（被远端覆盖的非自己目录路径）、
+    ``kept``（是否为自己目录产生保留提交）、``origin_ref``。
+    """
+    root = "users/{}".format(user)
+    prefix = root + "/"
+    origin_ref = _origin_ref(hub)
+    _git_ok(hub, "fetch", "origin")
+    old_head = _git_ok(hub, "rev-parse", "HEAD").strip()
+    target = _git_ok(hub, "rev-parse", origin_ref).strip()
+    base = _merge_base(hub, old_head, target)
+    if base is None:
+        raise ConfigError(
+            "本地 hub 与 {} 没有共同历史，无法同步".format(origin_ref))
+
+    remote_own = _changed_paths(hub, base, target, root)
+    local_committed_own = _changed_paths(hub, base, old_head, root)
+    dirty_entries = _status_entries(hub)
+    dirty_own = [p for _c, p in dirty_entries if _inside(p, prefix)]
+    if remote_own and (local_committed_own or dirty_own):
+        raise ConfigError(
+            "自己目录与远端都有改动（{}），已中止同步：\n"
+            "  远端改动：{}\n  本地改动：{}\n"
+            "请人工确认保留哪一份（本地工作区未做任何改动）".format(
+                root, ", ".join(remote_own),
+                ", ".join(local_committed_own + dirty_own)))
+
+    outside_committed = [p for p in _changed_paths(hub, base, old_head)
+                         if not _inside(p, prefix)]
+    overwritten = sorted(set(
+        [p for _c, p in dirty_entries if not _inside(p, prefix)]
+        + outside_committed))
+
+    stash_made = False
+    if dirty_own:
+        _git_ok(hub, "stash", "push", "--include-untracked", "--quiet",
+                "--", root)
+        stash_made = True
+
+    _git_ok(hub, "reset", "--hard", target)
+
+    kept = False
+    if local_committed_own:
+        _git_ok(hub, "rm", "-r", "-q", "--ignore-unmatch", "--", root)
+        if _git(hub, "cat-file", "-e",
+                "{}:{}".format(old_head, root)).returncode == 0:
+            _git_ok(hub, "checkout", old_head, "--", root)
+        if _git_ok(hub, "diff", "--cached", "--name-only").strip():
+            _git_ok(hub, "commit", "-m", keep_message or (
+                "mc-config sync: keep {}".format(root)))
+            kept = True
+
+    if stash_made:
+        proc = _git(hub, "stash", "pop", "--quiet")
+        if proc.returncode != 0:
+            raise ConfigError(
+                "同步后恢复本地未提交改动失败（改动保留在 git stash 中）："
+                "{}".format((proc.stderr or proc.stdout).strip()))
+
+    return {"origin_ref": origin_ref, "kept": kept,
+            "overwritten": overwritten}
 
 
 def _inside(path, prefix):
@@ -237,28 +354,26 @@ def cmd_init(args):
 # sync / push / whoami
 # ---------------------------------------------------------------------------
 def cmd_sync(args):
-    _user, hub = _require_ready()
+    user, hub = _require_ready()
     if _origin(hub) is None:
         raise ConfigError(
             "hub 未配置 origin：`mc-config init --remote <URL>`")
-    if _upstream(hub) is None:
-        raise ConfigError(
-            "当前分支没有上游：先 `mc-config push` 建立 origin/<branch>")
-    dirty = _git_ok(hub, "status", "--porcelain",
-                    "--untracked-files=all").strip()
-    if dirty:
-        raise ConfigError(
-            "hub 工作区有未提交改动，先 `mc-config push`（或清理）：\n"
-            + dirty)
+    _origin_ref(hub)
     before = _git_ok(hub, "rev-parse", "--short", "HEAD").strip()
-    _git_ok(hub, "pull", "--ff-only")
+    info = _rebase_own_dir(hub, user)
     after = _git_ok(hub, "rev-parse", "--short", "HEAD").strip()
-    files = [p for p in _git_ok(hub, "diff", "--name-only", before, after)
-             .splitlines() if p.strip()]
+    files = _changed_paths(hub, before, after)
     print("[ok] synced {} -> {}（{} 个文件）".format(
         before, after, len(files)))
     for path in files:
         print("  ~ {}".format(path))
+    if info["overwritten"]:
+        print("[ok] 已用远端版本覆盖本地非自己目录改动（{} 个文件）".format(
+            len(info["overwritten"])))
+        for path in info["overwritten"]:
+            print("  ! {}".format(path))
+    if info["kept"]:
+        print("[ok] 已保留本地 users/{} 改动".format(user))
 
 
 def cmd_push(args):
@@ -267,39 +382,80 @@ def cmd_push(args):
         raise ConfigError(
             "hub 未配置 origin：`mc-config init --remote <URL>`")
     prefix = "users/{}/".format(user)
-    changes = _status_paths(hub)
-    outside = [p for p in changes if not _inside(p, prefix)]
+    root = prefix.rstrip("/")
+
+    def _outside():
+        tracked, untracked = [], []
+        for code, path in _status_entries(hub):
+            if _inside(path, prefix):
+                continue
+            if code.strip() == "??":
+                untracked.append(path)
+            else:
+                tracked.append(path)
+        return tracked, untracked
+
+    outside, outside_untracked = _outside()
     if outside:
         raise ConfigError(
             "只允许提交 {}；以下改动不属于该命名空间，请移走：\n{}".format(
                 prefix, "\n".join("  " + p for p in outside)))
-    if not changes:
+    for path in outside_untracked:
+        print("[WARN] 忽略自己目录之外的未跟踪文件：{}".format(path))
+
+    origin_ref = _origin_ref(hub)
+    _git_ok(hub, "fetch", "origin")
+    behind, ahead = _ab_against(hub, origin_ref)
+    pending_outside = [p for p in _changed_paths(hub, origin_ref, "HEAD")
+                       if not _inside(p, prefix)]
+    merges = [c for c in _git_ok(
+        hub, "rev-list", "--merges", "{}..HEAD".format(origin_ref)
+    ).splitlines() if c.strip()]
+    if behind > 0 or pending_outside or merges:
+        _rebase_own_dir(hub, user, keep_message=(
+            "mc-config push: update {}".format(root)))
+        outside, _untracked = _outside()
+        if outside:
+            raise ConfigError(
+                "对齐远端后仍有自己目录之外的未提交改动，拒绝推送：\n"
+                + "\n".join("  " + p for p in outside))
+        behind, ahead = _ab_against(hub, origin_ref)
+        if behind > 0:
+            raise ConfigError(
+                "origin 在本次操作期间继续前进（落后 {} 个提交），请重试 "
+                "`mc-config push`".format(behind))
+
+    own_changes = [p for p in _status_paths(hub) if _inside(p, prefix)]
+    if not own_changes and ahead == 0:
         print("[ok] 没有需要推送的改动（{}）".format(prefix))
         return
 
-    _git_ok(hub, "add", "--", prefix.rstrip("/"))
-    staged = [p for p in _git_ok(hub, "diff", "--cached", "--name-only")
-              .splitlines() if p.strip()]
-    outside = [p for p in staged if not _inside(p, prefix)]
-    if outside:
-        raise ConfigError("暂存区出现命名空间之外的路径：\n"
-                          + "\n".join("  " + p for p in outside))
+    if own_changes:
+        _git_ok(hub, "add", "--", root)
+        staged = [p for p in _git_ok(hub, "diff", "--cached", "--name-only")
+                  .splitlines() if p.strip()]
+        outside = [p for p in staged if not _inside(p, prefix)]
+        if outside:
+            raise ConfigError("暂存区出现命名空间之外的路径：\n"
+                              + "\n".join("  " + p for p in outside))
+        if staged:
+            message = args.message or (
+                "mc-config push: update {} ({} files)".format(
+                    root, len(staged)))
+            _git_ok(hub, "commit", "-m", message)
 
-    ab = _ahead_behind(hub)
-    if ab and ab[0] > 0:
+    pending = [p for p in _changed_paths(hub, origin_ref, "HEAD")
+               if not _inside(p, prefix)]
+    if pending:
         raise ConfigError(
-            "落后 origin {} 个提交：先 `mc-config sync`".format(ab[0]))
-
-    message = args.message or (
-        "mc-config push: update {} ({} files)".format(
-            prefix.rstrip("/"), len(staged)))
-    _git_ok(hub, "commit", "-m", message)
+            "待推送历史含自己目录之外的改动，已拒绝推送：\n"
+            + "\n".join("  " + p for p in pending))
+    pushed_files = _changed_paths(hub, origin_ref, "HEAD")
     if _upstream(hub) is None:
         _git_ok(hub, "push", "-u", "origin", "HEAD")
     else:
         _git_ok(hub, "push")
-    print("[ok] 已推送 {}（{} 个文件）".format(prefix.rstrip("/"),
-                                              len(staged)))
+    print("[ok] 已推送 {}（{} 个文件）".format(root, len(pushed_files)))
 
 
 def cmd_whoami(args):
@@ -343,7 +499,8 @@ def main(argv=None):
     p_init.add_argument("--remote", help="CodeHub 仓 clone URL（缺省本地 git init）")
     p_init.set_defaults(func=cmd_init)
 
-    p_sync = sub.add_parser("sync", help="拉取 hub 更新（pull --ff-only）")
+    p_sync = sub.add_parser(
+        "sync", help="结构化同步 hub（别人目录跟随远端，自己目录保留本地）")
     p_sync.set_defaults(func=cmd_sync)
 
     p_push = sub.add_parser("push", help="只提交并推送 users/<工号>/")

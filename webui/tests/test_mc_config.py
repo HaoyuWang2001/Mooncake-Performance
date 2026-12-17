@@ -4,8 +4,10 @@
 - init 无远端即可用（本地 git init + 骨架 + 首次提交），URL 由 --remote 注入；
 - 骨架完整（部署三件套 + env.mooncake.sh + 四个场景目录），幂等不覆盖已有文件；
 - 工号绑定排他（换工号必须显式删除 .user）；
-- push 只允许 users/<工号>/，越界/落后/脏工作区均显式拒绝；
-- sync 走 pull --ff-only，脏工作区硬报错；
+- push 只允许 users/<工号>/，越界已跟踪改动显式拒绝；
+- sync 结构化同步：别人目录取远端版本（本地改动被覆盖），自己目录保留本地状态，
+  远端与本地双向改自己目录显式拦截；
+- push 落后/待推送历史越界时自动瘦身，工作区干净但 ahead>0 仍能推送；
 - whoami 输出工号 / origin / ahead-behind。
 """
 import json
@@ -134,25 +136,160 @@ def test_sync_pulls_other_users_and_own_updates(workspace, tmp_path,
                                        "python", "basic", "x.json"))
 
 
-def test_sync_refuses_dirty_workspace(workspace, tmp_path):
+def _git_commit_all(hub, message):
+    subprocess.run(["git", "-C", hub, "add", "-A"], check=True,
+                   capture_output=True)
+    subprocess.run(["git", "-C", hub, "commit", "-m", message], check=True,
+                   capture_output=True)
+
+
+def _push_other(monkeypatch, tmp_path, remote, ident, rel, content,
+                workspace_name=None):
+    """另一个 workspace（另一个用户/同工号另一台机器）改文件并推送。"""
+    other = _switch(monkeypatch, tmp_path, workspace_name or
+                    "workspace-" + ident)
+    if not os.path.isdir(os.path.join(other, "hub", ".git")):
+        _run("init", "--user", ident, "--remote", remote)
+    target = os.path.join(other, "hub", "users", ident, rel)
+    os.makedirs(os.path.dirname(target), exist_ok=True)
+    with open(target, "w", encoding="utf-8") as f:
+        f.write(content)
+    _run("push", "-m", "update " + rel)
+
+
+def test_sync_keeps_dirty_own_dir_and_pulls_others(workspace, tmp_path,
+                                                   monkeypatch, capsys):
     remote = _bare(tmp_path)
     _run("init", "--user", "u1", "--remote", remote)
-    with open(os.path.join(_home(workspace, "u1"), "_ssh", "cluster.json"),
-              "w", encoding="utf-8") as f:
+    own = os.path.join(_home(workspace, "u1"), "_ssh", "cluster.json")
+    with open(own, "w", encoding="utf-8") as f:
         json.dump({"dirty": True}, f)
+    _push_other(monkeypatch, tmp_path, remote, "u2", "new.txt", "u2\n")
+    monkeypatch.setattr(paths, "WORKSPACE_DIR", workspace)
+    _run("sync")
+    assert os.path.isfile(os.path.join(workspace, "hub", "users", "u2",
+                                       "new.txt"))
+    assert json.load(open(own, encoding="utf-8")) == {"dirty": True}
+    assert "已保留本地 users/u1 改动" not in capsys.readouterr().out  # 未提交不进提交
+
+
+def test_sync_overwrites_dirty_other_dir_with_remote(workspace, tmp_path,
+                                                     monkeypatch):
+    remote = _bare(tmp_path)
+    _run("init", "--user", "u1", "--remote", remote)
+    _push_other(monkeypatch, tmp_path, remote, "u2", "a.json", '{"v": 1}\n')
+    monkeypatch.setattr(paths, "WORKSPACE_DIR", workspace)
+    _run("sync")
+    other_file = os.path.join(workspace, "hub", "users", "u2", "a.json")
+    with open(other_file, "w", encoding="utf-8") as f:
+        f.write('{"v": "local"}\n')                 # 本地改了别人目录
+    _push_other(monkeypatch, tmp_path, remote, "u2", "a.json",
+                '{"v": 2}\n', workspace_name="workspace-u2")
+    monkeypatch.setattr(paths, "WORKSPACE_DIR", workspace)
+    _run("sync")
+    assert open(other_file, encoding="utf-8").read() == '{"v": 2}\n'
+
+
+def test_sync_slims_committed_other_dir_changes(workspace, tmp_path,
+                                                monkeypatch):
+    remote = _bare(tmp_path)
+    _run("init", "--user", "u1", "--remote", remote)
+    _push_other(monkeypatch, tmp_path, remote, "u2", "a.json", '{"v": 1}\n')
+    monkeypatch.setattr(paths, "WORKSPACE_DIR", workspace)
+    _run("sync")
+    hub = os.path.join(workspace, "hub")
+    other_file = os.path.join(hub, "users", "u2", "a.json")
+    with open(other_file, "w", encoding="utf-8") as f:
+        f.write('{"v": "local-committed"}\n')
+    _git_commit_all(hub, "manual commit outside own dir")
+    _run("sync")
+    assert open(other_file, encoding="utf-8").read() == '{"v": 1}\n'
+    log = subprocess.run(["git", "-C", hub, "log", "--format=%s",
+                          "origin/main..HEAD"], capture_output=True,
+                         text=True, encoding="utf-8").stdout.strip()
+    assert log == ""                             # 越界提交被远端历史取代
+
+
+def test_sync_adopts_remote_own_when_local_unchanged(workspace, tmp_path,
+                                                     monkeypatch):
+    remote = _bare(tmp_path)
+    _run("init", "--user", "u1", "--remote", remote)
+    _push_other(monkeypatch, tmp_path, remote, "u1", "_ssh/cluster.json",
+                '{"remote-machine": true}\n', workspace_name="workspace-u1-b")
+    monkeypatch.setattr(paths, "WORKSPACE_DIR", workspace)
+    _run("sync")
+    own = os.path.join(_home(workspace, "u1"), "_ssh", "cluster.json")
+    assert json.load(open(own, encoding="utf-8")) == {"remote-machine": True}
+
+
+def test_sync_intercepts_bidirectional_own_dir_change(workspace, tmp_path,
+                                                      monkeypatch):
+    remote = _bare(tmp_path)
+    _run("init", "--user", "u1", "--remote", remote)
+    _push_other(monkeypatch, tmp_path, remote, "u1", "_ssh/cluster.json",
+                '{"remote-machine": true}\n', workspace_name="workspace-u1-b")
+    monkeypatch.setattr(paths, "WORKSPACE_DIR", workspace)
+    own = os.path.join(_home(workspace, "u1"), "_ssh", "cluster.json")
+    with open(own, "w", encoding="utf-8") as f:
+        json.dump({"local": True}, f)
     assert W.main(["sync"]) == 2
+    assert json.load(open(own, encoding="utf-8")) == {"local": True}
+    hub = os.path.join(workspace, "hub")
+    status = subprocess.run(["git", "-C", hub, "status", "--porcelain"],
+                            capture_output=True, text=True).stdout
+    assert "users/u1/_ssh/cluster.json" in status   # 工作区原样保留
 
 
-def test_push_rejects_paths_outside_user_namespace(workspace, tmp_path):
+def test_sync_intercepts_committed_local_vs_remote_own(workspace, tmp_path,
+                                                       monkeypatch):
+    remote = _bare(tmp_path)
+    _run("init", "--user", "u1", "--remote", remote)
+    hub = os.path.join(workspace, "hub")
+    own = os.path.join(hub, "users", "u1", "_ssh", "cluster.json")
+    with open(own, "w", encoding="utf-8") as f:
+        json.dump({"local-committed": True}, f)
+    _git_commit_all(hub, "local own commit")
+    _push_other(monkeypatch, tmp_path, remote, "u1", "_ssh/cluster.json",
+                '{"remote-machine": true}\n', workspace_name="workspace-u1-b")
+    monkeypatch.setattr(paths, "WORKSPACE_DIR", workspace)
+    assert W.main(["sync"]) == 2
+    assert json.load(open(own, encoding="utf-8")) == {
+        "local-committed": True}
+
+
+def test_push_rejects_paths_outside_user_namespace(workspace, tmp_path,
+                                                   monkeypatch):
+    remote = _bare(tmp_path)
+    _run("init", "--user", "u1", "--remote", remote)
+    _push_other(monkeypatch, tmp_path, remote, "u2", "a.json", '{"v": 1}\n')
+    monkeypatch.setattr(paths, "WORKSPACE_DIR", workspace)
+    _run("sync")
+    with open(os.path.join(workspace, "hub", "users", "u2", "a.json"),
+              "w", encoding="utf-8") as f:
+        f.write('{"tampered": true}\n')
+    assert W.main(["push"]) == 2
+
+
+def test_push_warns_untracked_outside_but_pushes_own(workspace, tmp_path,
+                                                     capsys):
     remote = _bare(tmp_path)
     _run("init", "--user", "u1", "--remote", remote)
     with open(os.path.join(workspace, "hub", "README.md"), "w",
               encoding="utf-8") as f:
-        f.write("not mine\n")
-    assert W.main(["push"]) == 2
+        f.write("scratch\n")
+    own = os.path.join(_home(workspace, "u1"), "python", "basic", "x.json")
+    with open(own, "w", encoding="utf-8") as f:
+        json.dump({"engine": "python", "scenario": "basic"}, f)
+    _run("push")
+    assert "[WARN] 忽略自己目录之外的未跟踪文件" in capsys.readouterr().out
+    files = subprocess.run(
+        ["git", "-C", remote, "ls-tree", "-r", "--name-only", "main"],
+        capture_output=True, text=True).stdout.splitlines()
+    assert "users/u1/python/basic/x.json" in files
+    assert "README.md" not in files
 
 
-def test_push_refuses_when_behind(workspace, tmp_path, monkeypatch):
+def test_push_behind_auto_slims_and_pushes(workspace, tmp_path, monkeypatch):
     remote = _bare(tmp_path)
     _run("init", "--user", "u1", "--remote", remote)
 
@@ -163,7 +300,58 @@ def test_push_refuses_when_behind(workspace, tmp_path, monkeypatch):
     with open(os.path.join(_home(workspace, "u1"), "_ssh", "cluster.json"),
               "w", encoding="utf-8") as f:
         json.dump({"change": 1}, f)
-    assert W.main(["push"]) == 2      # 未 sync，落后 origin
+    _run("push")                      # 落后时自动对齐远端再推
+    files = subprocess.run(
+        ["git", "-C", remote, "ls-tree", "-r", "--name-only", "main"],
+        capture_output=True, text=True).stdout.splitlines()
+    assert "users/u1/_ssh/cluster.json" in files
+    assert "users/u2/_ssh/cluster.json" in files
+
+
+def test_push_clean_tree_but_ahead_still_pushes(workspace, tmp_path):
+    """工作区干净但本地领先（手动提交/merge）仍应推送，不得报无改动。"""
+    remote = _bare(tmp_path)
+    _run("init", "--user", "u1", "--remote", remote)
+    hub = os.path.join(workspace, "hub")
+    own = os.path.join(_home(workspace, "u1"), "python", "basic", "y.json")
+    with open(own, "w", encoding="utf-8") as f:
+        json.dump({"engine": "python", "scenario": "basic"}, f)
+    _git_commit_all(hub, "manual local commit")
+    _run("push")
+    files = subprocess.run(
+        ["git", "-C", remote, "ls-tree", "-r", "--name-only", "main"],
+        capture_output=True, text=True).stdout.splitlines()
+    assert "users/u1/python/basic/y.json" in files
+
+
+def test_push_after_manual_merge_slims_history_and_pushes(workspace, tmp_path,
+                                                          monkeypatch):
+    """复现用户故障：手动 merge 产生 merge commit 后再 push 应自动瘦身成功。"""
+    remote = _bare(tmp_path)
+    _run("init", "--user", "u1", "--remote", remote)
+    hub = os.path.join(workspace, "hub")
+    own = os.path.join(_home(workspace, "u1"), "python", "basic", "z.json")
+    with open(own, "w", encoding="utf-8") as f:
+        json.dump({"engine": "python", "scenario": "basic"}, f)
+    _git_commit_all(hub, "local own commit")
+    _push_other(monkeypatch, tmp_path, remote, "u2", "b.txt", "u2\n")
+    monkeypatch.setattr(paths, "WORKSPACE_DIR", workspace)
+    # 用户手动 pull（非快进）-> merge commit，工作区变干净
+    subprocess.run(["git", "-C", hub, "pull", "--no-rebase", "--no-edit",
+                    "origin", "main"], check=True, capture_output=True)
+    status = subprocess.run(["git", "-C", hub, "status", "--porcelain"],
+                            capture_output=True, text=True).stdout
+    assert status.strip() == ""
+    _run("push")
+    files = subprocess.run(
+        ["git", "-C", remote, "ls-tree", "-r", "--name-only", "main"],
+        capture_output=True, text=True).stdout.splitlines()
+    assert "users/u1/python/basic/z.json" in files
+    assert "users/u2/b.txt" in files
+    hooks = subprocess.run(
+        ["git", "-C", remote, "rev-list", "--parents", "-1", "main"],
+        capture_output=True, text=True).stdout.split()
+    assert len(hooks) == 2            # 推送后远端为单父提交（无 merge commit）
 
 
 def test_push_without_changes_is_noop(workspace, tmp_path):

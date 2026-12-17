@@ -507,10 +507,13 @@ D 只处理本地已有产物。
   `configs/{cluster,global,profile}.json` / `configs/_ssh` / `configs/_k8s`）；存在 →
   workspace 严格模式（三件套只取用户目录 `<channel>/`，缺失硬报错，不回落旧布局）；工号
   含空白/路径分隔符/`.` 开头显式报错。
-- **`mc-config`**：`init --user <工号> [--remote <URL>]` / `sync`（pull --ff-only）/ `push`
-  （只提交 `users/<我的工号>/`）/ `whoami`；实现在 `moonperf/workspace.py`，Windows 用
-  `python mc-config`。服务端 `hub-template/hooks/pre-receive` 只做结构兜底（`users/<单段
-  工号>/`、JSON 可解析、禁符号链接/超大文件），「只写自己」由 `mc-config push` 保证。
+- **`mc-config`**：`init --user <工号> [--remote <URL>]` / `sync` / `push` / `whoami`；
+  实现在 `moonperf/workspace.py`，Windows 用 `python mc-config`。`sync` 为结构化同步：
+  别人目录取远端版本（本地改动直接覆盖），自己目录保留本地状态；远端与本地双向改动
+  自己目录时显式拦截。`push` 只提交 `users/<我的工号>/`，落后或待推送历史越界（手动
+  merge 等）先自动瘦身为「远端 + 仅自己目录净改动」单提交；工作区干净但 ahead>0 仍
+  正常推送。服务端 `hub-template/hooks/pre-receive` 只做结构兜底（`users/<单段工号>/`、
+  JSON 可解析、禁符号链接/超大文件），「只写自己」由 `mc-config push` 保证。
 - **WebUI 协同**：侧边栏「配置用户」切换 `local` 与各工号；用户管理对话框支持网页内
   初始化与同步/推送；选他人时只读（`users/<别人>/` 返回 403）。详见
   `docs/multi-user-config.md`。
