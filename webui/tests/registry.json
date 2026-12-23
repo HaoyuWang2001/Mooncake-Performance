@@ -7924,6 +7924,22 @@
    "e2e": []
   },
   {
+   "id": "E-527",
+   "module": "benchmark",
+   "desc": "A 层 duration 时长字符串：支持 30s/30sec/10m/10min/1.5h（小数），无单位数字与数字字符串完全兼容；duration 与 warmup.duration 在配置加载唯一入口归一化为秒（整数保持 int）；不支持 ms/复合单位/负数/非法字符串，显式 ConfigError（不静默回退）；继承链合并后归一化、叶子覆盖生效；kvtest basic 实例配置拿到秒数",
+   "req": "",
+   "unit": [
+    "test_parse_duration_accepts_unit_strings",
+    "test_parse_duration_keeps_numbers",
+    "test_parse_duration_rejects_invalid",
+    "test_duration_string_normalized_in_config",
+    "test_duration_string_inheritance_chain_and_override",
+    "test_duration_invalid_string_raises_config_error",
+    "test_kvtest_basic_duration_string_flows_to_instance_config"
+   ],
+   "e2e": []
+  },
+  {
    "id": "E-479",
    "module": "benchmark",
    "desc": "A 层 workload：祖先链深合并、身份钉死、路径一致性、外部配置零继承",

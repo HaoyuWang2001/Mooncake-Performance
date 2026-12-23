@@ -1079,6 +1079,49 @@ def parse_size_bytes(value):
     return n
 
 
+def parse_duration_seconds(value):
+    """Parse a duration in seconds: int/float or a unit string like
+    ``30s`` / ``10min`` / ``1.5h``.
+
+    Units: s/sec (seconds), m/min (minutes), h (hours). A bare number
+    (int/float or numeric string) is seconds. Compound forms (``1h30m``) and
+    sub-second units are rejected explicitly. Returns int when the result is a
+    whole number of seconds, else float. Negative / non-finite are rejected;
+    0 is valid (run-one-pass semantics).
+    """
+    if isinstance(value, bool):
+        raise RuntimeError("invalid duration (bool): {!r}".format(value))
+    if isinstance(value, (int, float)):
+        n = float(value)
+    else:
+        raw = str(value).strip().lower()
+        units = {"s": 1, "sec": 1, "m": 60, "min": 60, "h": 3600}
+        n = None
+        for unit in sorted(units, key=len, reverse=True):
+            if raw.endswith(unit):
+                try:
+                    n = float(raw[:-len(unit)].strip()) * units[unit]
+                except ValueError:
+                    n = None
+                break
+        if n is None:
+            try:
+                n = float(raw)
+            except ValueError:
+                raise RuntimeError(
+                    "invalid duration: {!r} (expected seconds or a string "
+                    "like 30s / 10min / 1.5h)".format(value))
+    if n != n or n in (float("inf"), float("-inf")):
+        raise RuntimeError(
+            "invalid duration (non-finite): {!r}".format(value))
+    if n < 0:
+        raise RuntimeError(
+            "duration must be >= 0: {!r}".format(value))
+    if n == int(n):
+        return int(n)
+    return n
+
+
 def percentile(sorted_vals, p):
     if not sorted_vals:
         return 0.0

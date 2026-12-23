@@ -22,7 +22,7 @@ import os
 
 from moonperf.config import _identity
 from moonperf.core import paths as _core_paths
-from utils import load_json, log
+from utils import load_json, log, parse_duration_seconds
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(
     os.path.abspath(__file__))))
@@ -277,7 +277,29 @@ def _load(cfg_path, engine=None):
             "key space is derived from the store capacity "
             "(store_total_size / master metrics); remove the field")
         merged.pop("key_count", None)
+    _normalize_durations(merged, cfg_path)
     return merged
+
+
+def _normalize_durations(cfg, cfg_path):
+    """Normalize ``duration`` / ``warmup.duration`` to seconds (int/float).
+
+    Strings like ``30s`` / ``10min`` / ``1.5h`` are accepted; numbers stay
+    untouched. Normalizing here (right after the inheritance merge) means
+    every downstream consumer keeps reading plain seconds.
+    """
+    def _one(raw):
+        try:
+            return parse_duration_seconds(raw)
+        except (RuntimeError, ValueError, TypeError) as exc:
+            raise _identity.ConfigError(
+                "{} (config {})".format(exc, cfg_path))
+
+    if cfg.get("duration") is not None:
+        cfg["duration"] = _one(cfg["duration"])
+    warmup = cfg.get("warmup")
+    if isinstance(warmup, dict) and warmup.get("duration") is not None:
+        warmup["duration"] = _one(warmup["duration"])
 
 
 def _collect(directory):

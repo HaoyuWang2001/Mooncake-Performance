@@ -224,6 +224,9 @@ mixed → generate-data → remove-keys → prepare-store → warmup → benchma
 **要点**（深细节见 [DESIGN.md](DESIGN.md) §3.5 / §3.7）：
 
 - `duration`（可选）：缺省跑一遍结束；设置后循环访问到时长（全部 basic 操作支持）。
+  支持时长字符串 `30s`/`30sec`/`10m`/`10min`/`1.5h`（单位 s/sec、m/min、h），
+  无单位数字仍为秒；`warmup.duration` 同规则。复合写法（`1h30m`）、`ms`、
+  负数、非法字符串显式报错。
 - `target_qps`：整个场景总 QPS，跨 client×thread 均分，可配 `duration` 组合。
 - 并发由场景配置 `params` 数组指定（`{num_clients, num_threads}`），basic 运行矩阵 =
   `params × data_size` 笛卡尔积。
@@ -434,7 +437,8 @@ remove-keys 闸门（`pipeline` 块的 `remove_skip_when_clean` /
   `workspace/hub/users/<工号>/<engine>/<scenario>/`（必须镜像布局）。
 - basic 常用字段：`operation`、`protocol`、`client_node`、`key_prefix`、`key_count`、
   `data_size`（数组，逐个循环）、`batch_size`、`put_ratio`、`duration`、`target_qps`、
-  `params`（并发组合数组）、`warmup`、`numa_bind`/`cpu_shard`；
+  `params`（并发组合数组）、`warmup`、`numa_bind`/`cpu_shard`；`duration`/`warmup.duration`
+  接受秒数或 `30s`/`10min`/`1.5h` 时长字符串；
 - pipeline 常用字段：`work_mode`、`traffic_mode`、`base_qps`、`qps_multiple`、
   `notify_count`、`writer`/`reader`、`store_count_per_node`、`data_size`、`warmup`、
   `duration`、`batch_size`；`key_count` 已移除（由 store 容量推导 key 空间）；

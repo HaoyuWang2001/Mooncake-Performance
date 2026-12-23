@@ -549,6 +549,10 @@ D 只处理本地已有产物。
     reader 数（须 ≤ reader 池 cpn×N）；`writer`/`reader` 的 `count_per_node`/`operation`/
     `port_base`/`notify_threads`/`num_threads`；`store_count_per_node` 仅进 CSV `store_count`；
     `warmup.duration`、`duration`、`batch_size`；`key_count` 已移除（WARN 忽略）。
+  - 时长字段（`duration` / `warmup.duration`）接受秒数或时长字符串
+    `30s`/`30sec`/`10m`/`10min`/`1.5h`（s/sec、m/min、h；无单位数字=秒；不支持
+    `ms` 与复合写法，非法值 `ConfigError`）。归一化在 A 层配置加载唯一入口
+    （继承合并之后）完成，下游消费点只读秒数。
   - 档位矩阵（rank）：`1w1r/1w2r`（notify 1/2，cpn 1/1）、`1w4r/1w8r`（4/8，reader cpn
     2/4）、`1w10r/1w16r`（10/16，5/4）、`2w10r` 真双写（notify 10、writer cpn 2、reader
     cpn 5）；recall 恒 `1w1r` cpn=1。smoke：`rank_smoke`（base 105、notify 10、N≥6、cpn=2、
