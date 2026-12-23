@@ -15,7 +15,7 @@ import os
 import posixpath
 import time
 
-from utils import log_phase, log_phase_end
+from utils import log, log_phase, log_phase_end
 
 from moonperf.execution.map import map_and_pull
 from moonperf.execution.outcome import RunOutcome, ScenarioFailed
@@ -48,12 +48,22 @@ class Runner:
             log_phase("资源创建", level=2)
             t_phase = time.time()
             self.deploy.create_workers(ctx, plan)
-            # 报表主节点：配置显式 client_node 优先（直连），否则取物化后的
-            # 首个工作单元（k8s 即 client pod；legacy _primary_node 同款）
+            # 报表主节点：k8s 禁止读取 ssh 时代的 client_node（忽略并 WARN），
+            # 一律取物化后的首个工作单元；ssh 保持显式 client_node 优先。
             cfg = workload["workload"]["cfg"]
             workers = plan.get("workers") or []
-            cfg["_primary_node"] = cfg.get("client_node") or (
-                workers[0] if workers else None)
+            if getattr(self.deploy, "ignores_client_node", False):
+                if cfg.get("client_node"):
+                    log("[WARN] deploy ignores client_node={} in {}; "
+                        "using materialized worker {}".format(
+                            cfg["client_node"],
+                            (workload.get("workload") or {}).get(
+                                "name", ""),
+                            workers[0] if workers else None))
+                cfg["_primary_node"] = workers[0] if workers else None
+            else:
+                cfg["_primary_node"] = cfg.get("client_node") or (
+                    workers[0] if workers else None)
             # 工作单元绑定后的物理准备（实例载荷 / 启动前缀 / NUMA）
             self._stage = "prepare"
             self.engine.prepare(ctx, plan, self.deploy)

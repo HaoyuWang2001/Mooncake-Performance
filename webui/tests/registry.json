@@ -7924,6 +7924,17 @@
    "e2e": []
   },
   {
+   "id": "E-528",
+   "module": "benchmark",
+   "desc": "C 层 runner k8s 部署禁止读取 client_node：_primary_node 一律取物化 worker 并 WARN；E 层报表节点名不在 cluster nodes 时降级保留名字不抛错（历史 run 重建可用）",
+   "req": "",
+   "unit": [
+    "test_template_k8s_ignores_client_node",
+    "test_write_scenario_csv_unknown_primary_node_does_not_raise"
+   ],
+   "e2e": []
+  },
+  {
    "id": "E-527",
    "module": "benchmark",
    "desc": "A 层 duration 时长字符串：支持 30s/30sec/10m/10min/1.5h（小数），无单位数字与数字字符串完全兼容；duration 与 warmup.duration 在配置加载唯一入口归一化为秒（整数保持 int）；不支持 ms/复合单位/负数/非法字符串，显式 ConfigError（不静默回退）；继承链合并后归一化、叶子覆盖生效；kvtest basic 实例配置拿到秒数",

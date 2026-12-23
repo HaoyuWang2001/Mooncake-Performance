@@ -135,6 +135,27 @@ def test_template_sets_primary_node():
     assert workload["workload"]["cfg"]["_primary_node"] == "c1"
 
 
+def test_template_k8s_ignores_client_node(capsys):
+    """k8s 部署禁止读取 ssh 时代的 client_node：取物化 worker 并 WARN。"""
+    class WorkersEngine(fixtures.RecordingEngine):
+        def realize(self, plan):
+            self.events.append("engine.realize")
+            return {"workers": ["pod-a"]}
+
+    class K8sRecordingDeploy(fixtures.RecordingDeploy):
+        ignores_client_node = True
+
+    workload = fixtures.make_workload("w1")
+    workload["workload"]["cfg"]["client_node"] = "node3"
+    events = []
+    fixtures.FakeRunner([], engine=WorkersEngine([]),
+                        deploy=K8sRecordingDeploy(events)).run(
+        fixtures.make_ctx(), workload)
+    assert workload["workload"]["cfg"]["_primary_node"] == "pod-a"
+    out = capsys.readouterr().out
+    assert "WARN" in out and "client_node=node3" in out
+
+
 def test_runner_failure_passes_plan_to_scenario_failed():
     """失败时物理计划随 ScenarioFailed 交给 B（失败诊断取 workers/日志目录）。"""
     events = []

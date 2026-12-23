@@ -28,6 +28,8 @@ def _plan_name(plan):
 
 class Deploy:
     name = ""
+    # k8s 禁用 ssh 时代的 client_node（报表主节点取物化 worker）
+    ignores_client_node = False
 
     def _port(self, ctx):
         cluster = ctx["cluster"]
@@ -201,6 +203,7 @@ class K8sDeploy(Deploy):
     """k8s（kubectl / pod / 命名空间）。"""
 
     name = "k8s"
+    ignores_client_node = True
 
     def log_settings(self, ctx):
         from moonperf.deployments.k8s import lifecycle as k8s_lifecycle

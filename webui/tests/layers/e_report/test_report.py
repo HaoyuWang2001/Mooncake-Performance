@@ -178,6 +178,24 @@ def test_generate_reports_real_path_without_stats(tmp_path):
         cfg, str(tmp_path), _impl.Flags({}), mode="basic") is None
 
 
+def test_write_scenario_csv_unknown_primary_node_does_not_raise(
+        tmp_path, capsys):
+    """E1 回归：primary 节点名不在 cluster nodes 中时降级填名字，不炸报表。"""
+    cfg = {"scenario": "basic", "operation": "put", "protocol": "tcp",
+           "work_mode": "put", "data_size": ["1MB"], "duration": 1,
+           "warmup": {"duration": 0}, "num_clients": 1, "num_threads": 1,
+           "params": [{"num_clients": 1, "num_threads": 1}],
+           "batch_size": 1, "key_count": 100, "target_qps": 0,
+           "client_node": "node3", "_primary_node": "node3"}
+    cluster = {"nodes": {"n1": {"ip": "10.0.0.1"}}}
+    rows = _impl.write_scenario_csv(
+        str(tmp_path), cfg, "T", "/cfg/w1.json", cluster, [],
+        result_dir=str(tmp_path))
+    assert rows == []
+    out = capsys.readouterr().out
+    assert "unknown node node3" in out
+
+
 def test_write_scenario_csv_pipeline_requires_reduced(tmp_path):
     cfg = {"engine": "python", "scenario": "pipeline",
            "data_size": ["1MB"], "duration": 1,

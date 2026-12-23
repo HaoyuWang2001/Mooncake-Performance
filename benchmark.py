@@ -9385,9 +9385,16 @@ def write_scenario_csv(local_log_dir, cfg, ts, cfg_path, cluster=None,
         if "/" in op_label:
             put_iface, get_iface = op_label.split("/", 1)
         is_mixed = bool(put_iface and get_iface)
-        primary = cfg.get("_primary_node") or cfg["client_node"]
+        primary = cfg.get("_primary_node") or cfg.get("client_node")
         topo = topo_of(primary)
-        node_ip = get_node(cluster, primary)["ip"] if cluster else ""
+        node_ip = ""
+        if cluster and primary:
+            try:
+                node_ip = get_node(cluster, primary)["ip"]
+            except (KeyError, RuntimeError):
+                log("[WARN] report: unknown node {} in cluster; "
+                    "keeping node name".format(primary))
+                node_ip = primary
         warmup_duration = cfg.get("warmup", {}).get("duration", 0)
         # rows follow run order: outer data_size, inner params order —
         # identical to how run_basic_scenario executes the runs
