@@ -328,6 +328,9 @@ def test_config_chain_dialog():
     # local → configs/_ssh|_k8s/，工号 → workspace/hub/users/<工号>/_ssh|_k8s/
     assert 'const key = generalScope.value === "k8s" ? "_k8s" : "_ssh"' in src
     assert "generalDirs.value[key]" in src
+    # 新建提示只留落点目录，不再显示命名前缀约定
+    assert "新建到 {{ newCfgDir }}" in src
+    assert "命名前缀约定" not in src
     assert "drafts" in src and "isDirty(lv.path)" in src
     assert "cfg-chain-pre" in src and "cfg-dlg-body" in src
     assert "cfg-effective-view" in src

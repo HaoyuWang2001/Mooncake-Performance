@@ -103,7 +103,7 @@ const ConfigView = {
             <el-button size="small" type="primary" plain @click="newConfig">新建</el-button>
           </div>
           <div v-if="!readOnly" class="newcfg-hint">
-            新建到 {{ newCfgDir }}；命名前缀约定：<code>cluster*</code> 进运行框 cluster 下拉，<code>global*</code>/<code>profile*</code> 同理
+            新建到 {{ newCfgDir }}
           </div>
           <div v-if="envItem" class="leaf general-item env-item"
                :title="envItem.path" @click="openFile(envItem.path)">
