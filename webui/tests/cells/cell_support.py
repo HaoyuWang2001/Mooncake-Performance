@@ -197,13 +197,16 @@ def kvtest_partial(tmp, products, cfg_meta):
 def kvtest_basic_cfg():
     cfg = kvtest_cfg()
     cfg.update({"scenario": "basic", "work_mode": "put", "operation": "put"})
-    cfg["writer"] = {"operation": "put", "num_threads": 4,
-                     "count_per_node": 1, "port_base": 9101}
-    cfg.pop("reader", None)
-    cfg.pop("client", None)
-    cfg.pop("writer_and_reader_in_one_pod", None)   # basic 单角色无拓扑开关
-    cfg["_writer_count"] = 1
-    cfg["_reader_count"] = 0
+    for key in ("writer", "reader", "client",
+                "writer_and_reader_in_one_pod"):
+        cfg.pop(key, None)               # basic 单角色无拓扑块
+    cfg.update({
+        "client_node": "n1",
+        "params": [{"num_clients": 1, "num_threads": 4}],
+        "kvtest": {"port_base": 9101, "local_port_base": 12345},
+        "_writer_count": 1,
+        "_reader_count": 0,
+    })
     return cfg
 
 
@@ -425,7 +428,7 @@ def basic_csv_cfg(name="demo"):
     return {
         "scenario": "basic", "operation": "put", "protocol": "tcp",
         "work_mode": "put", "data_size": [DS], "duration": 10,
-        "warmup": {"duration": 0}, "num_clients": 1, "num_threads": 2,
+        "warmup": {"duration": 0},
         "params": [{"num_clients": 1, "num_threads": 2}],
         "batch_size": 1, "key_count": 100, "target_qps": 0,
         "client_node": "n1", "_primary_node": "n1",

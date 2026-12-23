@@ -240,3 +240,54 @@ def test_prepare_instances_logs_instance_lines_to_detail_only(monkeypatch, tmp_p
     finally:
         u.set_verbose(False)
         u.close_detail_log()
+
+
+def test_basic_instances_multi_window_prepare():
+    """basic 配置面统一：params 矩阵 → 每 window c 实例×t 线程，键区间/
+    端口/产物目录按 window 隔离（全局唯一 iid）。"""
+    import base64
+    import json
+    from moonperf.engines.kvtest import plan as kv_plan
+    from moonperf.scenarios import base as sb
+    cfg = {
+        "scenario": "basic", "engine": "kvtest", "protocol": "tcp",
+        "operation": "put", "work_mode": "put",
+        "data_size": ["8KB", "1MB"],
+        "params": [{"num_clients": 2, "num_threads": 4},
+                   {"num_clients": 1, "num_threads": 2}],
+        "duration": 10, "warmup": {"duration": 0}, "key_count": 1000,
+        "target_qps": 100, "batch_size": 1,
+        "kvtest": {"port_base": 9101, "local_port_base": 12345},
+    }
+    base = sb.plan("basic", cfg)["base"]
+    plan = kv_plan.single_role_plan(cfg, base, "writer")
+    plan.update({"name": "kv", "remote_log_dir": "/r/logs",
+                 "workers": ["n1"]})
+    plan["processes"] = [dict(w, kind="managed", role="writer")
+                         for w in plan["writers"]]
+    instances.prepare_instances(_ctx(), plan, NoBind())
+    inst = plan["instances"]
+    assert len(inst) == 6
+    assert [i["iid"] for i in inst] == list(range(6))
+    # combo c=2：键均分 + 每实例线程/端口；target_qps 拆给 client
+    d0 = json.loads(base64.b64decode(inst[0]["payload"]))
+    d1 = json.loads(base64.b64decode(inst[1]["payload"]))
+    assert (d0["key_start"], d0["key_end"]) == (0, 500)
+    assert (d1["key_start"], d1["key_end"]) == (500, 1000)
+    assert (d0["num_threads"], d1["num_threads"]) == (4, 4)
+    assert (d0["target_qps"], d1["target_qps"]) == (50.0, 50.0)
+    assert (inst[0]["_lhost_port"], inst[1]["_lhost_port"]) == (12345, 12346)
+    # combo c=1：整段键空间 + 该 combo 线程数
+    d2 = json.loads(base64.b64decode(inst[2]["payload"]))
+    assert (d2["key_start"], d2["key_end"]) == (0, 1000)
+    assert d2["num_threads"] == 2 and d2["target_qps"] == 100.0
+    # 多 combo×size 的产物目录/基名唯一（全局 iid 隔离）
+    assert len({i["_inst_dir"] for i in inst}) == 6
+    assert len({i["_out_dir"] for i in inst}) == 6
+    assert len({i["payload"] for i in inst}) == 6
+    assert [i["size"] for i in inst] == [
+        "8KB", "8KB", "8KB", "1MB", "1MB", "1MB"]
+    assert [i["unit"] for i in inst] == [
+        "c2_t4_8KB", "c2_t4_8KB", "c1_t2_8KB",
+        "c2_t4_1MB", "c2_t4_1MB", "c1_t2_1MB"]
+    assert all(i["role"] == "client" for i in inst)

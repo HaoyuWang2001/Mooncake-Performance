@@ -1,6 +1,11 @@
 {
-  "operation": "get_buffer",
-  "work_mode": "get_buffer",
+  "operation": "get",
+  "work_mode": "get",
   "data_size": ["8KB"],
-  "reader": {"count_per_node": 1, "operation": "get_buffer", "num_threads": 4, "port_base": 9201}
+  "params": [
+    {
+      "num_clients": 1,
+      "num_threads": 4
+    }
+  ]
 }

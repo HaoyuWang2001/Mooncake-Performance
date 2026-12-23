@@ -14,6 +14,10 @@ def plan(cfg, node_count=1):
     Per-node write QPS = base_qps * qps_multiple, split across writers;
     cluster total = per-node QPS * N.  Ports number per node.
     """
+    if cfg.get("params") is not None and cfg.get("scenario") == "pipeline":
+        raise base.ScenarioError(
+            "pipeline 不接受 params（basic 专属）：pipeline 拓扑由 writer/reader "
+            "块决定（count_per_node / num_threads / port_base）")
     writer_cfg = cfg.get("writer", {}) or {}
     reader_cfg = cfg.get("reader", {}) or {}
     if cfg.get("client"):

@@ -411,6 +411,9 @@ class Kvtest(Engine):
                 "kind": "kvtest", "worker": entry.get("node"),
                 "log": entry.get("log"), "role": entry.get("role"),
                 "size": entry.get("size"), "iid": entry.get("iid"),
+                "unit": entry.get("unit"),
+                "num_clients": entry.get("num_clients"),
+                "num_threads": entry.get("num_threads"),
                 "inst_dir": entry.get("_inst_dir"),
                 "out_dir": entry.get("_out_dir"),
                 "log_base": entry.get("_log_base")})
@@ -435,7 +438,8 @@ class Kvtest(Engine):
             # 重试走新连接）。
             for _attempt in (0, 1):
                 if deploy.http(ctx, entry["node"], entry["port"], "/start"):
-                    epochs[str(entry.get("size") or "")] = time.time()
+                    key = str(entry.get("unit") or entry.get("size") or "")
+                    epochs[key] = time.time()
                     return True
             return False
 

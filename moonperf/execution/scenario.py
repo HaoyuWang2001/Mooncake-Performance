@@ -73,6 +73,27 @@ def _coords(ctx, plan, runner_script):
     }
 
 
+def _resolve_basic_workers(ctx, plan):
+    """basic 单主机语义：ssh 模式按 client_node 钉定工作节点；k8s 忽略。
+
+    controller 通道的工作单元由部署层物化（单 client pod），此处不介入。
+    """
+    cluster = (ctx or {}).get("cluster") or {}
+    if cluster.get("_controller") is not None:
+        return
+    cfg = plan.get("cfg") or {}
+    node = str(cfg.get("client_node") or "").strip()
+    nodes = plan.get("workers") or []
+    if not node:
+        raise _scenario_base.ScenarioError(
+            "basic requires client_node in ssh mode (cluster node name)")
+    if node not in nodes:
+        raise _scenario_base.ScenarioError(
+            "basic client_node {!r} is not a cluster node (nodes: {})".format(
+                node, ", ".join(sorted(nodes)) or "<none>"))
+    plan["workers"] = [node]
+
+
 def _prepare_plan(ctx, plan, runner_script, extra_params=None):
     """resources 段前置：远端坐标 + env 会话数据。
 
@@ -173,6 +194,7 @@ class Basic(Scenario):
 
     def prepare(self, ctx, plan):
         _prepare_plan(ctx, plan, "run_benchmark_basic.sh")
+        _resolve_basic_workers(ctx, plan)
 
     def execute(self, ctx, workload, plan, engine, deploy):
         plan["sweep_target"] = _sweep_target(ctx, plan)
@@ -291,11 +313,28 @@ def _execute_batch_windows(ctx, plan, engine, deploy):
 
 
 def _execute_managed_windows(ctx, plan, engine, deploy):
-    sizes = plan.get("sizes") or [None]
     entries = plan.get("instances") or []
-    for ds in sizes:
+    windows = plan.get("windows")
+    if windows:
+        by_iid = {}
+        for e in entries:
+            if e.get("iid") is not None:
+                by_iid[int(e["iid"])] = e
+        groups = []
+        for win in windows:
+            iids = win.get("iids")
+            if iids is None:
+                sel = [e for e in entries
+                       if e.get("run_index") == win.get("run_index")]
+            else:
+                sel = [by_iid[int(i)] for i in iids if int(i) in by_iid]
+            groups.append((win.get("size"), sel))
+    else:
+        sizes = plan.get("sizes") or [None]
+        groups = [(ds, entries) for ds in sizes]
+    for ds, group in groups:
         window = []
-        for entry in entries:
+        for entry in group:
             item = dict(entry, size=ds,
                         node=entry.get("node") or _slot_node(plan, entry),
                         log=_instance_log(plan, entry, ds))
@@ -328,9 +367,14 @@ def _slot_node(plan, entry):
 
 
 def _instance_log(plan, proc, ds):
-    base = "{}/{}.benchmark_c1_t{}_{}".format(
+    c = proc.get("num_clients")
+    t = proc.get("num_threads")
+    if c is None or t is None:
+        c = 1
+        t = int(plan.get("reader_threads") or 1)
+    base = "{}/{}.benchmark_c{}_t{}_{}".format(
         plan.get("remote_log_dir") or "", plan.get("name") or "",
-        int(plan.get("reader_threads") or 1), ds)
+        int(c), int(t), ds)
     role = proc.get("role")
     if role == "reader":
         return "{}.reader_{}_r{}_p{}.log".format(

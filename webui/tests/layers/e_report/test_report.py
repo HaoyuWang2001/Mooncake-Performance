@@ -183,7 +183,7 @@ def test_write_scenario_csv_unknown_primary_node_does_not_raise(
     """E1 回归：primary 节点名不在 cluster nodes 中时降级填名字，不炸报表。"""
     cfg = {"scenario": "basic", "operation": "put", "protocol": "tcp",
            "work_mode": "put", "data_size": ["1MB"], "duration": 1,
-           "warmup": {"duration": 0}, "num_clients": 1, "num_threads": 1,
+           "warmup": {"duration": 0},
            "params": [{"num_clients": 1, "num_threads": 1}],
            "batch_size": 1, "key_count": 100, "target_qps": 0,
            "client_node": "node3", "_primary_node": "node3"}
@@ -218,30 +218,35 @@ _PCTS = {k: 1.0 for k in ("p50_ms", "p90_ms", "p95_ms", "p99_ms",
 
 
 def test_write_scenario_csv_kvtest_basic_client_row(tmp_path):
-    """kvtest basic：client 行 → BASIC 表头（key_count 来自配置）。"""
+    """kvtest basic：client 行 → BASIC 表头（key_count 来自配置；
+    单元目录 c{c}_t{t}_{ds}，num_threads 取 combo t）。"""
     inst = {"iid": 0, "role": "client", "op": "get_buffer",
             "node": "10.0.0.1", "total": 600, "success": 600,
             "failure": 0, "wall_s": 30.0, "bytes": 600 * 8192,
             "avg_ms": 1.4, "min_ms": 0.8, "max_ms": 4.4,
             "pcts": dict(_PCTS), "thresholds": {}, "notify": {}, "queue": {}}
-    _write_reduced(tmp_path, {"config": "w1", "scenario": "basic",
-                              "engine": "kvtest", "deploy": "k8s"},
-                   {"8KB": {"summary": {"bytes": 600 * 8192,
-                                        "wall_s": 30.0,
-                                        "throughput_mb_s": 0.16}}},
-                   [inst])
+    unit = tmp_path / "report" / "c1_t4_8KB"
+    unit.mkdir(parents=True, exist_ok=True)
+    (unit / "reduced.json").write_text(json.dumps({
+        "meta": {"config": "w1", "scenario": "basic",
+                 "engine": "kvtest", "deploy": "k8s"},
+        "sizes": {"8KB": {"summary": {"bytes": 600 * 8192,
+                                      "wall_s": 30.0,
+                                      "throughput_mb_s": 0.16}}},
+        "instances": [inst]}), encoding="utf-8")
     cfg = {"scenario": "basic", "engine": "kvtest",
-           "operation": "get_buffer", "protocol": "tcp",
+           "operation": "get", "protocol": "tcp",
            "data_size": ["8KB"], "duration": 30, "warmup": {"duration": 3},
            "key_count": 1000, "target_qps": 20,
-           "reader": {"count_per_node": 1, "port_base": 9201,
-                      "num_threads": 1, "operation": "get_buffer"},
-           "kvtest": {}}
+           "params": [{"num_clients": 1, "num_threads": 4}],
+           "client_node": "n1",
+           "kvtest": {"port_base": 9201, "local_port_base": 12345}}
     rows = _impl.write_scenario_csv(str(tmp_path), cfg, "T", "/cfg/w1.json",
                                     None, [], result_dir=str(tmp_path))
     assert len(rows) == 1
     assert rows[0]["key_count"] == 1000
-    assert rows[0]["operation"] == "get_buffer"
+    assert rows[0]["operation"] == "get"
+    assert rows[0]["num_threads"] == 4
     assert rows[0]["total"] == 600 and rows[0]["total_bytes"] == 600 * 8192
     head = open(str(tmp_path / "w1.csv"), encoding="utf-8").readline()
     assert head.strip().split(",") == _impl.BASIC_CSV_HEADER
@@ -381,3 +386,51 @@ def test_scenario_csv_client_count_uses_runtime_totals(tmp_path):
                                     None, [], result_dir=str(tmp_path))
     assert rows
     assert all(r["client_count"] == 6 for r in rows)
+
+
+def test_write_scenario_csv_kvtest_basic_multiple_combos(tmp_path):
+    """kvtest basic 多 combo：按 c{c}_t{t}_{ds} 单元逐实例出 BASIC 行。"""
+    pcts = {k: 1.0 for k in ("p50_ms", "p90_ms", "p95_ms", "p99_ms",
+                             "p999_ms", "p9999_ms")}
+
+    def inst(iid):
+        return {"iid": iid, "role": "client", "op": "get", "node": "10.0.0.1",
+                "total": 10, "success": 10, "failure": 0, "wall_s": 10.0,
+                "bytes": 10 * 8192, "avg_ms": 1.0, "min_ms": 0.5,
+                "max_ms": 2.0, "pcts": dict(pcts), "thresholds": {},
+                "notify": {}, "queue": {}}
+
+    for unit, iids in (("c1_t2_8KB", [0]), ("c2_t4_8KB", [1, 2])):
+        d = tmp_path / "report" / unit
+        d.mkdir(parents=True)
+        (d / "reduced.json").write_text(json.dumps({
+            "meta": {"config": "w1", "scenario": "basic",
+                     "engine": "kvtest", "deploy": "ssh"},
+            "sizes": {"8KB": {"summary": {}}},
+            "instances": [inst(i) for i in iids]}), encoding="utf-8")
+    cfg = {"scenario": "basic", "engine": "kvtest", "operation": "get",
+           "protocol": "tcp", "data_size": ["8KB"], "duration": 10,
+           "warmup": {"duration": 0}, "key_count": 1000, "target_qps": 0,
+           "params": [{"num_clients": 1, "num_threads": 2},
+                      {"num_clients": 2, "num_threads": 4}],
+           "client_node": "n1",
+           "kvtest": {"port_base": 9201, "local_port_base": 12345}}
+    rows = _impl.write_scenario_csv(str(tmp_path), cfg, "T", "/cfg/w1.json",
+                                    None, [], result_dir=str(tmp_path))
+    assert len(rows) == 3
+    assert [r["num_threads"] for r in rows] == [2, 4, 4]
+    assert all(r["num_clients"] == 1 for r in rows)
+    assert all(r["key_count"] == 1000 for r in rows)
+
+
+def test_build_report_params_basic_kvtest_uses_unit_combo():
+    cfg = {"scenario": "basic", "engine": "kvtest", "operation": "get",
+           "protocol": "tcp", "duration": 10, "warmup": {"duration": 2},
+           "key_count": 1000, "target_qps": 20, "client_node": "n1",
+           "params": [{"num_clients": 2, "num_threads": 4}],
+           "kvtest": {"port_base": 9201, "local_port_base": 12345}}
+    meta = {"scenario": "basic", "engine": "kvtest", "deploy": "k8s",
+            "unit_size": "8KB", "unit_clients": 2, "unit_threads": 4}
+    ps = dict(_impl._build_report_params(cfg, meta, nodes=2))
+    assert ps["客户端数"] == 2 and ps["线程数"] == 4
+    assert ps["操作"] == "get" and ps["数据大小"] == "8KB"

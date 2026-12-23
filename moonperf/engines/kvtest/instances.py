@@ -303,14 +303,17 @@ def _basic_key_range(cfg, iid, count):
 
 
 def _prepare_basic_instances(ctx, plan, binder):
-    """basic（单角色受管实例）：mode=basic/role=client 载荷 + key 区间。"""
+    """basic（单角色受管实例）：mode=basic/role=client 载荷 + key 区间。
+
+    每个实例自带 combo 信息（num_clients/num_threads/local/unit/size）：
+    同一运行内多个 combo × data_size 的产物互相隔离（全局唯一 iid）。
+    """
     cfg = plan.get("cfg") or {}
     globals_cfg = ctx.get("globals") or {}
     cluster_session = ctx.get("cluster_session") or {}
     cluster = ctx.get("cluster") or {}
     remote_log_dir = plan.get("remote_log_dir") or ""
     sizes = [str(s) for s in (plan.get("sizes") or [])]
-    ds = sizes[0] if sizes else ""
     plan_role = plan["role"]
     processes = [p for p in (plan.get("processes") or []) if p.get("role")]
     workers = plan.get("workers") or []
@@ -324,12 +327,15 @@ def _prepare_basic_instances(ctx, plan, binder):
         "binary", "mooncake_kvtest")
     plan["key_count"] = int(cfg.get("key_count", 1000) or 1000)
     targets = store_targets(globals_cfg, cluster_session)
-    count = len(processes)
+    total_count = len(processes)
     lhost = {}
     prepared = {}
+    local_port_base = int(
+        (cfg.get("kvtest") or {}).get("local_port_base", 12345) or 12345)
     for proc in processes:
         role = proc["role"]
         iid, port = int(proc["iid"]), int(proc["port"])
+        ds = str(proc.get("size") or (sizes[0] if sizes else ""))
         node = (cluster.get("nodes") or {}).get(proc.get("node")) or {}
         base = kvtest_config.artifact_base(plan.get("name") or "", iid, port,
                                            ds)
@@ -337,16 +343,18 @@ def _prepare_basic_instances(ctx, plan, binder):
         log_base = "{}/{}".format(inst_dir, base)
         cnt = lhost.get(proc.get("node"), 0)
         lhost[proc.get("node")] = cnt + 1
-        proc["_lhost_port"] = int(
-            (cfg.get("kvtest") or {}).get("local_port_base", 12345) or 12345
-        ) + cnt
+        local = proc.get("local")
+        lhost_slot = int(local) if local is not None else cnt
+        proc["_lhost_port"] = local_port_base + lhost_slot
         prefix, cpus, numa_node = binder.bind(proc.get("node"))
         explicit = (numa_mod.explicit_k8s_node(cfg, proc, role)
                     if node.get("_pod") else None)
         if explicit is not None:
             prefix = "env KVTEST_NUMA_NODE={} ".format(explicit)
             numa_node = explicit
-        key_start, key_end = _basic_key_range(cfg, iid, count)
+        count = int(proc.get("num_clients") or total_count)
+        local_idx = int(local) if local is not None else iid
+        key_start, key_end = _basic_key_range(cfg, local_idx, count)
         proc.update({
             "_role": role, "_ds": ds, "_base": base,
             "_inst_dir": inst_dir, "_log_base": log_base,
@@ -365,10 +373,7 @@ def _prepare_basic_instances(ctx, plan, binder):
                 count, targets)).encode("utf-8")).decode("ascii")
         log_detail("[kvtest] i{} client on {}: keys=[{},{}) out={}".format(
             iid, proc.get("node"), key_start, key_end, proc["_out_dir"]))
-        prepared[iid] = {k: v for k, v in proc.items()
-                         if k.startswith("_") or k in (
-                             "payload", "launch_prefix", "log", "cfg_file",
-                             "size", "role", "key_start", "key_end")}
+        prepared[iid] = dict(proc)
     # 同一实例在 processes / writers / readers / instances 多份副本中共用坐标
     for coll in ("processes", "writers", "readers", "instances"):
         for item in plan.get(coll) or []:

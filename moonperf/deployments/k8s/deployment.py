@@ -24,6 +24,9 @@ def _derive_worker_specs(plan):
         clients = plan.get("clients") or []
         return [{"kind": "deployment", "role": "client",
                  "replicas": len(clients)}]
+    if (plan or {}).get("process_mode") == "single":
+        # basic 单角色：单 client pod 承载全部 combo 实例（容器内多进程）
+        return [{"kind": "pod"}]
     processes = (plan or {}).get("processes") or []
     roles = []
     for proc in processes:
@@ -101,13 +104,23 @@ def _bind_worker_pods(cluster, plan, ts, cfg_name, specs, dry_run):
     if (plan or {}).get("split_pod"):
         _bind_split_pods(cluster, plan, run_label, specs, dry_run, workers)
         return
-    processes = [p for p in ((plan or {}).get("processes") or [])
-                 if p.get("role")]
-    if not processes:                       # 单角色：一个 client pod
+    all_processes = (plan or {}).get("processes") or []
+    processes = [p for p in all_processes if p.get("role")]
+    single = (plan or {}).get("process_mode") == "single"
+    if not processes or single:             # 单角色：一个 client pod
         pods = sorted(
             name for name, node in (cluster.get("nodes") or {}).items()
             if node.get("kind") == "k8s-pod"
             and node.get("_run_label") == run_label)
+        if single:
+            if len(pods) != 1:
+                raise DeploymentError(
+                    "basic single-role expects 1 client pod (got {}; run={})"
+                    .format(len(pods), run_label))
+            for proc in all_processes:
+                proc["node"] = pods[0]
+            for inst in (plan or {}).get("instances") or []:
+                inst["node"] = pods[0]
         if pods:
             plan["workers"] = pods
         return

@@ -19,8 +19,7 @@ CFG = {
     "data_size": ["1MB"],
     "params": [{"num_clients": 1, "num_threads": 2}],
     "operation": "put",
-    "writer": {"count_per_node": 1, "port_base": 9101},
-    "reader": {"count_per_node": 1, "port_base": 9201, "num_threads": 1},
+    "client_node": "n1",
     "key_prefix": "mc_bench",
     "key_count": 1000,
     "batch_size": 4,
@@ -127,7 +126,12 @@ def test_prepare_fills_plan_before_resources():
 
 
 def test_pipeline_prepare_uses_pipeline_runner():
-    cfg = dict(CFG, scenario="pipeline")
+    cfg = {k: v for k, v in CFG.items()
+           if k not in ("params", "operation", "client_node")}
+    cfg["scenario"] = "pipeline"
+    cfg.update({"writer": {"count_per_node": 1, "port_base": 9101},
+                "reader": {"count_per_node": 1, "port_base": 9201,
+                           "num_threads": 1}})
     workload = {"engine": "python", "scenario": "pipeline", "deploy": "ssh",
                 "workload": {"name": "w1", "path": "", "cfg": cfg}}
     plan = scenario_mod.Pipeline().plan(workload)
@@ -149,7 +153,12 @@ def test_prepare_requires_cluster_session():
 
 
 def test_pipeline_params_carry_rendezvous_scope():
-    cfg = dict(CFG, scenario="pipeline")
+    cfg = {k: v for k, v in CFG.items()
+           if k not in ("params", "operation", "client_node")}
+    cfg["scenario"] = "pipeline"
+    cfg.update({"writer": {"count_per_node": 1, "port_base": 9101},
+                "reader": {"count_per_node": 1, "port_base": 9201,
+                           "num_threads": 1}})
     workload = {"engine": "python", "scenario": "pipeline", "deploy": "ssh",
                 "workload": {"name": "w1", "path": "", "cfg": cfg}}
     plan = scenario_mod.Pipeline().plan(workload)

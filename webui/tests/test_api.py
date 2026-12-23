@@ -125,6 +125,7 @@ def test_config_get_put_validate():
         code, d = _req("PUT", "/api/config", {
             "path": tmp,
             "content": json.dumps({"scenario": "basic", "protocol": "tcp",
+                                   "operation": "put",
                                    "data_size": ["64KB"],
                                    "params": [{"num_clients": 1, "num_threads": 2}]})})
         assert code == 200 and "backup" not in d
@@ -132,6 +133,7 @@ def test_config_get_put_validate():
         code, d = _req("PUT", "/api/config", {
             "path": tmp,
             "content": json.dumps({"scenario": "basic", "protocol": "tcp",
+                                   "operation": "put",
                                    "data_size": ["64KB"],
                                    "params": [{"num_clients": 1, "num_threads": 2}]})})
         assert code == 200 and "backup" not in d

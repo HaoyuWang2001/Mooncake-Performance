@@ -209,6 +209,13 @@ def validate_config_content(path, content):
         if not isinstance(params, list) or not params:
             errors.append("params must be a non-empty array of "
                           "{num_clients, num_threads} objects")
+        elif merged.get("operation") is not None:
+            # operation 已声明时走场景层完整校验（params 矩阵/块守卫/角色）；
+            # 仅改部分字段（未写 operation）时只做上面的 params 形状检查。
+            try:
+                _scenario_base.plan("basic", merged, 1)
+            except (RuntimeError, KeyError, ValueError) as exc:
+                errors.append(str(exc))
         try:
             _basic_k8s_numa_node(merged)
         except RuntimeError as exc:

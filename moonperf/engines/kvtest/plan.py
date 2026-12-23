@@ -111,22 +111,85 @@ def adapt_plan(cfg, plan, node_count=1):
     return plan
 
 
+def _basic_combos(cfg):
+    """basic params（{num_clients, num_threads} 列表）→ [(c, t), ...]。"""
+    raw = (cfg or {}).get("params")
+    if not isinstance(raw, list) or not raw:
+        raise RuntimeError(
+            "basic requires params: non-empty array of "
+            "{{num_clients, num_threads}} entries (got {!r})".format(raw))
+    combos = []
+    seen = set()
+    for p in raw:
+        try:
+            c = int(p["num_clients"])
+            t = int(p["num_threads"])
+        except (KeyError, TypeError, ValueError) as exc:
+            raise RuntimeError(
+                "params entries require num_clients/num_threads: {}".format(
+                    exc))
+        if c < 1 or t < 1:
+            raise RuntimeError(
+                "params entries require positive num_clients/num_threads "
+                "(got {!r})".format(p))
+        if (c, t) in seen:
+            raise RuntimeError(
+                "params contains duplicate combo num_clients={} "
+                "num_threads={}".format(c, t))
+        seen.add((c, t))
+        combos.append((c, t))
+    return combos
+
+
 def single_role_plan(cfg, base_plan, role):
-    """basic 单角色：只保留一种角色的实例（writer 或 reader）。"""
+    """basic 单角色：按 params 矩阵展开 windows（单主机多实例）。
+
+    每个 run (c, t, ds) = 一个 window：c 个实例（单节点/单 pod 内），每实例
+    t 线程；HTTP 端口 ``kvtest.port_base + local``、本地传输端口在
+    prepare 阶段按 ``local_port_base + local`` 生成。
+    """
     if _one_pod(cfg):
         raise RuntimeError(
             "writer_and_reader_in_one_pod 只适用于 pipeline 多角色模式"
             "（basic 是单角色）")
     if role not in ("writer", "reader"):
         raise RuntimeError("single_role_plan role must be writer|reader")
-    source = (base_plan.get("writers") if role == "writer"
-              else base_plan.get("readers")) or []
+    base = dict(base_plan or {})
+    kv = (cfg or {}).get("kvtest", {}) or {}
+    port_base = int(kv.get("port_base", 9101) or 9101)
+    sizes = [str(s) for s in (base.get("sizes")
+                              or (cfg or {}).get("data_size") or [])]
+    combos = base.get("combos") or _basic_combos(cfg)
+    combos = [(int(c), int(t)) for c, t in combos]
+    runs = base.get("runs") or [(c, t, ds) for ds in sizes
+                                for (c, t) in combos]
+    runs = [(int(c), int(t), str(ds)) for c, t, ds in runs]
     instances = []
-    for i, entry in enumerate(source):
-        row = dict(entry)
-        row["iid"] = i
-        instances.append(row)
-    plan = dict(base_plan)
+    windows = []
+    iid = 0
+    for ri, (c, t, ds) in enumerate(runs):
+        unit = "c{}_t{}_{}".format(c, t, ds)
+        iids = []
+        for local in range(c):
+            instances.append({
+                "iid": iid,
+                "local": local,
+                "slot": 0,
+                "port": port_base + local,
+                "num_clients": c,
+                "num_threads": t,
+                "size": ds,
+                "run_index": ri,
+                "unit": unit,
+            })
+            iids.append(iid)
+            iid += 1
+        windows.append({
+            "run_index": ri, "size": ds,
+            "num_clients": c, "num_threads": t,
+            "unit": unit, "iids": iids,
+        })
+    plan = dict(base)
     plan["writer_threads"] = max(1, int(
         (cfg.get("writer") or {}).get("num_threads", 1) or 1))
     plan["reader_threads"] = int(
@@ -134,12 +197,17 @@ def single_role_plan(cfg, base_plan, role):
     plan.update({
         "role": role,
         "instances": instances,
+        "windows": windows,
+        "sizes": sizes,
+        "combos": combos,
+        "runs": runs,
         "process_mode": "single",
         "split_pod": False,
         "clients": [],
         "writers": instances if role == "writer" else [],
         "readers": instances if role == "reader" else [],
     })
+    plan.setdefault("notify_count", 0)
     if role == "writer":
         plan["notify_count"] = 0
     return plan

@@ -296,6 +296,9 @@ def _mock_overlay(base, etcd_port):
     if not glob.get("store_total_size"):
         glob["store_total_size"] = "1GB"
     glob["etcd_endpoints"] = "etcd://127.0.0.1:{}".format(etcd_port)
+    # mock cluster 只注册了 venvs.mock；覆盖 lab 环境的 venv 选择，避免
+    # 本地 configs/_ssh/global.json 指向 VM/真机 venv 时 mock 基底无法启动
+    glob["venv"] = "mock"
     gpath = os.path.join(base, "global.mock.json")
     with open(gpath, "w", encoding="utf-8") as f:
         json.dump(glob, f, ensure_ascii=False, indent=1)
