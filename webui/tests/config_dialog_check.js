@@ -97,9 +97,24 @@ const CHAINS = {
 const puts = [];
 const validations = [];
 let chainLoads = 0;
+const USER_GENERAL = JSON.parse(JSON.stringify(GENERAL));
+USER_GENERAL.general = ["workspace/hub/users/u1/_ssh/cluster.json"];
+USER_GENERAL.general_items = [
+  { path: "workspace/hub/users/u1/_ssh/cluster.json", owner: "_ssh" },
+  { path: "workspace/hub/users/u1/_k8s/cluster.json", owner: "_k8s" },
+];
+USER_GENERAL.general_dirs = {
+  _ssh: "workspace/hub/users/u1/_ssh/",
+  _k8s: "workspace/hub/users/u1/_k8s/",
+};
+USER_GENERAL.env = { path: "workspace/hub/users/u1/env.mooncake.sh",
+                    exists: true };
+USER_GENERAL.view = { user: "u1", writable: true };
+USER_GENERAL.categories = {};
 sandbox.api = async (method, url, body) => {
   if (method === "GET" && String(url).indexOf("/api/configs") === 0) {
-    return JSON.parse(JSON.stringify(GENERAL));
+    return JSON.parse(JSON.stringify(
+      String(url).indexOf("user=u1") >= 0 ? USER_GENERAL : GENERAL));
   }
   if (method === "GET" && String(url).indexOf("/api/config/chain?path=") === 0) {
     chainLoads++;
@@ -242,6 +257,49 @@ function findNode(nodes, pred) {
   check("close resets dialog", c.dlgOpen.value === false &&
         Object.keys(c.drafts).length === 0 &&
         c.targetPath.value === "", JSON.stringify(Object.keys(c.drafts)));
+
+  // 12) 通用配置新建落点跟随配置用户：local -> configs/，工号 -> hub 家目录
+  sandbox.store.wsUser = "local";
+  await c.loadAll();
+  c.generalScope.value = "ssh";
+  await new Promise(res => setTimeout(res, 0));
+  check("local newCfgDir ssh", c.newCfgDir.value === "configs/_ssh/",
+        c.newCfgDir.value);
+  c.generalScope.value = "k8s";
+  await new Promise(res => setTimeout(res, 0));
+  check("local newCfgDir k8s", c.newCfgDir.value === "configs/_k8s/",
+        c.newCfgDir.value);
+  sandbox.store.wsUser = "u1";
+  await c.loadAll();
+  c.generalScope.value = "ssh";
+  await new Promise(res => setTimeout(res, 0));
+  check("user newCfgDir ssh",
+        c.newCfgDir.value === "workspace/hub/users/u1/_ssh/",
+        c.newCfgDir.value);
+  c.generalScope.value = "k8s";
+  await new Promise(res => setTimeout(res, 0));
+  check("user newCfgDir k8s",
+        c.newCfgDir.value === "workspace/hub/users/u1/_k8s/",
+        c.newCfgDir.value);
+  // 用户视图新建 → 保存路径落在该用户家目录
+  c.generalScope.value = "ssh";
+  await new Promise(res => setTimeout(res, 0));
+  c.newCfgName.value = "cluster.u1.json";
+  c.newCfgSource.value = "configs/_ssh/cluster.example.json";
+  await c.newConfig();
+  check("user newConfig target path",
+        c.dlgOpen.value === true &&
+        c.targetPath.value ===
+          "workspace/hub/users/u1/_ssh/cluster.u1.json",
+        c.targetPath.value);
+  const putsBefore = puts.length;
+  c.editContent.value = '{"nodes": []}';
+  await c.save();
+  check("user newConfig PUT path",
+        puts.length === putsBefore + 1 &&
+        puts[puts.length - 1].path ===
+          "workspace/hub/users/u1/_ssh/cluster.u1.json",
+        JSON.stringify(puts[puts.length - 1] || {}));
 
   if (failures.length) {
     console.error("[FAIL] config dialog: " + failures.join("; "));
