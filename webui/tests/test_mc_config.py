@@ -72,12 +72,39 @@ def test_init_offline_creates_repo_and_skeleton(workspace):
             assert os.path.isfile(os.path.join(home, channel,
                                                name + ".json"))
     assert os.path.isfile(os.path.join(home, "env.mooncake.sh"))
+    assert json.load(open(os.path.join(home, "python", "_configs.json"),
+                          encoding="utf-8")) == {"engine": "python"}
+    assert json.load(open(os.path.join(home, "python", "basic",
+                                       "_configs.json"),
+                          encoding="utf-8"))["scenario"] == "basic"
+    assert os.path.isfile(os.path.join(home, "_k8s", "templates",
+                                       "benchmark-pod.yaml.tpl"))
     for engine, scenario in W.SCENARIO_DIRS:
         assert os.path.isdir(os.path.join(home, engine, scenario))
     # 本地仓库没有远端也能提交
     log = subprocess.run(["git", "-C", hub, "log", "--oneline"],
                          capture_output=True, text=True).stdout
     assert "mc-config init: users/u1" in log
+
+
+def test_init_scaffolds_own_inheritance_chain_and_templates(workspace):
+    """workspace 运行期不再读 configs/：init 负责把继承碎片与 k8s 模板拷成
+    用户自己的副本（configs/ 仅作示例/模板来源）。"""
+    _run("init", "--user", "u1")
+    home = _home(workspace, "u1")
+    for rel in ("python/_configs.json", "python/basic/_configs.json",
+                "python/pipeline/_configs.json", "kvtest/_configs.json",
+                "kvtest/basic/_configs.json", "kvtest/pipeline/_configs.json",
+                "_k8s/templates/benchmark-pod.yaml.tpl",
+                "_k8s/templates/benchmark-deployment.yaml.tpl",
+                "_k8s/templates/monitor-daemonset.yaml.tpl"):
+        assert os.path.isfile(os.path.join(home, rel)), rel
+    # 用户改过的碎片再跑 init 不被覆盖
+    frag = os.path.join(home, "python", "basic", "_configs.json")
+    with open(frag, "w", encoding="utf-8") as f:
+        json.dump({"scenario": "basic", "duration": 7}, f)
+    _run("init", "--user", "u1")
+    assert json.load(open(frag, encoding="utf-8"))["duration"] == 7
 
 
 def test_init_is_idempotent_and_keeps_user_edits(workspace):

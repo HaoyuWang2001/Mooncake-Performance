@@ -4,7 +4,7 @@
 - `workspace/.user` / `MC_USER` -> 工号；非法工号显式拒绝；
 - `.user` 不存在 = 旧布局（configs/），存在 = workspace 严格模式（部署三件套
   取 workspace/<channel>/，缺失硬报错，不回落到 configs/）；
-- 用户场景双根继承：框架 configs/ 同级链 -> 用户命名空间同级链 -> 文件；
+- 用户场景只叠用户自己的同级链，不读取仓库 configs/（local 才用框架链）；
 - `extends` 相对路径 / `@工号/` 引用 / 列表顺序 / 环检测 / 限深 / 身份冲突；
 - `@工号/<路径>` 展开为中心仓内路径，越界显式拒绝；
 - `env.mooncake.sh` 优先取 hub 用户家目录副本（users/<工号>/）。
@@ -69,6 +69,18 @@ def _user_deploy(ws, ident="u1", channel="_ssh",
 def _pointer(ws, ident="u1"):
     with open(os.path.join(ws, ".user"), "w", encoding="utf-8") as f:
         f.write(ident + "\n")
+
+
+def _user_chain(ws, ident="u1"):
+    """最小用户级 _configs.json 链（钉死 python/basic 身份，替代旧框架链）。"""
+    _write(os.path.join(ws, "hub", "users", ident, "python", "_configs.json"),
+           {"engine": "python"})
+    _write(os.path.join(ws, "hub", "users", ident, "python", "basic",
+                        "_configs.json"),
+           {"scenario": "basic"})
+    _write(os.path.join(ws, "hub", "users", ident, "python", "pipeline",
+                        "_configs.json"),
+           {"scenario": "pipeline"})
 
 
 def _argv_config(path):
@@ -148,14 +160,16 @@ def test_workspace_missing_deploy_config_is_hard_error(workspace, tmp_path):
 # ---------------------------------------------------------------------------
 # 双根继承
 # ---------------------------------------------------------------------------
-def test_user_namespace_inherits_framework_then_user_chain(workspace):
+def test_user_namespace_uses_only_own_chain(workspace):
     _pointer(workspace)
     _write(os.path.join(workspace, "hub", "users", "u1", "_configs.json"),
            {"id_level": 1})
     _write(os.path.join(workspace, "hub", "users", "u1", "python",
-                        "_configs.json"), {"engine_level": 2})
+                        "_configs.json"), {"engine": "python",
+                                           "engine_level": 2})
     _write(os.path.join(workspace, "hub", "users", "u1", "python", "basic",
-                        "_configs.json"), {"scenario_level": 3,
+                        "_configs.json"), {"scenario": "basic",
+                                           "scenario_level": 3,
                                            "duration": 11})
     leaf = _user_file(workspace, "u1", "python", "basic", "leaf.json",
                       {"duration": 99})
@@ -165,8 +179,51 @@ def test_user_namespace_inherits_framework_then_user_chain(workspace):
     assert (cfg["id_level"], cfg["engine_level"]) == (1, 2)
     assert cfg["scenario_level"] == 3
     assert cfg["duration"] == 99
-    # 框架同级链的默认仍然在场（用户根不吞掉框架根）
-    assert "protocol" in cfg
+    # workspace 模式不读取仓库 configs/：框架链的默认（protocol/client_node…）
+    # 不得出现在生效配置里
+    assert "protocol" not in cfg
+    assert "client_node" not in cfg
+    assert "key_count" not in cfg
+
+
+def test_user_extends_rejects_repo_configs_reference(workspace):
+    _pointer(workspace)
+    _user_chain(workspace)
+    target = os.path.relpath(
+        os.path.join(ROOT, "configs", "python", "basic", "get.json"),
+        os.path.join(workspace, "hub", "users", "u1", "python", "basic"))
+    leaf = _user_file(workspace, "u1", "python", "basic", "leaf.json",
+                      {"extends": target})
+    with pytest.raises(ConfigError, match="configs/"):
+        _workload._load(leaf)
+
+
+def test_k8s_templates_default_user_home_in_workspace(workspace):
+    from moonperf.deployments.k8s import lifecycle
+    local = os.path.join(ROOT, "configs", "_k8s", "templates")
+    assert paths.k8s_templates_dir() == local
+    _pointer(workspace)
+    home_tpl = os.path.join(_home(workspace), "_k8s", "templates")
+    os.makedirs(home_tpl, exist_ok=True)
+    assert paths.k8s_templates_dir() == home_tpl
+    pod = os.path.join(home_tpl, "benchmark-pod.yaml.tpl")
+    with open(pod, "w", encoding="utf-8") as f:
+        f.write("user-home-template\n")
+    assert lifecycle._pod_template_path({}) == pod
+    # 显式指向仓库 configs/ 的模板在 workspace 模式下被拒绝
+    with pytest.raises(RuntimeError, match="configs/"):
+        lifecycle._pod_template_path(
+            {"k8s": {"template": "configs/_k8s/templates/benchmark-pod.yaml.tpl"}})
+
+
+def test_rebuild_live_roots_follow_workspace(workspace):
+    from moonperf.report import rebuild
+    assert rebuild._live_cfg_roots() == [rebuild.CONFIGS_DIR]
+    _pointer(workspace)
+    home = _home(workspace)
+    os.makedirs(home, exist_ok=True)
+    assert rebuild._live_cfg_roots() == [home]
+    assert rebuild.CONFIGS_DIR not in rebuild._live_cfg_roots()
 
 
 def test_user_scenario_must_mirror_engine_scenario_layout(workspace):
@@ -198,6 +255,7 @@ def test_snapshot_override_disables_user_chain(workspace, monkeypatch,
 # ---------------------------------------------------------------------------
 def test_extends_relative_and_user_reference(workspace):
     _pointer(workspace)
+    _user_chain(workspace)
     _user_file(workspace, "u1", "python", "basic", "base.json",
                {"duration": 30, "writer": {"num_threads": 2}})
     leaf = _user_file(workspace, "u1", "python", "basic", "leaf.json",
@@ -219,6 +277,8 @@ def test_extends_relative_and_user_reference(workspace):
 
 
 def test_extends_empty_list_is_explicit_noop(workspace):
+    _pointer(workspace)
+    _user_chain(workspace)
     leaf = _user_file(workspace, "u1", "python", "basic", "leaf.json",
                       {"extends": [], "duration": 5})
     assert _workload._load(leaf)["duration"] == 5
@@ -253,6 +313,8 @@ def test_extends_depth_limit(workspace, monkeypatch):
 
 
 def test_extends_identity_conflict_rejected(workspace):
+    _pointer(workspace)
+    _user_chain(workspace)
     _user_file(workspace, "u1", "python", "pipeline", "base.json", {})
     leaf = _user_file(workspace, "u1", "python", "basic", "leaf.json",
                       {"extends": "../pipeline/base.json"})

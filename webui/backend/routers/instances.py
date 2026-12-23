@@ -339,8 +339,8 @@ def api_instance_run(handler, query, iid):
     run_request = dict(request)
     if snap:
         run_request["user"] = "local"
-    # 预检与真实运行同根：快照双根（框架根 + 用户根）都传给 A 层加载，
-    # 否则用户命名空间配置找不到框架 _configs.json 的 engine 钉死
+    # 预检与真实运行同根：快照根传给 A 层加载（用户命名空间只叠快照用户链，
+    # 不读仓库 configs/；local 实例才用快照框架根）
     argv = _build_run_argv(run_request, configs_root=configs_root,
                            users_root=users_root)
     identities = conflicts.run_identities(ROOT, request.get("flags") or {})
@@ -355,7 +355,7 @@ def api_instance_run(handler, query, iid):
                 else os.path.join(ROOT, snap["dir"])),
         }
         if users_root:
-            # 双根同指快照：用户链也不读活 hub
+            # 用户根指向快照：不改读活 hub
             env_extra["MC_CONFIGS_USERS_ROOT"] = (
                 users_root if os.path.isabs(users_root)
                 else os.path.join(ROOT, users_root))

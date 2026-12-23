@@ -292,6 +292,21 @@ def _scaffold(ident):
                   "部署模板")
     _copy(os.path.join(core_paths.ROOT, "scripts", "env.mooncake.sh"),
           os.path.join(home, "env.mooncake.sh"), "手调面板")
+    # 用户级继承链骨架：workspace 运行期只读用户家目录，configs/ 仅作模板来源
+    configs_root = core_paths.CONFIGS_DIR
+    for root, dirs, files in os.walk(configs_root):
+        dirs[:] = sorted(d for d in dirs if not d.startswith("."))
+        if "_configs.json" in files:
+            src = os.path.join(root, "_configs.json")
+            rel = os.path.relpath(src, configs_root)
+            _copy(src, os.path.join(home, rel), "继承碎片模板")
+    tpl_src = os.path.join(configs_root, "_k8s", "templates")
+    if os.path.isdir(tpl_src):
+        for fname in sorted(os.listdir(tpl_src)):
+            if fname.endswith(".tpl"):
+                _copy(os.path.join(tpl_src, fname),
+                      os.path.join(home, "_k8s", "templates", fname),
+                      "k8s 模板")
     for engine, scenario in SCENARIO_DIRS:
         os.makedirs(os.path.join(home, engine, scenario), exist_ok=True)
     return home, created

@@ -160,9 +160,11 @@ shebang，仅 Linux/WSL（及 PATH 里有 `python3` 的 Git Bash）可用。
 - 目录：`workspace/.user`（工号；不存在 = 旧布局，存在 = 严格 workspace 模式）；
   `workspace/hub/users/<工号>/` 下 `_ssh|_k8s/{cluster,global,profile}.json`、
   `env.mooncake.sh`、`<engine>/<scenario>/*.json`。
-- 场景继承：用户目录先继承框架同层 `_configs.json`，再叠用户链；`extends` 支持
-  `./base.json` 与 `@工号/<路径>`。
-- 实例快照同时冻结框架根与用户根，运行期不读活 hub。
+- workspace 严格模式只读用户家目录：场景继承只叠用户自己的 `_configs.json` 链，
+  k8s 模板取用户 `_k8s/templates/`，**不读取仓库 `configs/` 下任何文件**；`configs/`
+  仅用于 local 兼容与示例（`mc-config init` 从中拷贝骨架，老用户重跑一次补齐）。
+- 用户链 `extends` 支持 `./base.json` 与 `@工号/<路径>`，禁止引用仓库 `configs/`。
+- 实例快照只冻结用户链/用户模板，运行期不读活 hub。
 - WebUI 侧边栏「配置用户」可在 `local`（框架配置）与各工号间切换；用户管理对话框支持
   网页内初始化与一键同步/推送；选其他用户时配置维护只读。
 
@@ -297,13 +299,13 @@ python run_schedule.py --plan plan.json --dry-run   # 白天核对执行计划
 读取并合并（dict 递归深合并、其余整体替换），用例文件最后合并、永远最优先；
 `_configs.json` 本身不作为场景运行（`_` 前缀跳过）。
 
-- 框架层：`configs/<engine>/_configs.json`（钉 `engine`）、
+- 框架层（仅 local/示例）：`configs/<engine>/_configs.json`（钉 `engine`）、
   `configs/<engine>/<scenario>/_configs.json`（钉 `scenario` + 团队默认）、
   子目录级 `_configs.json`（如 rank/recall 层）。
-- 用户层：`workspace/hub/users/<工号>/<engine>/<scenario>/` 下的配置先叠框架同层链再叠
-  用户链；可用 `extends` 引用基线（`./base.json` / `@工号/<路径>`）。
+- 用户层（workspace 唯一）：`workspace/hub/users/<工号>/` 下的配置只叠用户自己的
+  同层链（不再读取 `configs/`）；可用 `extends` 引用基线（`./base.json` / `@工号/<路径>`）。
 - 身份由路径 `<engine>/<scenario>` 两段钉死，配置内声明冲突直接报错。
-- 继承链顺序、双根与快照冻结细节见 [DESIGN.md](DESIGN.md) §3.2；配置树与通道隔离见
+- 继承链顺序、继承根与快照冻结细节见 [DESIGN.md](DESIGN.md) §3.2；配置树与通道隔离见
   `configs/README.md`。
 
 ### 5.7 日志

@@ -300,7 +300,7 @@ const NodesView = {
         if (!globalPath.value) globalPath.value = _pick(gs, "global.json") || (gs[0] && gs[0].path) || "";
         await loadNodes();
       } catch (e) {
-        error.value = "加载配置清单失败：" + e.message + "；请检查 configs/ 后点「重新加载配置」";
+        error.value = "加载配置清单失败：" + e.message + "；请检查用户配置家目录（local 为 configs/）后点「重新加载配置」";
       }
     }
 

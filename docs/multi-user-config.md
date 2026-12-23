@@ -12,9 +12,9 @@
 
 | 层 | 位置 | 内容 | 生命周期 |
 | --- | --- | --- | --- |
-| 框架层 | 本仓库 `configs/`、`scripts/env.mooncake.sh`、`configs/_ssh/*.example.json`、`configs/_k8s/*.example.json` | 模板、校验规则、框架默认 `_configs.json` 链 | 随代码评审合入 |
-| 用户层 | `workspace/hub/users/<工号>/`（CodeHub clone） | `_ssh|_k8s/{cluster,global,profile}.json`、`env.mooncake.sh`、`<engine>/<scenario>/*.json`、可选 `_configs.json` | 用户 `mc-config push` |
-| 实例快照 | `webui/data/instances/<iid>/files/` | 创建实例瞬间冻结的部署配置、场景配置、双根 `_configs.json`、`extends` 基线、k8s 模板 | 实例创建时生成，运行只读 |
+| 框架层（local / 示例） | 本仓库 `configs/`、`scripts/env.mooncake.sh`、`configs/_ssh/*.example.json`、`configs/_k8s/*.example.json` | 模板、校验规则、local 兼容配置与示例（`mc-config init` 从中拷贝骨架） | 随代码评审合入 |
+| 用户层（workspace 模式唯一配置源） | `workspace/hub/users/<工号>/`（CodeHub clone） | `_ssh|_k8s/{cluster,global,profile}.json`、`_k8s/templates/*.tpl`、`env.mooncake.sh`、`<engine>/<scenario>/*.json`、`_configs.json` 链 | 用户 `mc-config push` |
+| 实例快照 | `webui/data/instances/<iid>/files/` | 创建实例瞬间冻结的部署配置、场景配置、用户链 `_configs.json`、`extends` 基线、k8s 模板 | 实例创建时生成，运行只读 |
 
 `workspace/` 被 `.gitignore` 忽略，位于仓库内（快照/容器仍能按仓库相对路径工作），
 其中只有两个东西：`.user` 工号指针与 `hub/`（CodeHub clone）。
@@ -23,8 +23,8 @@
 
 | 条件 | 行为 |
 | --- | --- |
-| `workspace/.user` 不存在且未设 `MC_USER` | **旧布局**：部署三件套取 `configs/{cluster,global,profile}.json` / `configs/_ssh` / `configs/_k8s` |
-| `workspace/.user` 或 `MC_USER` 存在 | **workspace 严格模式**：部署三件套只取 `workspace/hub/users/<工号>/<channel>/`，缺失即硬报错，不回落旧布局 |
+| `workspace/.user` 不存在且未设 `MC_USER` | **local/旧布局**：可读 `configs/{cluster,global,profile}.json` / `configs/_ssh` / `configs/_k8s`（兼容与示例） |
+| `workspace/.user` 或 `MC_USER` 存在 | **workspace 严格模式**：配置链、部署三件套、k8s 模板、场景继承、报表重建、WebUI 配置发现**只读** `workspace/hub/users/<工号>/`，不读取仓库 `configs/` 下任何文件；缺失即硬报错，不回落旧布局 |
 | 工号含空白/路径分隔符/`.` 开头 | 显式报错（`MC_USER` 与 `.user` 同样处理），不静默忽略 |
 
 报错文案会给出目标路径与下一步（`mc-config init` / `mc-config sync`）。
@@ -38,8 +38,11 @@ workspace/
     users/<工号>/
       _configs.json              # 可选：个人跨场景默认（深合并）
       env.mooncake.sh            # 手调面板（运行时实时读取）
+      _configs.json              # 用户级继承链（init 从 configs/ 示例拷贝）
       _ssh/{cluster,global,profile}.json
       _k8s/{cluster,global,profile}.json
+      _k8s/templates/*.tpl       # k8s 模板（init 从 configs/ 示例拷贝）
+      python|kvtest/**/_configs.json
       python/{basic,pipeline}/*.json
       kvtest/{basic,pipeline}/*.json
 ```
@@ -80,7 +83,10 @@ CodeHub 不提供推送者身份，服务端只能做结构兜底：只放行 `u
 ./mc-config whoami                                # 工号 / origin / ahead-behind
 ```
 
-- `init`：无远端时本地 `git init` + 骨架 + 首次提交；有远端时 clone 并推送骨架；
+- `init`：无远端时本地 `git init` + 骨架 + 首次提交；有远端时 clone 并推送骨架。
+  骨架除三件套与 `env.mooncake.sh` 外，还把仓库 `configs/` 里的 `_configs.json` 继承链
+  与 `_k8s/templates/*.tpl` 拷成用户自己的副本（运行期只读这份）；已有文件不覆盖。
+  老用户升级后重跑一次 `mc-config init --user <工号>` 补齐缺失碎片/模板。
   已绑定其它工号时拒绝，换工号须显式删除 `workspace/.user`。
 - `sync`（结构化同步）：要求已配置 origin 与上游；拉取后**别人目录一律取远端版本**
   （本地对别人目录的未提交/已提交改动直接被覆盖），**自己目录保留本地状态**（未提交
@@ -95,13 +101,13 @@ CodeHub 不提供推送者身份，服务端只能做结构兜底：只放行 `u
 
 ## 6. 配置继承与引用
 
-- **框架链**：`configs/_configs.json` → `configs/<engine>/_configs.json` →
+- **框架链（仅 local/示例）**：`configs/_configs.json` → `configs/<engine>/_configs.json` →
   场景目录各级 `_configs.json`；
-- **用户链**：用户家目录先继承框架同层链，再叠 `users/<工号>/...` 同级链；
-  配置文件自身最后合并，永远最优先；
+- **用户链（workspace 唯一）**：只叠 `workspace/hub/users/<工号>/...` 同级链；
+  **不读取仓库 `configs/` 下任何文件**；配置文件自身最后合并，永远最优先；
 - **`extends`**：`"extends": "./base.json"`、`["@同事/python/basic/base.json", "./local.json"]`，
-  支持字符串/列表（后者覆盖前者）、递归解析、环检测、限深 16；基线合并后由
-  派生文件覆盖；
+  支持字符串/列表（后者覆盖前者）、递归解析、环检测、限深 16；用户命名空间的
+  extends 引用仓库 `configs/` 显式报错；基线合并后由派生文件覆盖；
 - **`@工号/` 引用**：`--config @u2/python/basic/x.json`、`--config-dir @u2/python/basic`
   直接读 hub 中的共享配置；越界（`..`）显式拒绝；
 - 只设置 `MC_CONFIGS_INHERIT_ROOT`（框架根）而不再提供用户根时，用户链禁用，
@@ -113,19 +119,21 @@ CodeHub 不提供推送者身份，服务端只能做结构兜底：只放行 `u
 - **运行时实时读取**，不进实例快照：改完对下一次 run 生效，不需要重建实例；
 - 部署配置/场景配置则相反：实例创建瞬间冻结，之后改活 hub 不影响已建实例。
 
-## 8. 实例快照的双根
+## 8. 实例快照
 
-实例创建时同时冻结两个继承根：
+实例创建时把本次要读的配置冻结到快照（用户配置只冻结用户链与其 extends 基线、
+k8s 模板；local 配置冻结 `configs/` 链）：
 
 ```
-webui/data/instances/<iid>/files/configs/...                 # 框架根
-webui/data/instances/<iid>/files/workspace/hub/users/...    # 用户根
+webui/data/instances/<iid>/files/workspace/hub/users/...    # 用户根（workspace 实例）
+webui/data/instances/<iid>/files/configs/...                 # 仅 local 实例
 ```
 
 运行期设置：
 
-- `MC_CONFIGS_INHERIT_ROOT=<snapshot>/files/configs`
-- `MC_CONFIGS_USERS_ROOT=<snapshot>/files/workspace/hub/users`
+- `MC_CONFIGS_USERS_ROOT=<snapshot>/files/workspace/hub/users`（workspace 实例）
+- `MC_CONFIGS_INHERIT_ROOT=<snapshot>/files/configs`（local 实例；workspace 实例的
+  用户链不使用框架根）
 
 `MC_INSTANCE_SNAPSHOT` 仍指向实例快照目录供审计。快照里没有用户目录时不设置
 用户根（旧实例/旧布局兼容）。
@@ -140,11 +148,11 @@ webui/data/instances/<iid>/files/workspace/hub/users/...    # 用户根
 
 WebUI 的配置视图不再只看当前机器绑定的工号，而是按「配置用户」选择：
 
-- **local**：只显示框架 `configs/` 套件；未初始化 workspace 时这是唯一选项（默认）。
+- **local**：只显示框架 `configs/` 套件（兼容与示例）；未初始化 workspace 时默认。
 - **<工号>**：只显示 `workspace/hub/users/<工号>/` 下的部署三件套与场景配置；
   自己和其他用户一视同仁（local 配置同时隐藏）。
-- 初始化（`workspace/.user` 存在）后默认选自己；`local` 仍保留，显式选择即用框架
-  三件套创建实例。
+- 初始化（`workspace/.user` 存在）后默认选自己（接口不带 `user=` 时也只返回该用户
+  命名空间，不混入框架）；`local` 仍保留，显式选择即用框架三件套创建实例。
 
 侧边栏「配置用户」下拉即切换视图；旁边的用户管理按钮：
 
@@ -159,7 +167,8 @@ WebUI 的配置视图不再只看当前机器绑定的工号，而是按「配�
 - 选其他用户：整页只读（隐藏新建/保存/校验，后端对 `users/<别人>/` 返回 403）。
 
 实例创建请求带 `user` 字段（`local` 或工号），决定缺省部署三件套目录；实例快照
-仍按双根冻结（框架根 + 用户根），运行期不读活 hub。性能测试页与集群节点页的
+只冻结用户链与用户 k8s 模板（local 实例才冻结框架根），运行期不读活 hub、不读仓库
+`configs/`。性能测试页与集群节点页的
 cluster/global/profile 候选同样只来自所选用户。
 
 对应 API：

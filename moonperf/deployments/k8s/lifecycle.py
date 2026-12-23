@@ -12,6 +12,8 @@ import tempfile
 import time
 import uuid
 
+from moonperf.core import paths as _core_paths
+
 
 def _p():
     """运行期依赖提供者（编排器）：惰性 import，避免适配器反向依赖模块加载顺序。
@@ -235,10 +237,33 @@ def _k8s_fatal_events(events):
 def _configmap_name(run_label):
     return "mc-bench-" + re.sub(r"[^a-z0-9-]", "-", run_label.lower())
 
-def _deployment_template_path(cluster):
+def _template_path(cluster, key, filename):
+    """模板路径：显式配置优先；缺省取 workspace 用户家目录（local 取
+    configs/）。workspace 模式禁用指向仓库 configs/ 的显式模板。"""
     k8s = cluster.get("k8s") or {}
-    return k8s.get("deployment_template") or os.path.join(
-        _p().CONFIGS_DIR, "_k8s", "templates", "benchmark-deployment.yaml.tpl")
+    raw = k8s.get(key)
+    try:
+        ws_user = _core_paths.workspace_user()
+    except ValueError as exc:
+        raise RuntimeError(str(exc))
+    if raw:
+        full = raw if os.path.isabs(raw) else os.path.join(
+            _core_paths.ROOT, raw)
+        if ws_user is not None and _core_paths.is_under_configs(full):
+            raise RuntimeError(
+                "workspace 模式禁止读取仓库 configs/ 模板：{}".format(raw))
+        return full
+    full = os.path.join(_core_paths.k8s_templates_dir(), filename)
+    if not os.path.isfile(full):
+        raise RuntimeError(
+            "k8s 模板不存在：{}（workspace 模式只读用户家目录；先 "
+            "`mc-config init` / `mc-config sync`）".format(full))
+    return full
+
+
+def _deployment_template_path(cluster):
+    return _template_path(cluster, "deployment_template",
+                          "benchmark-deployment.yaml.tpl")
 
 def _render_deployment_yaml(cluster, ts, cfg_name, role, replicas):
     k8s = k8s_settings(cluster)
@@ -303,9 +328,8 @@ def _k8s_pod_host_ip(controller, ns, pod):
     return ip
 
 def _monitor_template_path(cluster):
-    k8s = cluster.get("k8s") or {}
-    return k8s.get("monitor_template") or os.path.join(
-        _p().CONFIGS_DIR, "_k8s", "templates", "monitor-daemonset.yaml.tpl")
+    return _template_path(cluster, "monitor_template",
+                          "monitor-daemonset.yaml.tpl")
 
 def _render_monitor_daemonset_yaml(cluster, ts, cfg_name):
     k8s = k8s_settings(cluster)
@@ -329,7 +353,5 @@ def _render_monitor_daemonset_yaml(cluster, ts, cfg_name):
     return name, run_label, text
 
 def _pod_template_path(cluster):
-    k8s = cluster.get("k8s") or {}
-    return k8s.get("template") or os.path.join(
-        _p().CONFIGS_DIR, "_k8s", "templates", "benchmark-pod.yaml.tpl")
+    return _template_path(cluster, "template", "benchmark-pod.yaml.tpl")
 

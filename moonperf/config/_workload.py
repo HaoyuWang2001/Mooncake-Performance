@@ -1,7 +1,7 @@
 """包内实现 · workload 配置：祖先链合并、身份钉死、路径一致性、配置收集。
 
 布局 ``configs/<engine>/<scenario>/``：引擎/场景由目录钉死；任意层级允许
-``_configs.json`` 片段（configs/ 根 → 引擎 → 场景 → 更深），从外到内深合并；
+``_configs.json`` 片段（根 → 引擎 → 场景 → 更深），从外到内深合并；
 配置文件最后合并、永远赢。外部路径（两个继承根之外）不做继承、不做路径校验。
 
 继承根在**调用时**解析（全部是显式切换，不做跨根静默回落）：
@@ -10,7 +10,7 @@
 - ``MC_CONFIGS_USERS_ROOT``：用户命名空间根。未设置且 ``MC_CONFIGS_INHERIT_ROOT``
   也未设置时用活 hub（``workspace/hub/users``）；只设置框架根时用户链禁用，
   ``@工号/`` 引用直接报错（快照不得读取实时 hub）；
-- **双根**：框架 ``configs/`` 链 → 用户命名空间
+- **双根**：框架 ``configs/`` 链仅用于 local 配置；用户命名空间只叠用户自己的链
   ``workspace/hub/users/<工号>/<engine>/<scenario>/`` 同级链；
 - ``extends``：场景文件可声明一个或多个被派生配置（相对本文件目录，或
   ``@工号/<路径>``），基线合并完成后由派生文件覆盖；递归解析、环检测、限深
@@ -89,7 +89,7 @@ def _namespace(cfg_dir):
     """(kind, namespace_root, parts)；两个继承根之外返回 (None, None, None)。
 
     kind ∈ {"framework", "user"}；parts 相对该命名空间根（用户根不含工号
-    层，因此框架链与用户链可以对同一 parts 各合并一次）。
+    层；框架命名空间只服务 local，用户命名空间只叠自己的链）。
     """
     cfg_dir = os.path.normpath(cfg_dir)
     users = users_root()
@@ -180,9 +180,7 @@ def _resolve(cfg_path, stack):
     parts = parts or []
     merged = {}
     if kind == "user":
-        # 用户命名空间继承框架同层默认（例如 configs/<engine>/_configs.json
-        # 的身份钉死），再叠用户自己的同层覆盖。框架根随快照 override 切换。
-        _apply_chain(merged, framework_root(), parts)
+        # 用户命名空间只叠用户自己的同层链（workspace 下不读取仓库 configs/）
         _apply_chain(merged, root, parts)
     elif kind == "framework":
         _apply_chain(merged, root, parts)
@@ -191,7 +189,12 @@ def _resolve(cfg_path, stack):
     hint_scenario = (parts[1] if len(parts) > 1
                      and parts[1] in _identity.SCENARIO_NAMES else None)
     for ref in _extends_refs(cfg.get("extends"), cfg_path):
-        base = _resolve(_resolve_ref(ref, cfg_dir), stack + [real])
+        base_path = _resolve_ref(ref, cfg_dir)
+        if kind == "user" and _core_paths.is_under_configs(base_path):
+            raise _identity.ConfigError(
+                "workspace 配置禁止引用仓库 configs/：{}（来自 {}）".format(
+                    ref, cfg_path))
+        base = _resolve(base_path, stack + [real])
         for key, want in (("engine", hint_engine),
                           ("scenario", hint_scenario)):
             got = base.get(key)
@@ -227,8 +230,8 @@ def _load(cfg_path, engine=None):
     and must agree.  Layout is ``<engine>/<scenario>/``; every
     ``_configs.json`` on the ancestor chain is deep-merged, outermost first.
     Files under the repo ``configs/`` use that single chain; files under
-    ``workspace/hub/users/<工号>/`` first inherit the framework chain for the
-    same ``<engine>/<scenario>/`` parts, then the user namespace chain.  The
+    ``workspace/hub/users/<工号>/`` use only the user namespace chain (the
+    repository ``configs/`` tree is never read in workspace mode).  The
     path's engine and scenario directories must match the effective identity.
     Each level supplements/overrides the level above (dicts deep-merge,
     other values replace); ``extends`` baselines merge before the file body;

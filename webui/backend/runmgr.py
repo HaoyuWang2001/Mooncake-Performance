@@ -20,6 +20,8 @@ import threading
 import time
 from datetime import datetime, timedelta
 
+from moonperf.core import paths as core_paths
+
 from . import conflicts
 from .paths import ROOT, RUNS_DIR
 
@@ -728,7 +730,10 @@ class RunManager(object):
             try:
                 from moonperf.execution import cleanup as _cleanup
                 base_state = run.state_path or os.path.join(ROOT, ".state")
-                cluster_specs = [("configs/cluster.json", base_state)]
+                default_cluster = os.path.relpath(
+                    core_paths.default_deploy_config("cluster.json"),
+                    ROOT).replace(os.sep, "/")
+                cluster_specs = [(default_cluster, base_state)]
                 try:
                     req = (run.meta or {}).get("request") or {}
                     flags = req.get("flags", {})
@@ -740,7 +745,7 @@ class RunManager(object):
                             (flags.get("recall_cluster"), base_state + ".recall")]
                     else:
                         cluster_specs = [(flags.get("cluster") or
-                                          "configs/cluster.json", base_state)]
+                                          default_cluster, base_state)]
                 except Exception:
                     pass
                 seen_paths = set()

@@ -94,6 +94,34 @@ def workspace_user():
     return normalize_user(raw)
 
 
+def config_channel_dir(channel):
+    """部署配置目录：workspace 严格模式仅用户家目录，旧布局兼容 configs/<channel>/。"""
+    home = user_config_home()
+    if home is not None:
+        return os.path.join(home, channel)
+    return os.path.join(CONFIGS_DIR, channel)
+
+
+def default_deploy_config(name):
+    """缺省部署配置路径：workspace 用户家目录 _ssh/<name>，旧布局 configs/<name>。"""
+    home = user_config_home()
+    if home is not None:
+        return os.path.join(home, "_ssh", name)
+    return os.path.join(CONFIGS_DIR, name)
+
+
+def k8s_templates_dir():
+    """k8s 模板缺省目录（workspace 模式仅用户家目录，不回退 configs/）。"""
+    return os.path.join(config_channel_dir("_k8s"), "templates")
+
+
+def is_under_configs(path):
+    """路径是否位于仓库 configs/ 下（workspace 模式禁止读取）。"""
+    target = os.path.realpath(path)
+    root = os.path.realpath(CONFIGS_DIR)
+    return target == root or target.startswith(root + os.sep)
+
+
 def env_mooncake_path():
     """手调面板路径：workspace 模式用 hub 用户家目录副本，否则仓库模板。
 

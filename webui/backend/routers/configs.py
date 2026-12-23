@@ -74,7 +74,7 @@ def _inheritance_chain(path):
     """-> (category marker, [(level_dir, source)], parts)。
 
     只有 ``<engine>/...`` 场景路径有继承链；部署三件套等返回 (None, [], None)。
-    用户命名空间先列框架同层链（source=framework）再列用户链（source=user）。
+    用户命名空间只列用户链（source=user），不再混入框架 configs/ 链。
     根在调用时解析，与 ``moonperf.config._workload`` 完全一致（快照 override
     也不会在这里静默读活 hub）。
     """
@@ -84,9 +84,6 @@ def _inheritance_chain(path):
         return None, [], None
     levels = []
     if kind == "user":
-        framework = _a_workload.framework_root()
-        levels.extend((d, "framework")
-                      for d in _walk_chain(framework, parts))
         levels.extend((d, "user") for d in _walk_chain(root, parts))
         cat = "users/" + os.path.basename(root)
     else:
@@ -388,15 +385,16 @@ def api_configs(handler, query=None):
     不带参数保持旧行为（框架 + 当前绑定用户），供 CLI/旧客户端兼容。
     """
     view_user = _selected_view_user(query)
+    if view_user is None:
+        # 未显式选择：workspace 已绑定工号时只读该用户命名空间，否则 local
+        view_user = _bound_user() or "local"
     out = {"general": [], "general_items": [], "env": None,
            "global_fragments": [],
            "categories": {}, "cluster_candidates": [],
            "global_candidates": [], "profile_candidates": [],
-           "view": {"user": "local" if view_user is None else view_user,
-                    "writable": True}}
-    show_framework = view_user in (None, "local")
-    home = _user_home() if view_user is None else (
-        None if view_user == "local" else _user_home(view_user))
+           "view": {"user": view_user, "writable": True}}
+    show_framework = view_user == "local"
+    home = None if view_user == "local" else _user_home(view_user)
     # 通用配置「新建」落点目录（按当前视图：框架 configs/ 或用户 hub 家目录）
     general_dirs = {}
     if show_framework:
@@ -457,16 +455,14 @@ def api_configs(handler, query=None):
         ufrac = os.path.join(home, "_configs.json")
         if os.path.isfile(ufrac):
             out["global_fragments"].append(_repo_ref(ufrac))
-    if view_user not in (None, "local"):
+    if view_user != "local":
         out["view"]["writable"] = _bound_user() == view_user
     # 当前视图的 env.mooncake.sh（local/缺省 = 仓库 scripts/；工号 = 该用户家目录）
-    if view_user not in (None, "local"):
+    if view_user != "local":
         env_abs = os.path.join(_core_paths.hub_users_dir(), view_user,
                                _ENV_PANEL_NAME)
-    elif view_user == "local":
-        env_abs = _REPO_ENV_PANEL
     else:
-        env_abs = _core_paths.env_mooncake_path()
+        env_abs = _REPO_ENV_PANEL
     out["env"] = {"path": _repo_ref(env_abs),
                   "exists": os.path.isfile(env_abs)}
     for p in out["general"]:

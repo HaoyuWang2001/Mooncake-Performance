@@ -104,7 +104,7 @@ Mooncake-Performance 编排一次跨机器的性能实验：读配置 → 在远
 | --- | --- |
 | `_spec.py` | 唯一公共入口 `load_run_specs(argv=None)`，组装 `RunSpec` |
 | `_cli.py` | CLI 解析（与 `benchmark.py` 旗标对齐：`-f/--config`、`--config-dir`、`--k8s`、`--dry-run`…） |
-| `_workload.py` | 配置发现、继承合并、`extends` 解析、身份校验、引擎块合并、`_namespace` 双根 |
+| `_workload.py` | 配置发现、继承合并、`extends` 解析、身份校验、引擎块合并、`_namespace` 命名空间 |
 | `_identity.py` | `ConfigError` 与用户身份/工号校验（`normalize_user`） |
 
 **公共契约**：仅 `load_run_specs` 与 `ConfigError`（`__init__.py` 的 `__all__`）。
@@ -118,12 +118,14 @@ Mooncake-Performance 编排一次跨机器的性能实验：读配置 → 在远
   `engine=kvtest + scenario=pipeline`。
 - **继承链**（`_resolve`/`_apply_chain`）：对文件自身，先沿同层目录链应用配置（dict 递归
   深合并、非 dict 整体替换、后者覆盖前者）：
-  1. 框架根同层链：`<framework_root>/<parts…>/_configs.json`（从浅到深）；
-  2. 用户根同层链：`<users_root>/<parts…>/_configs.json`；
-  3. `extends` 基线（相对路径 `./base.json` 或 `@工号/<路径>`，递归、环检测、深度上限 16）；
+  1. 框架命名空间（`<framework_root>`，仅 local/示例与快照）：同层 `_configs.json`；
+  2. 用户命名空间（`<users_root>/<工号>`，workspace 唯一）：只叠用户同层链，
+     **不读取仓库 `configs/`**；
+  3. `extends` 基线（相对路径 `./base.json` 或 `@工号/<路径>`，递归、环检测、深度上限 16；
+     用户命名空间引用仓库 `configs/` 显式报错）；
   4. 文件自身（永远最后、优先级最高）。
   `_configs.json` 本身不可作为场景运行（`_` 前缀拒绝）。
-- **双根**：`MC_CONFIGS_INHERIT_ROOT`（框架根，快照 override 优先，否则仓库 `configs/`）
+- **继承根**：`MC_CONFIGS_INHERIT_ROOT`（框架根，仅 local/示例，快照 override 优先，否则仓库 `configs/`）
   与 `MC_CONFIGS_USERS_ROOT`（用户根，快照冻结）。只设框架 override 时用户链禁用（
   `users_root()` 返回 `None`）。
 - **引擎块**：`engines.<engine>` 只在选中该引擎时合并，其它引擎块不生效（通道隔离）；
@@ -302,7 +304,7 @@ D 只处理本地已有产物。
   `_stop_watch` / 重启接管），并发槽位与共享资源守卫、stop 文件写入、优雅停止+宽限强杀、
   子进程环境（`PYTHONUTF8=1` 等）。
 - `backend/instances.py` + `inst_snapshot.py`：实例定义持久化与**实例快照**（创建瞬间冻结
-  部署三件套、场景配置、双根 `_configs.json`、`extends` 基线与 k8s 模板；运行只读快照）。
+  部署三件套、场景配置、用户链 `_configs.json`、`extends` 基线与 k8s 模板；运行只读快照）。
 - `backend/conflicts.py`：共享资源冲突判定（namespace / ssh 节点 IP 集合 / etcd 端点 /
   master & metrics 同 store）与身份互斥。
 - `backend/discard.py`：删除结果（Windows 进回收站、WSL/Linux 永久删）。
@@ -387,13 +389,14 @@ D 只处理本地已有产物。
 
 - **框架根**：仓库 `configs/`（或快照内 `MC_CONFIGS_INHERIT_ROOT` 副本）；**用户根**：
   `workspace/hub/users/<工号>/`（或 `MC_CONFIGS_USERS_ROOT` 副本）。
-- 用户配置放在 `users/<工号>/<engine>/<scenario>/`：先叠框架同层链，再叠用户同层链，
-  再 `extends`，最后文件自身（详见 2.1）。引擎身份由路径两段钉死。
+- 用户配置放在 `users/<工号>/<engine>/<scenario>/`：只叠用户同层链，再 `extends`，
+  最后文件自身（详见 2.1），不读取仓库 `configs/`。引擎身份由路径两段钉死。
 - `extends` 有两种引用：相对路径与 `@工号/<路径>`（`expand_user_ref`；工号仅文件名安全
   校验；用户链被快照禁用时 `@` 引用直接报错）。
 - **实例快照**（`webui/backend/inst_snapshot.py`）：创建实例时冻结部署三件套、场景配置、
-  双根 `_configs.json`、`extends` 基线与 k8s 模板到 `webui/data/instances/<iid>/files/`；
-  运行只读快照（`MC_CONFIGS_INHERIT_ROOT` + `MC_CONFIGS_USERS_ROOT` 指向快照内副本）。
+  用户链 `_configs.json`、`extends` 基线与 k8s 模板到 `webui/data/instances/<iid>/files/`
+  （不冻结、不读取仓库 `configs/` 框架链）；运行只读快照
+  （`MC_CONFIGS_INHERIT_ROOT` + `MC_CONFIGS_USERS_ROOT` 指向快照内副本）。
   `env.mooncake.sh` 例外：运行时实时读取，不进快照，改完对下一次 run 生效。
 - **继承链预览**：WebUI 用 `/api/config/chain` 展示与 A 一致的继承层级。
 
@@ -500,9 +503,13 @@ D 只处理本地已有产物。
 
 ### 3.6 多用户配置中心
 
-- **三层职责**：框架层（`configs/`、模板、校验、框架默认链）｜用户层
-  （`workspace/hub/users/<工号>/`：三件套、`env.mooncake.sh`、`<engine>/<scenario>/*.json`、
-  可选 `_configs.json`）｜实例快照（`webui/data/instances/<iid>/files/`）。
+- **三层职责**：框架层（`configs/`、模板、校验、local 兼容与示例）｜用户层
+  （`workspace/hub/users/<工号>/`：三件套、`_k8s/templates/`、`env.mooncake.sh`、
+  `<engine>/<scenario>/*.json`、`_configs.json` 链）｜实例快照
+  （`webui/data/instances/<iid>/files/`）。
+- **workspace 隔离**：workspace 模式运行期只读用户家目录（场景链、三件套、k8s 模板、
+  报表重建回退根、WebUI 配置发现/继承预览/快照），不读取仓库 `configs/`；`mc-config init`
+  把 `_configs.json` 链与 k8s 模板从 `configs/` 拷成用户副本（示例来源）。
 - **状态机**：`workspace/.user` 不存在且未设 `MC_USER` → 旧布局（三件套取
   `configs/{cluster,global,profile}.json` / `configs/_ssh` / `configs/_k8s`）；存在 →
   workspace 严格模式（三件套只取用户目录 `<channel>/`，缺失硬报错，不回落旧布局）；工号
@@ -684,8 +691,9 @@ webui/tests/
   + 早报表 + 诊断 `[WARN]` 不顶替原始异常；编程 bug 穿透不吞。
 - **停止日志**：k8s namespace 不存在也有一行说明；`cleanup_k8s_namespace` 只删
   `managed-by=mcbench` 的 namespace。
-- **配置身份**：引擎/场景身份由路径与显式键双向校验；继承链顺序（框架链 → 用户链 →
-  extends → 文件自身）；`@工号` 越界/禁用报错；`_configs.json` 不可运行。
+- **配置身份**：引擎/场景身份由路径与显式键双向校验；继承链顺序（local：框架链；
+  workspace：仅用户链 → extends → 文件自身，禁止引用 `configs/`）；`@工号` 越界/禁用报错；
+  `_configs.json` 不可运行。
 - **产物契约**：`stats.json` 版本标记（`hist_version`/`bucket_unit`）、`trace.json`
   `bins="us-v1"`；CSV 只读 `reduced.json`；两阶段 digest 回填 9 个尾部值；
   `--rebuild-report` 重算 CSV 失败 WARN+rc=1 仍重建报表。
@@ -739,7 +747,7 @@ A 配置（`moonperf/config/`，残留 `parse_arguments` 兼容壳）；B 编排
 | engine / scenario / deploy | 请求方（python/kvtest）/ 负载形态（basic/pipeline）/ 通道（ssh/k8s） |
 | workload / RunSpec | 一个待运行配置 / A 层冻结输出（flags + 解析后配置） |
 | Runner / Deployment 端口 | C 层单 workload 生命周期模板 / 部署通道唯一抽象 |
-| 框架根 / 用户根 | `configs/` 与 `workspace/hub/users/<工号>/`（继承双根） |
+| 框架根 / 用户根 | `configs/`（local/示例）与 `workspace/hub/users/<工号>/`（workspace 唯一配置源） |
 | 实例快照 / `.state` 台账 | WebUI 创建实例时冻结的配置集合 / 远端进程与命名空间记录 |
 | remove-keys 闸门 | 跳过预检（store 已空）与释放等待（oplog 回放） |
 | map / partial / reduce | 节点内紧凑统计 → controller 部分合并 → 编排机终合 |

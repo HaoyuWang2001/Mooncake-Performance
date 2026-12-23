@@ -155,7 +155,7 @@ def _scenario_files(selector):
 def _chain_fragments(paths):
     """场景配置 -> 继承链上每一级 _configs.json（存在才收）。
 
-    用户命名空间场景先收框架同层链，再收用户链（与运行时 ``_workload`` 一致）。
+    用户命名空间只收用户链（与运行时 ``_workload`` 一致，不读仓库 configs/）。
     """
     out = []
     for path in paths:
@@ -163,10 +163,7 @@ def _chain_fragments(paths):
         kind, root, parts = _a_workload._namespace(cfg_dir)
         if kind is None:
             continue
-        roots = []
-        if kind == "user":
-            roots.append((_a_workload.framework_root(), parts))
-        roots.append((root, parts))
+        roots = [(root, parts)]
         for base, base_parts in roots:
             acc = base
             levels = [acc]
@@ -180,13 +177,35 @@ def _chain_fragments(paths):
     return out
 
 
-def _template_sources(cluster_doc):
-    """cluster.json -> {key: 模板绝对路径}（含缺省模板）；非 k8s 集群返回 {}。"""
+def _in_users_root(path):
+    users_root = os.path.realpath(_core_paths.hub_users_dir())
+    real = os.path.realpath(path if os.path.isabs(path)
+                            else os.path.join(ROOT, path))
+    return real.startswith(users_root + os.sep)
+
+
+def _template_sources(cluster_doc, cluster_path=None):
+    """cluster.json -> {key: 模板绝对路径}（含缺省模板）；非 k8s 集群返回 {}。
+
+    缺省模板目录随 cluster 归属：用户命名空间取该用户家目录
+    ``_k8s/templates/``，local 取仓库 ``configs/_k8s/templates/``。
+    """
     if not (isinstance(cluster_doc.get("k8s"), dict)
             or cluster_doc.get("controller")):
         return {}
     k8s = cluster_doc.get("k8s") or {}
-    default_dir = os.path.join(_core_paths.CONFIGS_DIR, "_k8s", "templates")
+    user_ns = bool(cluster_path and _in_users_root(cluster_path))
+    if user_ns:
+        real = os.path.realpath(
+            cluster_path if os.path.isabs(cluster_path)
+            else os.path.join(ROOT, cluster_path))
+        rel = os.path.relpath(real,
+                              os.path.realpath(_core_paths.hub_users_dir()))
+        default_dir = os.path.join(_core_paths.hub_users_dir(),
+                                   rel.split(os.sep)[0], "_k8s", "templates")
+    else:
+        default_dir = os.path.join(_core_paths.CONFIGS_DIR, "_k8s",
+                                   "templates")
     out = {}
     for key, fname in zip(K8S_TEMPLATE_KEYS,
                           ("benchmark-pod.yaml.tpl",
@@ -194,6 +213,10 @@ def _template_sources(cluster_doc):
                            "monitor-daemonset.yaml.tpl")):
         raw = k8s.get(key) or os.path.join(default_dir, fname)
         full = raw if os.path.isabs(raw) else os.path.join(ROOT, raw)
+        if user_ns and _core_paths.is_under_configs(full):
+            raise SnapshotError(
+                "workspace 模式禁止读取仓库 configs/ 模板（{}）：{}".format(
+                    key, raw))
         if not os.path.isfile(full):
             raise SnapshotError("k8s 模板不存在（{}）：{}".format(key, raw))
         out[key] = os.path.realpath(full)
@@ -231,6 +254,10 @@ def _extends_sources(paths):
         except _a_identity.ConfigError as exc:
             raise SnapshotError(str(exc))
         for target, ref in targets:
+            if _in_users_root(path) and _core_paths.is_under_configs(target):
+                raise SnapshotError(
+                    "workspace 配置禁止引用仓库 configs/：{}（来自 {}）".format(
+                        ref, _as_ref(path)))
             if not os.path.isfile(target):
                 raise SnapshotError(
                     "extends 基线不存在：{}（来自 {}）；先 `mc-config sync`"
@@ -318,7 +345,7 @@ def build(iid, name, request):
                 continue
             if not isinstance(doc, dict):
                 continue
-            tsrc = _template_sources(doc)
+            tsrc = _template_sources(doc, full)
             if not tsrc:
                 continue
             cluster_rel = _as_ref(full)
@@ -353,7 +380,7 @@ def build(iid, name, request):
             "files": [snap_ref(f) for f in (selector.get("files") or [])],
         }
         # 快照里是否存在用户命名空间：有才设 MC_CONFIGS_USERS_ROOT（运行期
-        # 双根都指向快照，不读活 hub）
+        # 继承根都指向快照，不读活 hub、不读仓库 configs/）
         users_root = None
         users_rel = _as_ref(_core_paths.hub_users_dir())
         if not os.path.isabs(users_rel) \

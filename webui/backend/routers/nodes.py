@@ -14,6 +14,8 @@ import re
 from datetime import datetime, timezone
 from urllib.parse import urlparse
 
+from moonperf.core import paths as core_paths
+
 from ..common import ApiError, jpath, real_under
 from ..paths import CONF_ROOTS, ROOT
 
@@ -58,9 +60,17 @@ def _load_json(path, label):
     return cfg
 
 
+def _default_cfg(name):
+    """未显式传 cluster/global 时的缺省文件：workspace 模式用户家目录，否则 local。"""
+    full = core_paths.default_deploy_config(name)
+    return os.path.relpath(full, ROOT).replace(os.sep, "/")
+
+
 def _context(query):
-    cpath = jpath(query, "cluster", required=False) or DEFAULT_CLUSTER
-    gpath = jpath(query, "global", required=False) or DEFAULT_GLOBAL
+    cpath = jpath(query, "cluster", required=False) or _default_cfg(
+        "cluster.json")
+    gpath = jpath(query, "global", required=False) or _default_cfg(
+        "global.json")
     cluster = _load_json(cpath, "cluster")
     glob = {}
     if os.path.isfile(os.path.join(ROOT, gpath)):

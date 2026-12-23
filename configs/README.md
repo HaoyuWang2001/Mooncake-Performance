@@ -4,6 +4,10 @@
 `.opencode/skills/benchmark-rules/SKILL.md` 的硬规则：配置显式、禁止静默回退、
 通道隔离、日志两态、产物必校验。
 
+> **workspace 模式不读取本目录**：`workspace/.user`（或 `MC_USER`）存在时，运行期
+> 只读取 `workspace/hub/users/<工号>/` 下该用户的配置；本目录仅用于 local 兼容与
+> 示例/模板来源（`mc-config init` 从中拷贝部署三件套、`_configs.json` 链与 k8s 模板）。
+
 ## 目录职责
 
 ```text

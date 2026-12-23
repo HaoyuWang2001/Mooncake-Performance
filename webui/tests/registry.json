@@ -7935,6 +7935,19 @@
    "e2e": []
   },
   {
+   "id": "E-529",
+   "module": "benchmark",
+   "desc": "workspace 配置链与 configs/ 彻底隔离：workspace 模式只读 workspace/hub/users/<工号>/ 用户配置；用户 extends 禁止引用仓库 configs/；k8s 模板缺省目录取用户家目录 _k8s/templates（缺失/显式指向 configs 硬报错）；mc-config init 脚手架把用户级 _configs.json 链与 k8s 模板拷成用户自己的副本；rebuild 实时回退根 workspace 模式只有用户家目录",
+   "req": "",
+   "unit": [
+    "test_user_extends_rejects_repo_configs_reference",
+    "test_k8s_templates_default_user_home_in_workspace",
+    "test_rebuild_live_roots_follow_workspace",
+    "test_init_scaffolds_own_inheritance_chain_and_templates"
+   ],
+   "e2e": []
+  },
+  {
    "id": "E-527",
    "module": "benchmark",
    "desc": "A 层 duration 时长字符串：支持 30s/30sec/10m/10min/1.5h（小数），无单位数字与数字字符串完全兼容；duration 与 warmup.duration 在配置加载唯一入口归一化为秒（整数保持 int）；不支持 ms/复合单位/负数/非法字符串，显式 ConfigError（不静默回退）；继承链合并后归一化、叶子覆盖生效；kvtest basic 实例配置拿到秒数",
@@ -8508,10 +8521,10 @@
   {
    "id": "E-511",
    "module": "benchmark",
-   "desc": "配置 workspace 双根继承与 extends 派生（批次 A）：用户场景必须镜像 <engine>/<scenario>/，继承框架 configs/ 同级链后叠用户命名空间链；extends 支持相对路径/@工号 引用/列表顺序，环检测、限深、基线身份冲突显式拒绝；实例快照继承根仍是唯一根",
+   "desc": "配置 workspace 用户链继承与 extends 派生（批次 A）：用户场景必须镜像 <engine>/<scenario>/，只叠用户命名空间自己的 _configs.json 链（workspace 模式不读取仓库 configs/）；extends 支持相对路径/@工号 引用/列表顺序，禁止引用仓库 configs/，环检测、限深、基线身份冲突显式拒绝；实例快照继承根仍是唯一根",
    "req": "",
    "unit": [
-    "test_user_namespace_inherits_framework_then_user_chain",
+    "test_user_namespace_uses_only_own_chain",
     "test_user_scenario_must_mirror_engine_scenario_layout",
     "test_snapshot_override_disables_user_chain",
     "test_extends_relative_and_user_reference",
@@ -8582,15 +8595,16 @@
   {
    "id": "E-514",
    "module": "webui",
-   "desc": "WebUI 多用户 workspace（批次 B3）：配置清单上架 hub 用户家目录的部署三件套与场景配置；/api/config/chain 走 _workload 双根并展示 extends 后生效配置；实例缺省部署目录切到用户家目录，快照同时冻结框架链/用户链/extends 基线，manifest 记录 users_root，运行期双根环境变量都指向快照；只设框架 override 时用户链禁用且 @ 引用显式报错",
+   "desc": "WebUI 多用户 workspace（批次 B3）：配置清单默认与显式工号视图只上架该用户家目录的部署三件套与场景配置（不混入框架 configs/）；/api/config/chain 只走用户链并展示 extends 后生效配置；实例缺省部署目录与 k8s 模板切到用户家目录，快照只冻结用户链/extends 基线与用户模板，manifest 记录 users_root，运行期双根环境变量都指向快照；只设框架 override 时用户链禁用且 @ 引用显式报错",
    "req": "",
    "unit": [
     "test_deploy_defaults_follow_user_home",
-    "test_snapshot_freezes_both_roots_and_env",
+    "test_snapshot_freezes_user_chain_only",
     "test_instance_run_sets_both_roots",
     "test_config_inventory_lists_user_namespace",
-    "test_chain_preview_merges_framework_and_user",
-    "test_framework_only_override_disables_user_chain"
+    "test_chain_preview_uses_user_chain_only",
+    "test_framework_only_override_disables_user_chain",
+    "test_snapshot_uses_user_home_k8s_templates"
    ],
    "e2e": []
   },

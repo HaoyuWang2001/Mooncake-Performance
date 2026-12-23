@@ -2,10 +2,10 @@
 
 覆盖 E-514：
 - api_configs 在 workspace 模式下把 hub 用户家目录的部署三件套与场景配置上架；
-- /api/config/chain 走 _workload 双根（框架链 + 用户链）并展示 extends 后的生效配置；
-- inst_snapshot 缺省部署目录切到 hub 用户家目录；快照同时冻结框架链与用户链，
+- /api/config/chain 只展示用户链并展示 extends 后的生效配置（不读 configs/）；
+- inst_snapshot 缺省部署目录与 k8s 模板切到 hub 用户家目录；快照只冻结用户链，
   manifest 记录 users_root，运行 env 同时设置 MC_CONFIGS_INHERIT_ROOT /
-  MC_CONFIGS_USERS_ROOT（不读活 hub）；
+  MC_CONFIGS_USERS_ROOT（不读活 hub、不读仓库 configs/）；
 - 只设框架 override 时用户链禁用、@引用显式报错。
 """
 import json
@@ -63,6 +63,13 @@ def ws(monkeypatch, tmp_path):
     _write(os.path.join(home, "python", "basic", "base.json"),
            {"data_size": ["64KB"], "params": [{"num_clients": 1,
                                                "num_threads": 1}]})
+    tpl_src = os.path.join(WEB_ROOT, "configs", "_k8s", "templates")
+    tpl_dst = os.path.join(home, "_k8s", "templates")
+    os.makedirs(tpl_dst, exist_ok=True)
+    for fname in os.listdir(tpl_src):
+        if fname.endswith(".tpl"):
+            shutil.copy2(os.path.join(tpl_src, fname),
+                         os.path.join(tpl_dst, fname))
     idir = tmp_path / "instances"
     idir.mkdir()
     monkeypatch.setattr(inst_snapshot, "INSTANCES_DIR", str(idir))
@@ -83,7 +90,7 @@ def test_deploy_defaults_follow_user_home(ws):
     assert k8s["cluster"] == _ref(home) + "/_k8s/cluster.json"
 
 
-def test_snapshot_freezes_both_roots_and_env(ws, monkeypatch):
+def test_snapshot_freezes_user_chain_only(ws, monkeypatch):
     _base, home = ws
     leaf = os.path.join(home, "python", "basic", "get.json")
     iid = instances.new_id()
@@ -93,10 +100,11 @@ def test_snapshot_freezes_both_roots_and_env(ws, monkeypatch):
     root = os.path.join(str(inst_snapshot.INSTANCES_DIR), iid)
     files = [f["path"] for f in json.load(
         open(os.path.join(root, "snapshot.json"), encoding="utf-8"))["files"]]
-    # 用户链（含场景与 _configs.json）与框架链都被冻结
+    # 只冻结用户链（场景与用户 _configs.json），不得再冻结/读取框架链
     assert _ref(leaf) in files
     assert _ref(os.path.join(home, "python", "basic", "_configs.json")) in files
-    assert "configs/python/basic/_configs.json" in files
+    assert "configs/python/basic/_configs.json" not in files
+    assert "configs/python/_configs.json" not in files
     # 快照 request 全部指向快照内文件
     assert snap["request"]["selector"]["files"][0].startswith(
         snap["dir"] + "/files/" + WS_NAME)
@@ -120,6 +128,8 @@ def test_snapshot_freezes_both_roots_and_env(ws, monkeypatch):
     assert merged["duration"] == 5              # 自身
     assert merged["data_size"] == ["64KB"]      # extends 基线
     assert merged["engine"] == "python"
+    # 框架 configs/ 默认（client_node 等）不再混入
+    assert "client_node" not in merged
 
     # 快照后改活 hub 不影响已冻结实例
     _write(os.path.join(home, "python", "basic", "_configs.json"),
@@ -163,6 +173,8 @@ def test_instance_run_sets_both_roots(ws, monkeypatch):
 def test_config_inventory_lists_user_namespace(ws, monkeypatch):
     _base, home = ws
     out = cr.api_configs(None, {})
+    assert out["view"]["user"] == "u1"
+    assert "python" not in out["categories"]      # 不混入框架 configs/
     assert _ref(os.path.join(home, "_ssh", "cluster.json")) in out["general"]
     key = "users/u1/python"
     assert key in out["categories"]
@@ -172,7 +184,7 @@ def test_config_inventory_lists_user_namespace(ws, monkeypatch):
     assert "get.json" in names
 
 
-def test_chain_preview_merges_framework_and_user(ws, monkeypatch):
+def test_chain_preview_uses_user_chain_only(ws, monkeypatch):
     _base, home = ws
     monkeypatch.setattr(cr, "CONF_ROOTS",
                         [os.path.join(WEB_ROOT, "configs"),
@@ -182,13 +194,15 @@ def test_chain_preview_merges_framework_and_user(ws, monkeypatch):
     assert out["inherits"] is True
     defaults = [lv for lv in out["levels"] if lv["kind"] == "defaults"]
     sources = {lv["path"]: lv["source"] for lv in defaults}
-    assert sources["configs/python/basic/_configs.json"] == "framework"
+    assert all(s == "user" for s in sources.values())
+    assert "configs/python/basic/_configs.json" not in sources
     assert sources[_ref(os.path.join(home, "python", "basic",
                                      "_configs.json"))] == "user"
     effective = json.loads(out["effective"])
     assert effective["protocol"] == "tcp"
     assert effective["duration"] == 5
     assert effective["data_size"] == ["64KB"]
+    assert "client_node" not in effective
 
 
 def test_framework_only_override_disables_user_chain(ws, monkeypatch):
@@ -203,8 +217,32 @@ def test_framework_only_override_disables_user_chain(ws, monkeypatch):
     assert cfg.get("protocol") is None
 
 
+def test_snapshot_uses_user_home_k8s_templates(ws):
+    _base, home = ws
+    _write(os.path.join(home, "_k8s", "cluster.json"),
+           {"k8s": {"namespace": "mc-ws", "image": "img:1"}})
+    _write(os.path.join(home, "python", "basic", "get.json"),
+           {"engine": "python", "scenario": "basic", "duration": 5})
+    leaf = os.path.join(home, "python", "basic", "get.json")
+    iid = instances.new_id()
+    snap = inst_snapshot.build(
+        iid, "ws-tpl", {"selector": {"files": [_ref(leaf)]},
+                        "flags": {"deploy": "k8s"}})
+    root = os.path.join(str(inst_snapshot.INSTANCES_DIR), iid)
+    manifest = json.load(open(os.path.join(root, "snapshot.json"),
+                              encoding="utf-8"))
+    assert len(manifest["templates"]) == 3
+    assert all(t["source"].startswith(_ref(home) + "/_k8s/templates/")
+               for t in manifest["templates"])
+    assert all("configs/" not in t["source"]
+               for t in manifest["templates"])
+
+
 def _write_rank_recall_user_cfgs(home):
-    """用户命名空间的 rank/recall 配置：不钉 engine（靠框架链继承）。"""
+    """用户命名空间的 rank/recall 配置（身份由用户自己的 _configs.json 钉死）。"""
+    _write(os.path.join(home, "kvtest", "_configs.json"), {"engine": "kvtest"})
+    _write(os.path.join(home, "kvtest", "pipeline", "_configs.json"),
+           {"scenario": "pipeline"})
     for wm in ("rank", "recall"):
         _write(os.path.join(home, "kvtest", "pipeline", "smoke", wm + ".json"),
                {"scenario": "pipeline", "work_mode": wm})
@@ -229,8 +267,8 @@ def _user_rank_recall_req(home):
 
 
 def test_partition_configs_accepts_users_root(ws):
-    """partition_configs 带 users_root 时用户命名空间继承生效（框架链供
-    engine 钉死）；调用后 env 还原不残留。"""
+    """partition_configs 带 users_root 时用户命名空间自己的链生效（engine
+    由用户 _configs.json 钉死）；调用后 env 还原不残留。"""
     _base, home = ws
     _write_rank_recall_user_cfgs(home)
     from scripts.run_rank_recall import partition_configs
@@ -246,8 +284,8 @@ def test_partition_configs_accepts_users_root(ws):
 
 def test_rank_recall_instance_run_precheck_uses_snapshot_users_root(ws,
                                                                     monkeypatch):
-    """个人账户配置快照 + rank_recall：运行预检必须同时传框架根与用户根，
-    否则用户配置找不到框架 _configs.json 的 engine 钉死 → engine is required。"""
+    """个人账户配置快照 + rank_recall：运行预检传用户根，用户自己的
+    _configs.json 钉死 engine（不依赖框架链）。"""
     _base, home = ws
     _write_rank_recall_user_cfgs(home)
     req = _user_rank_recall_req(home)

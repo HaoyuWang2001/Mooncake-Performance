@@ -203,6 +203,18 @@ def _find_named_file(basename, roots):
     return None
 
 
+def _live_cfg_roots():
+    """实时配置回退根：workspace 模式仅用户家目录；local 才是仓库 configs/。"""
+    try:
+        user = core_paths.workspace_user()
+    except ValueError:
+        return []
+    if user is not None:
+        home = core_paths.user_config_home(user)
+        return [home] if home and os.path.isdir(home) else []
+    return [CONFIGS_DIR]
+
+
 # ---- _rebuild_load_cfg ----
 def _rebuild_load_cfg(ts_dir, log_dir, name):
     """Effective scenario config for one rebuilt config dir.
@@ -243,14 +255,7 @@ def _rebuild_load_cfg(ts_dir, log_dir, name):
                     name, found, exc))
                 continue
             return cfg, "instance snapshot"
-    live_roots = [CONFIGS_DIR]
-    try:
-        home = core_paths.user_config_home()
-    except ValueError:
-        home = None
-    if home and os.path.isdir(home):
-        live_roots.append(home)
-    for live_root in live_roots:
+    for live_root in _live_cfg_roots():
         for found in collect_config_files(live_root):
             if os.path.basename(found) != want:
                 continue
@@ -318,7 +323,7 @@ def _rebuild_cluster_context(ts_dir, log_dir, args=None):
                 names[key] = os.path.basename(str(meta[key]))
         if names.get("cluster_cfg") and names.get("global_cfg"):
             break
-    roots = _snapshot_cfg_roots(ts_dir) + [CONFIGS_DIR]
+    roots = _snapshot_cfg_roots(ts_dir) + _live_cfg_roots()
     cluster = None
     cluster_path = None
     if names.get("cluster_cfg"):
