@@ -111,8 +111,11 @@ def build_basic_instance_config(cfg, globals_cfg, entry, role,
     total_qps = float(cfg.get("target_qps") or cfg.get("base_qps") or 0)
     per_client_qps = (total_qps / client_count) if total_qps > 0 else 0.0
     batch = max(1, int(cfg.get("batch_size", 1) or 1))
-    role_cfg = ((cfg.get("writer") if role == "writer"
-                 else cfg.get("reader")) or {})
+    threads = entry.get("num_threads")
+    if threads is None:
+        role_cfg = ((cfg.get("writer") if role == "writer"
+                     else cfg.get("reader")) or {})
+        threads = role_cfg.get("num_threads", 1)
     return {
         "mode": "basic",
         "instance_id": entry["iid"],
@@ -126,7 +129,7 @@ def build_basic_instance_config(cfg, globals_cfg, entry, role,
         "key_end": int(key_end),
         "warmup_key_prefix": "mooncake_kvtest_warmup_",
         "data_sizes": [ds_label],
-        "num_threads": max(1, int(role_cfg.get("num_threads", 1) or 1)),
+        "num_threads": max(1, int(threads or 1)),
         "batch_keys_count": batch,
         "put_ratio": float(cfg.get("put_ratio", 0.5) or 0.5),
         "target_qps": per_client_qps,

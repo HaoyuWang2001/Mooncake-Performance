@@ -199,3 +199,43 @@ def test_basic_map_does_not_double_cut_warmup():
     cmd = [c[2] for c in d.calls if c[0] == "exec"][0]
     assert "--warmup-s 0.0" in cmd
     assert "--start-epoch 103.0" in cmd
+
+
+def test_kvtest_partial_groups_basic_by_unit(monkeypatch):
+    """basic 产物按 unit（c{c}_t{t}_{ds}）分组，meta 带 combo 客户端/线程。"""
+    jobs = []
+
+    class Reducer:
+        def run(self, job):
+            jobs.append(job)
+
+    monkeypatch.setattr(map_mod, "_script",
+                        lambda name, filename: Reducer())
+    entry = dict(ENTRY, role="client", unit="c2_t4_8KB",
+                 num_clients=2, num_threads=4,
+                 log_base="/r/logs/w1/client_i0_p9101/"
+                          "kvab.i0_p9101.kvtest_8KB")
+    map_mod._kvtest_partial(_ctx(), PLAN, [entry])
+    job = jobs[0]
+    assert job["out"] == (
+        "/tmp/res/logs/kv/report/c2_t4_8KB/partial.json.gz")
+    assert job["ds"] == "8KB"
+    assert job["meta"]["unit_clients"] == 2
+    assert job["meta"]["unit_threads"] == 4
+
+
+def test_kvtest_map_basic_start_epoch_keyed_by_unit():
+    """basic 多 combo 同 size：/start epoch 按 unit 键记录与查找。"""
+    entry = dict(ENTRY, role="client", unit="c2_t4_8KB",
+                 log_base="/r/logs/w1/client_i0_p9101/"
+                          "kvab.i0_p9101.kvtest_8KB",
+                 out_dir="/r/logs/w1/client_i0_p9101/kvtest_out/"
+                         "kvab.i0_p9101.kvtest_8KB")
+    plan = dict(PLAN, role="writer")
+    d = fixtures.RecordingCDeploy(exec_result="")
+    ctx = _ctx()
+    ctx["_kvtest_start_epochs"] = {"c2_t4_8KB": 200.0, "8KB": 100.0}
+    map_mod._kvtest_map(ctx, d, entry, "/r/scripts", plan,
+                        {"master_type": "http"}, digest_k=24)
+    cmd = [c[2] for c in d.calls if c[0] == "exec"][0]
+    assert "--start-epoch 203.0" in cmd and "--warmup-s 0.0" in cmd

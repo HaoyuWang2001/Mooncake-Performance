@@ -37,8 +37,9 @@ configs/basic/
 | `data_size` | `["128KB","1MB","4MB","8MB"]` | **数组扫掠**：逐 size 循环，每个 size 自动重建 value.bin 并（读族）重预填 |
 | `target_qps` | `null` | 场景总 QPS 限速；null/0 = 极速连发 |
 | `duration` | `0` | 压测时长（秒）；0 = 跑一遍结束（见下文 duration 语义） |
+| `batch_size` | `1` | 批量接口（*_batch）每批键数 |
 | `warmup` | `{key_count:100, data_size:"1MB", num_clients:1, num_threads:1}` | 预热参数（独立前缀 mc_warmup，不计入指标） |
-| `params` | 22 组合（clients 1/2/4/8/16 × threads 1/4/8/16/32） | 运行矩阵（× data_size 笛卡尔积） |
+| `params` | 22 组合（clients 1/2/4/8/16 × threads 1/4/8/16/32） | 运行矩阵（× data_size 笛卡尔积）；两引擎必填 |
 
 > `numa_bind` 不在本层：属全局配置，见 `configs/global.json`（默认 true；
 > 用例/层级仍可显式覆盖）。
@@ -48,7 +49,7 @@ configs/basic/
 | 字段 | 必填 | 语义 |
 | --- | --- | --- |
 | `operation` | 是 | `put` / `put_batch` / `put_from` / `upsert_from` / `get` / `get_batch` / `get_into` / `get_buffer`；mixed 为 `"<写>/<读>"` |
-| `client_node` | 是 | cluster.json 节点名（决定拓扑标注） |
+| `client_node` | 是（ssh） | cluster.json 节点名：ssh 模式负载运行节点；k8s 忽略 |
 | `work_mode` | 是 | 与 operation 一致的标注（put/get/mixed） |
 | `data_size` | 否 | 覆盖根基座扫掠（单 size 写 `["8MB"]`） |
 | `k8s_numa_node` | 否 | K8s basic client 显式绑定的 NUMA 节点，同时绑定 CPU 与内存；未配置则不绑定 |

@@ -8796,6 +8796,28 @@
     "test_kvtest_start_and_stop_parallel_fanout"
    ],
    "e2e": []
+  },
+  {
+   "id": "E-530",
+   "module": "kvtest",
+   "desc": "basic 场景配置面统一（issue #56）：python/kvtest 顶层共享键对齐（scenario/operation/work_mode/protocol/data_size/params/client_node/duration/warmup/key_prefix/key_count/target_qps/batch_size/cpu_shard），引擎专属键归 kvtest 块（binary/binary_local/port_base/local_port_base/verify_*），python 块命名空间保留；params 两引擎必填（num_clients=单节点/容器 client 进程数，num_threads=每进程线程数），writer/reader/client 块与顶层裸 num_clients/num_threads 显式报错，pipeline 拒绝 params；kvtest basic 单角色由 operation 推导：单主机（ssh client_node / k8s 单 client pod）承载 params 矩阵，逐 combo×size window 顺序执行（c 实例×t 线程，port_base+local、local_port_base+local，全局 iid 隔离产物，单元 c{c}_t{t}_{ds}）；ssh basic 钉定 client_node（缺失/未知显式报错），k8s 忽略 client_node；map partial 按 unit 分组并带 unit_clients/unit_threads，start epoch 按 unit 键，CSV 多 combo 逐单元出行；kvtest_basic key_pool_size 移出 basic 基座。",
+   "req": "",
+   "unit": [
+    "test_basic_config_shared_keys_aligned",
+    "test_basic_config_shape_guards",
+    "test_pipeline_rejects_basic_params",
+    "test_basic_ssh_client_node_pins_workers",
+    "test_basic_k8s_ignores_client_node",
+    "test_webui_validate_basic_unified_shape",
+    "test_basic_instances_multi_window_prepare",
+    "test_k8s_single_role_binds_one_client_pod",
+    "test_kvtest_basic_params_matrix_windows",
+    "test_kvtest_partial_groups_basic_by_unit",
+    "test_kvtest_map_basic_start_epoch_keyed_by_unit",
+    "test_write_scenario_csv_kvtest_basic_multiple_combos",
+    "test_build_report_params_basic_kvtest_uses_unit_combo"
+   ],
+   "e2e": []
   }
  ]
 }

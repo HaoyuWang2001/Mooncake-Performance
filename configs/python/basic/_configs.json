@@ -11,6 +11,7 @@
     "8MB"
   ],
   "target_qps": null,
+  "batch_size": 1,
   "duration": 0,
   "warmup": {
     "duration": 5

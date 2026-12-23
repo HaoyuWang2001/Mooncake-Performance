@@ -1,13 +1,36 @@
 {
   "scenario": "basic",
   "protocol": "tcp",
-  "duration": 10,
-  "batch_size": 1,
-  "warmup": {"duration": 2},
   "key_prefix": "mc_bench",
+  "key_count": 1000,
+  "client_node": "store1",
+  "data_size": [
+    "128KB",
+    "1MB",
+    "4MB",
+    "8MB"
+  ],
+  "target_qps": null,
+  "duration": 10,
+  "warmup": {
+    "duration": 2
+  },
+  "params": [
+    {
+      "num_clients": 1,
+      "num_threads": 4
+    }
+  ],
+  "cpu_shard": null,
+  "batch_size": 1,
   "kvtest": {
     "binary": "mooncake_kvtest",
-    "key_pool_size": 128,
-    "verify_level": "size"
+    "binary_local": "",
+    "port_base": 9101,
+    "local_port_base": 12345,
+    "verify_level": "size",
+    "verify_sample_bytes": "4KB",
+    "verify_sample_step_bytes": "1MB",
+    "verify_fail_op": false
   }
 }

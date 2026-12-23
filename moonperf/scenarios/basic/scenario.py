@@ -4,50 +4,92 @@ from moonperf.scenarios import base
 NAME = "basic"
 ROLES = ()
 
+# basic 配置面：共享键在顶层，引擎专属键只允许放 kvtest / python 块。
+_REJECT_BLOCKS = ("writer", "reader", "client")
+_ENGINE_ONLY_TOP_KEYS = (
+    "binary", "binary_local", "port_base", "local_port_base",
+    "verify_level", "verify_sample_bytes", "verify_sample_step_bytes",
+    "verify_fail_op", "key_pool_size",
+)
+
+
+def _validate_shape(cfg):
+    cfg = cfg or {}
+    for blk in _REJECT_BLOCKS:
+        if cfg.get(blk) is not None:
+            raise base.ScenarioError(
+                "basic 不再接受 {!r} 块：角色由顶层 operation 推导，"
+                "运行矩阵写 params（每项 {{num_clients, num_threads}}）；"
+                "引擎专属键放 kvtest / python 块".format(blk))
+    for key in ("num_clients", "num_threads"):
+        if key in cfg:
+            raise base.ScenarioError(
+                "basic 不接受顶层 {!r}：请写进 params 条目 "
+                "({{num_clients, num_threads}})".format(key))
+    for key in _ENGINE_ONLY_TOP_KEYS:
+        if key in cfg:
+            raise base.ScenarioError(
+                "basic 引擎专属键 {!r} 必须放在 kvtest 块中 "
+                "(kvtest.{{}})，顶层只放共享键".format(key))
+
+
+def _parse_params(cfg):
+    raw = (cfg or {}).get("params")
+    if not isinstance(raw, list) or not raw:
+        raise base.ScenarioError(
+            "basic requires params: non-empty array of "
+            "{{num_clients, num_threads}} entries (got {!r})".format(raw))
+    combos = []
+    seen = set()
+    for p in raw:
+        try:
+            c = int(p["num_clients"])
+            t = int(p["num_threads"])
+        except (KeyError, TypeError, ValueError) as exc:
+            raise base.ScenarioError(
+                "params entries require num_clients/num_threads: {}".format(
+                    exc))
+        if c < 1 or t < 1:
+            raise base.ScenarioError(
+                "params entries require positive num_clients/num_threads "
+                "(got {!r})".format(p))
+        if (c, t) in seen:
+            raise base.ScenarioError(
+                "params contains duplicate combo num_clients={} "
+                "num_threads={}".format(c, t))
+        seen.add((c, t))
+        combos.append((c, t))
+    return combos
+
 
 def plan(cfg, node_count=1):
     """Cross product of data_size (outer) x params (inner).
 
     Size is outer so the remote value.bin rebuild happens once per size.
-
-    Instance form (``operation`` declared -> single role, e.g. the kvtest
-    client) has a fixed topology (count_per_node x N nodes, num_threads from
-    the role block): ``params`` is a batch-scan concept and may be omitted.
-    Python batch runs keep requiring an explicit run matrix.
+    ``params`` is required for both engines; each entry is
+    ``{num_clients, num_threads}``.
     """
+    _validate_shape(cfg)
     sizes = base.data_size_list(cfg)
-    role = None
-    if (cfg.get("operation")
-            or (cfg.get("writer") or {}).get("operation")
-            or (cfg.get("reader") or {}).get("operation")):
-        role = single_role(cfg)
-    params = cfg.get("params") or []
-    combos = []
-    for p in params:
-        try:
-            combos.append((int(p["num_clients"]), int(p["num_threads"])))
-        except (KeyError, TypeError, ValueError) as exc:
-            raise base.ScenarioError(
-                "params entries require num_clients/num_threads: {}".format(
-                    exc))
-    if not combos:
-        if role is None:
-            raise base.ScenarioError(
-                "params resolved to an empty run matrix")
-        role_cfg = (cfg.get("writer") if role == "writer"
-                    else cfg.get("reader")) or {}
-        combos = [(int(role_cfg.get("count_per_node", 1) or 1),
-                   int(role_cfg.get("num_threads", 1) or 1))]
-    # 资源拓扑（引擎适配用）：与 pipeline 计划同形。client 块不属于唯一
-    # split 拓扑（kvtest 可能携带），构造时剔除。
-    from moonperf.scenarios.pipeline import scenario as _pipeline
-    cfg_for_base = dict(cfg)
-    cfg_for_base.pop("client", None)
-    resource_plan = _pipeline.plan(cfg_for_base, node_count)
+    role = single_role(cfg)
+    combos = _parse_params(cfg)
+    runs = [(c, t, ds) for ds in sizes for (c, t) in combos]
+    target_qps = float((cfg or {}).get("target_qps") or 0)
+    resource_plan = {
+        "cfg": cfg,
+        "node_count": node_count,
+        "role": role,
+        "sizes": sizes,
+        "combos": combos,
+        "runs": runs,
+        "target_qps": target_qps,
+        "total_qps": target_qps,
+        "per_node_qps": target_qps,
+    }
     return {
         "sizes": sizes,
         "combos": combos,
-        "runs": [(c, t, ds) for ds in sizes for (c, t) in combos],
+        "runs": runs,
         "role": role,
         "cfg": cfg,
         "node_count": node_count,
@@ -73,9 +115,6 @@ READER_OPS = frozenset({
 def single_role(cfg):
     """The one role a basic run exercises, decided by ``operation``."""
     op = (cfg or {}).get("operation")
-    if not op:
-        op = ((cfg or {}).get("writer") or {}).get("operation") or \
-            ((cfg or {}).get("reader") or {}).get("operation")
     if op in WRITER_OPS:
         return "writer"
     if op in READER_OPS:

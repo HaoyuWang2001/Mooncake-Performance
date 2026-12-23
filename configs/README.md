@@ -38,11 +38,29 @@ configs/
   `deploy ∈ {k8s, ssh}`；8 格唯一注册表见 `moonperf/registry.py`。
 - 运行用 `--engine {python,kvtest}` 显式选择；配置也可钉死 `"engine"`，
   两者不一致直接报错，缺失则拒绝运行（无默认引擎）。
-- 引擎专属键放在 `engines.<engine>` 覆盖块；加载时只合并选中的引擎块，
-  其它块不生效（通道隔离）。`configs/kvtest/` 已溶解为
-  `configs/pipeline/kvtest/`（pipeline 负载 + `engines.kvtest`）。
-- 公共键（`scenario` / `protocol` / `duration` / `writer` / `reader` /
-  `client` 等）两引擎语义一致；`scenario` 只剩 basic / pipeline。
+- 引擎专属键放在 `kvtest: {}` / `python: {}` 块（python 当前无专属键，命名空间
+  保留）；顶层只放共享键。
+- 公共键（`scenario` / `protocol` / `duration` / `params` 等，见下节）两引擎语义
+  一致；`scenario` 只剩 basic / pipeline。
+
+## basic 场景配置面（python / kvtest 对齐）
+
+共享键（顶层）：`scenario`、`operation`、`work_mode`、`protocol`、`data_size`、
+`params`、`client_node`、`duration`、`warmup`、`key_prefix`、`key_count`、
+`target_qps`、`batch_size`、`cpu_shard`。
+
+- `params` 必填（两引擎同规则）：数组 `[{num_clients, num_threads}]`；
+  `num_clients` = 单节点/容器内 client 进程数，`num_threads` = 每 client 进程
+  线程数；运行矩阵 = `data_size × params` 顺序执行。
+- `client_node` 仅 ssh 模式生效：basic 负载钉在该 cluster 节点（缺失或非集群
+  节点显式报错）；k8s 忽略（单 client pod，容器内多实例）。
+- basic 不再接受 `writer` / `reader` / `client` 块与顶层裸 `num_clients` /
+  `num_threads`（显式报错；角色由顶层 `operation` 推导）。pipeline 不接受
+  `params`。
+- 引擎专属键只放块内：`kvtest: {binary, binary_local, port_base,
+  local_port_base, verify_level, verify_sample_bytes,
+  verify_sample_step_bytes, verify_fail_op}`（`key_pool_size` 仅 pipeline）;
+  `python: {}` 预留。
 
 ## 通道隔离（硬约束）
 

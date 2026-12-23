@@ -185,3 +185,26 @@ def test_k8s_pod_ready_lines_fold_to_one_console_summary(monkeypatch, tmp_path,
         with u._LOG_LOCK:
             u._AGG.clear()
         u.close_detail_log()
+
+
+def test_k8s_single_role_binds_one_client_pod():
+    """basic 单角色（kvtest/python）：单 client pod 承载全部实例。"""
+    from moonperf.deployments.k8s import deployment as k8s_dep
+    label = fixtures.k8s_lifecycle_module.k8s_run_label("T", "put")
+    cluster = _k8s_cluster(**{"pod-a": {
+        "kind": "k8s-pod", "_pod": "pod-a",
+        "_run_label": label, "ip": "10.0.0.1"}})
+    procs = [
+        {"kind": "managed", "role": "writer", "iid": 0, "slot": 0,
+         "port": 9101},
+        {"kind": "managed", "role": "writer", "iid": 1, "slot": 0,
+         "port": 9102},
+    ]
+    plan = {"process_mode": "single", "processes": procs,
+            "instances": [{"iid": 0, "slot": 0}, {"iid": 1, "slot": 0}]}
+    specs = k8s_dep._derive_worker_specs(plan)
+    assert specs == [{"kind": "pod"}]
+    k8s_dep._bind_worker_pods(cluster, plan, "T", "put", specs, False)
+    assert plan["workers"] == ["pod-a"]
+    assert [p["node"] for p in procs] == ["pod-a", "pod-a"]
+    assert all(i["node"] == "pod-a" for i in plan["instances"])

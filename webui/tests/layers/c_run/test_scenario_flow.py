@@ -13,9 +13,9 @@ BASIC_CFG = {
     "data_size": ["1MB"],
     "params": [{"num_clients": 1, "num_threads": 2}],
     "operation": "put",
-    "writer": {"count_per_node": 1, "port_base": 9101},
-    "reader": {"count_per_node": 1, "port_base": 9201, "num_threads": 1},
+    "client_node": "n1",
     "duration": 1,
+    "kvtest": {"port_base": 9101, "local_port_base": 12345},
 }
 
 PIPE_CFG = {
@@ -133,25 +133,31 @@ def test_window_hooks_fire():
 
 
 def test_basic_plan_params_relaxation():
-    """实例形态（operation 声明）params 可缺省；批处理形态仍强制显式。"""
+    """basic 配置面统一：params 必填（两引擎同规则），操作定角色。"""
     from moonperf.scenarios.basic import scenario as basic
     p = basic.plan({"operation": "get_buffer", "data_size": ["8KB"],
-                    "reader": {"count_per_node": 2, "num_threads": 4,
-                               "port_base": 9201}})
+                    "params": [{"num_clients": 2, "num_threads": 4}]})
     assert p["combos"] == [(2, 4)] and p["role"] == "reader"
-    with pytest.raises(Exception, match="empty run matrix"):
-        basic.plan({"data_size": ["8KB"]})
-    p = basic.plan({"data_size": ["1MB"],
-                    "params": [{"num_clients": 2, "num_threads": 3}]})
-    assert p["combos"] == [(2, 3)] and p["role"] is None
+    with pytest.raises(Exception, match="requires params"):
+        basic.plan({"operation": "put", "data_size": ["8KB"]})
+    with pytest.raises(Exception, match="writer"):
+        basic.plan({
+            "operation": "put", "data_size": ["8KB"],
+            "params": [{"num_clients": 2, "num_threads": 3}],
+            "writer": {"count_per_node": 1, "port_base": 9101}})
+    with pytest.raises(Exception, match="params"):
+        basic.plan({
+            "operation": "put", "data_size": ["8KB"],
+            "params": [{"num_clients": 2, "num_threads": 3}],
+            "num_clients": 1})
 
 
 def test_golden_kvtest_basic_reader_prefills_before_start():
     """basic reader：/start 前先跑一次性 prefill（get 族数据由编排器准备）。"""
     cfg = dict(BASIC_CFG, operation="get_buffer", duration=0.2,
                warmup={"duration": 0},
-               reader={"count_per_node": 1, "port_base": 9201,
-                       "num_threads": 1, "operation": "get_buffer"})
+               params=[{"num_clients": 1, "num_threads": 1}],
+               kvtest={"port_base": 9201, "local_port_base": 12345})
     workload = {"engine": "kvtest", "scenario": "basic", "deploy": "ssh",
                 "workload": {"name": "w1", "path": "", "cfg": cfg}}
     runner = surface.runner_for(workload)
@@ -270,3 +276,25 @@ def test_runner_plan_stage_requires_positive_duration():
     assert ei.value.stage == "plan"
     assert "duration > 0" in str(ei.value.cause)
     assert "create_workers" not in rec.events
+
+
+def test_kvtest_basic_params_matrix_windows():
+    """basic params 矩阵：逐 combo×size window 顺序执行（c 实例×t 线程）。"""
+    cfg = dict(BASIC_CFG, operation="put", work_mode="put",
+               data_size=["8KB"], duration=0.01,
+               warmup={"duration": 0},
+               params=[{"num_clients": 2, "num_threads": 1},
+                       {"num_clients": 1, "num_threads": 2}])
+    rec, outcome, ctx = _run("kvtest", "basic", "ssh", cfg)
+    nohup = [c for c in _cmds(rec) if "nohup" in c]
+    assert len(nohup) == 3                       # window1: 2 instances + window2: 1
+    assert sum("benchmark_c2_t1_8KB" in c for c in nohup) == 2
+    assert sum("benchmark_c1_t2_8KB" in c for c in nohup) == 1
+    assert any("p9101" in c for c in nohup)
+    assert any("p9102" in c for c in nohup)
+    paths = _http_paths(rec)
+    assert paths.count("/health") == 3
+    assert paths.count("/start") == 3
+    assert paths.count("/stop") == 3
+    epochs = ctx.get("_kvtest_start_epochs") or {}
+    assert "c2_t1_8KB" in epochs and "c1_t2_8KB" in epochs

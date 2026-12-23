@@ -59,12 +59,13 @@ def pipeline_plan(cfg, node_count=1):
 
 
 def kvtest_plan(cfg, node_count=1):
+    if cfg.get("scenario") == "basic":
+        sp = scenario_base.plan("basic", cfg, node_count)
+        return kvtest_engine_plan.single_role_plan(
+            cfg, sp.get("base") or sp, sp.get("role"))
     base_cfg = dict(cfg)
     base_cfg.pop("client", None)
     plan = pipeline_plan(base_cfg, node_count)
-    if cfg.get("scenario") == "basic":
-        role = scenario_base.get("basic").single_role(cfg)
-        return kvtest_engine_plan.single_role_plan(cfg, plan, role)
     return kvtest_engine_plan.adapt_plan(cfg, plan, node_count)
 
 
@@ -295,9 +296,8 @@ def _build_report_params(cfg, meta, nodes=0):
     # 单元报表（一个 size×combo）：只显示本单元的 size / 并发参数
     if meta.get("unit_size"):
         _override_param(out, "数据大小", meta["unit_size"])
-    if sc != "pipeline" and eng != "kvtest":
-        # pipeline/kvtest 的 c/t 来自文件名（每客户端进程 c1_t1），不代表并发
-        # 规模；客户端数/写读规模在报表单元行由 client.count_per_node×N 推导
+    if sc != "pipeline":
+        # basic 单元 = combo×size：客户端数/线程数取单元 meta（两引擎同口径）
         _override_param(out, "客户端数", meta.get("unit_clients"))
         _override_param(out, "线程数", meta.get("unit_threads"))
     if cfg.get("duration"):
@@ -1327,7 +1327,8 @@ def write_scenario_csv(local_log_dir, cfg, ts, cfg_path, cluster=None,
                 log("[WARN] kvtest reduced {}: {}".format(
                     os.path.relpath(_red, ROOT), exc))
 
-        def base_row(role, instance, nodename, ds):
+        def base_row(role, instance, nodename, ds, combo_c=None,
+                     combo_t=None):
             if role == "client":
                 op = (cfg.get("operation")
                       or ((cfg.get("reader") or {}).get("operation"))
@@ -1353,6 +1354,18 @@ def write_scenario_csv(local_log_dir, cfg, ts, cfg_path, cluster=None,
             else:
                 effective_pool = ((cfg.get("_key_space") or {}).get(str(ds))
                                   or cfg.get("key_count", ""))
+            if role == "client" and combo_t is not None:
+                row_threads = int(combo_t)
+            else:
+                row_threads = (
+                    ((plan.get("writer_threads") or
+                      (cfg.get("writer", {}) or {}).get("num_threads", 1))
+                     if plan.get("role") == "writer"
+                     else plan.get("reader_threads") or 1)
+                    if role == "client" else
+                    ((plan.get("writer_threads") or
+                      (cfg.get("writer", {}) or {}).get("num_threads", 1))
+                     if role == "writer" else plan["reader_threads"]))
             row = {
                 "config_name": name,
                 "scenario": cfg["scenario"],
@@ -1363,15 +1376,7 @@ def write_scenario_csv(local_log_dir, cfg, ts, cfg_path, cluster=None,
                 "instance": instance,
                 "topology": topo_of(nodename) if nodename else "",
                 "protocol": cfg["protocol"],
-                "num_threads": (
-                    ((plan.get("writer_threads") or
-                      (cfg.get("writer", {}) or {}).get("num_threads", 1))
-                     if plan.get("role") == "writer"
-                     else plan.get("reader_threads") or 1)
-                    if role == "client" else
-                    ((plan.get("writer_threads") or
-                      (cfg.get("writer", {}) or {}).get("num_threads", 1))
-                     if role == "writer" else plan["reader_threads"])),
+                "num_threads": row_threads,
                 "notify_threads": plan["notify_threads"] if role == "writer" else "",
                 "data_size": ds,
                 # effective pool: auto value recorded at run time, else the
@@ -1494,13 +1499,40 @@ def write_scenario_csv(local_log_dir, cfg, ts, cfg_path, cluster=None,
                 row[k] = round(row[k], 2)
             return row
 
-        for ds in data_size_list(cfg):
-            red = reduced.get(ds)
-            if red is None:
-                raise RuntimeError(
-                    "scenario CSV: no report/{}/reduced.json under {} (the "
-                    "two-stage reduce did not finalize)".format(
-                        ds, local_log_dir))
+        unit_specs = []
+        if is_kvtest and not is_pipeline:
+            try:
+                runs = build_runs(cfg)
+            except Exception:                   # noqa: BLE001 - legacy cfg
+                runs = None
+            if runs is not None:
+                for c, t, ds in runs:
+                    unit = "c{}_t{}_{}".format(c, t, ds)
+                    red = reduced.get(unit)
+                    if red is None and ds in reduced:
+                        unit = ds
+                        red = reduced.get(ds)
+                    if red is None:
+                        raise RuntimeError(
+                            "scenario CSV: no report/{}/reduced.json under "
+                            "{} (the two-stage reduce did not finalize)"
+                            .format(unit, local_log_dir))
+                    unit_specs.append((unit, c, t, ds, red))
+            else:
+                for unit, red in sorted(reduced.items()):
+                    ds = next(iter((red.get("sizes") or {})), unit)
+                    unit_specs.append((unit, None, None, ds, red))
+        else:
+            for ds in data_size_list(cfg):
+                red = reduced.get(ds)
+                if red is None:
+                    raise RuntimeError(
+                        "scenario CSV: no report/{}/reduced.json under {} "
+                        "(the two-stage reduce did not finalize)".format(
+                            ds, local_log_dir))
+                unit_specs.append((ds, None, None, ds, red))
+
+        for unit_name, combo_c, combo_t, ds, red in unit_specs:
             blk = (red.get("sizes") or {}).get(ds) or {}
             summ = blk.get("role_summaries") or {}
             wanted = (("writer", "reader") if is_pipeline
@@ -1517,7 +1549,8 @@ def write_scenario_csv(local_log_dir, cfg, ts, cfg_path, cluster=None,
                 role = str(it.get("role"))
                 iid = _iid_of(it)
                 row = base_row(role, "i{}".format(iid),
-                               str(it.get("node") or ""), ds)
+                               str(it.get("node") or ""), ds,
+                               combo_c=combo_c, combo_t=combo_t)
                 fill_metrics(row, it)
                 if role == "client":
                     if plan.get("role") == "reader":

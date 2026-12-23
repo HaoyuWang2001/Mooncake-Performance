@@ -60,17 +60,23 @@ def test_files_lists():
 
 
 def test_basic_plan_carries_engine_inputs():
-    cfg = {"data_size": ["8MB"],
-           "params": [{"num_clients": 1, "num_threads": 1}],
-           "operation": "put",
-           "writer": {"count_per_node": 2, "port_base": 9101},
-           "reader": {"count_per_node": 1, "port_base": 9201}}
+    cfg = {"data_size": ["8MB", "1MB"],
+           "params": [{"num_clients": 2, "num_threads": 3},
+                      {"num_clients": 1, "num_threads": 1}],
+           "operation": "put", "target_qps": 40}
     out = fixtures.basic_scenario_module.plan(cfg)
     assert out["role"] == "writer"
     assert out["cfg"] is cfg
     assert out["node_count"] == 1
-    assert len(out["base"]["writers"]) == 2      # 资源拓扑随计划下发
-    assert len(out["base"]["readers"]) == 1
+    assert out["sizes"] == ["8MB", "1MB"]
+    assert out["combos"] == [(2, 3), (1, 1)]
+    assert out["runs"] == [
+        (2, 3, "8MB"), (1, 1, "8MB"),
+        (2, 3, "1MB"), (1, 1, "1MB")]
+    base = out["base"]
+    assert base["role"] == "writer" and base["sizes"] == ["8MB", "1MB"]
+    assert base["combos"] == [(2, 3), (1, 1)]
+    assert base["total_qps"] == 40 and base["node_count"] == 1
 
 
 def test_pipeline_plan_carries_cfg():

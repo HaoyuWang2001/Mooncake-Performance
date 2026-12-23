@@ -21,6 +21,7 @@ from moonperf.scenarios import base as sb
 
 def _basic_cfg(**over):
     cfg = {"scenario": "basic", "engine": "python",
+           "operation": "put",
            "data_size": ["128KB", "8MB"],
            "params": [{"num_clients": 4, "num_threads": 8},
                       {"num_clients": 2, "num_threads": 4}]}

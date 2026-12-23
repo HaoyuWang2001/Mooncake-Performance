@@ -200,7 +200,11 @@ def _kvtest_map(ctx, deploy, entry, scripts, plan, globals_cfg,
     csv_file = log_base + ".csvstats.json"
     source_name = "{}.{}.samples.csv".format(
         os.path.basename(log_base), role)
-    start = (ctx.get("_kvtest_start_epochs") or {}).get(str(size)) or 0
+    epochs = ctx.get("_kvtest_start_epochs") or {}
+    epoch_key = str(entry.get("unit") or size or "")
+    start = epochs.get(epoch_key)
+    if not start:
+        start = epochs.get(str(size)) or 0
     warmup = float(((plan.get("cfg") or {}).get("warmup") or {})
                    .get("duration", 0) or 0)
     if plan.get("role"):
@@ -291,21 +295,27 @@ def _kvtest_trace(ctx, deploy, entry, scripts, py, warmup):
 
 
 def _kvtest_partial(ctx, plan, entries):
-    """本地 partial reduce：stats/csvstats(/trace) -> report/<ds>/partial.json.gz。"""
+    """本地 partial reduce：stats/csvstats(/trace) -> report/<unit>/partial.json.gz。
+
+    basic 单元名 = combo 标识 ``c{c}_t{t}_{ds}``（对齐 python basic 的单元
+    路径）；pipeline 单元名仍为 data size。
+    """
     rows = [e for e in (entries or []) if e.get("kind") == "kvtest"]
     if not rows or ctx.get("dry_run"):
         return
     t0 = time.time()
     cfg = plan.get("cfg") or {}
     local = os.path.join(ctx["ts_dir"], "logs", plan.get("name") or "")
-    by_size = {}
+    groups = {}
     for entry in rows:
-        by_size.setdefault(str(entry.get("size") or ""), []).append(entry)
+        size = str(entry.get("size") or "")
+        unit = str(entry.get("unit") or size)
+        groups.setdefault((unit, size), []).append(entry)
     reducer = _script("partial_reduce", "kvtest_partial_reduce.py")
     flags = ctx.get("flags") or {}
     reduced = 0
-    for size, group in by_size.items():
-        red_dir = os.path.join(local, "report", size)
+    for (unit, size), group in groups.items():
+        red_dir = os.path.join(local, "report", unit)
         os.makedirs(red_dir, exist_ok=True)
         instances = []
         for entry in group:
@@ -339,6 +349,14 @@ def _kvtest_partial(ctx, plan, entries):
             "warmup_s": float((cfg.get("warmup") or {})
                               .get("duration", 0) or 0),
         }
+        nc = next((e.get("num_clients") for e in group
+                   if e.get("num_clients") is not None), None)
+        nt = next((e.get("num_threads") for e in group
+                   if e.get("num_threads") is not None), None)
+        if nc is not None:
+            meta["unit_clients"] = int(nc)
+        if nt is not None:
+            meta["unit_threads"] = int(nt)
         job = {"dir": local, "out": os.path.join(red_dir, "partial.json.gz"),
                "ds": size, "meta": meta, "instances": instances}
         try:
@@ -346,6 +364,6 @@ def _kvtest_partial(ctx, plan, entries):
             reduced += 1
         except Exception as exc:                   # noqa: BLE001
             log("[WARN] [map] kvtest partial reduce failed ({}): {}".format(
-                size, exc))
+                unit, exc))
     log("[map] partial reduce 完成: {} 组 ({:.1f}s)".format(
         reduced, time.time() - t0))
