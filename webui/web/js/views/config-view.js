@@ -245,9 +245,12 @@ const ConfigView = {
       (generalItems.value || [])
         .filter(it => it.owner === (generalScope.value === "k8s" ? "_k8s" : "_ssh"))
         .map(it => it.path));
-    const newCfgDir = Vue.computed(() =>
-      generalDirs.value[generalScope.value] ||
-      ("configs/" + (generalScope.value === "k8s" ? "_k8s" : "_ssh") + "/"));
+    // 后端 general_dirs 的键是 _ssh/_k8s；UI radio 值是 ssh/k8s（不能直接互查）。
+    // local 视图落 configs/_ssh|_k8s/，工号视图落 workspace/hub/users/<工号>/_ssh|_k8s/。
+    const newCfgDir = Vue.computed(() => {
+      const key = generalScope.value === "k8s" ? "_k8s" : "_ssh";
+      return generalDirs.value[key] || ("configs/" + key + "/");
+    });
 
     // 新建配置：模板随部署分层；候选 = 同组模板 + 该组现有配置
     const newCfgName = Vue.ref("");
