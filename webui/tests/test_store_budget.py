@@ -7,6 +7,88 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspa
 import benchmark as bm
 
 
+def test_vsegment_usage_prefers_active_tier_and_current_names():
+    # PR #11: tier gauge 0 means vsegment carries memory; legacy memory-tier
+    # series are omitted by the master, so vsegment gauges must drive all
+    # decisions even when legacy-looking series are absent.
+    assert bm._store_metric_usage({
+        "master_memory_tier_in_use": [0],
+        "mooncake_vsegment_total_capacity_bytes": [1000],
+        "mooncake_vsegment_allocated_bytes": [400],
+    }) == (1000, 400)
+    # tier 1 = traditional memory tier; vsegment leftovers are ignored.
+    assert bm._store_metric_usage({
+        "master_memory_tier_in_use": [1],
+        "mooncake_vsegment_total_capacity_bytes": [1000],
+        "mooncake_vsegment_allocated_bytes": [400],
+        "master_total_capacity_bytes": [9000],
+        "segment_allocated_bytes": [200],
+    }) == (9000, 200)
+
+
+def test_vsegment_usage_legacy_names_and_pre_pr11_fallback():
+    # Retired vsegment names: allocated derived from total - logical_free.
+    assert bm._store_metric_usage({
+        "mooncake_vsegment_logical_capacity_bytes": [1000],
+        "mooncake_vsegment_logical_free_bytes": [600],
+        "master_allocated_bytes": [0],
+    }) == (1000, 400)
+    # Pre-PR#11 master: no tier gauge. Positive vsegment capacity overrides
+    # the always-zero legacy memory gauges.
+    assert bm._store_metric_usage({
+        "master_total_capacity_bytes": [9000],
+        "segment_allocated_bytes": [0],
+        "mooncake_vsegment_total_capacity_bytes": [1000],
+        "mooncake_vsegment_allocated_bytes": [500],
+    }) == (1000, 500)
+    # Pre-PR#11 master with vsegment inactive (zero) -> legacy gauges win.
+    assert bm._store_metric_usage({
+        "mooncake_vsegment_total_capacity_bytes": [0],
+        "mooncake_vsegment_allocated_bytes": [0],
+        "master_total_capacity_bytes": [1000],
+        "segment_allocated_bytes": [200],
+    }) == (1000, 200)
+
+
+def test_vsegment_usage_missing_allocated_is_unknown_not_clean(monkeypatch):
+    monkeypatch.setattr(bm, "state_remove_cfg", lambda name: None)
+    # tier 0 + total present but allocated gauge missing: usage unknown, so
+    # the snapshot must be None and the pre-check must NOT skip cleanup.
+    monkeypatch.setattr(
+        bm, "_http_get_text",
+        lambda *a, **k: "master_memory_tier_in_use 0\n"
+                        "mooncake_vsegment_total_capacity_bytes 1000000\n")
+    g = {"master_metrics_url": "http://m:1/metrics"}
+    assert bm._store_usage_snapshot(None, g) is None
+    assert not bm._remove_keys_precheck(None, g, "cfg", "test")
+
+    # tier 0 with no vsegment gauges at all is likewise unknown.
+    monkeypatch.setattr(bm, "_http_get_text",
+                        lambda *a, **k: "master_memory_tier_in_use 0\n")
+    assert bm._store_usage_snapshot(None, g) is None
+    assert not bm._remove_keys_precheck(None, g, "cfg", "test")
+
+
+def test_vsegment_usage_drives_cleanup_and_capacity_probe(monkeypatch):
+    monkeypatch.setattr(bm, "state_remove_cfg", lambda name: None)
+    gauges = ["master_total_capacity_bytes 9000000",
+              "segment_allocated_bytes 0",
+              "master_memory_tier_in_use 0",
+              "mooncake_vsegment_total_capacity_bytes 1000000",
+              "mooncake_vsegment_allocated_bytes 500000"]
+    monkeypatch.setattr(bm, "_http_get_text",
+                        lambda *a, **k: "\n".join(gauges))
+    g = {"master_metrics_url": "http://m:1/metrics"}
+    assert bm.discover_store_capacity(None, g) == 1000000
+    assert g["_store_free_auto"] == 500000
+    assert not bm._remove_keys_precheck(None, g, "cfg", "test")
+    gauges[-1] = "mooncake_vsegment_allocated_bytes 0"
+    snap = bm._store_usage_snapshot(None, g)
+    assert snap["allocated"] == 0 and snap["total"] == 1000000
+    assert bm._store_snapshot_is_clean(snap)
+    assert bm._remove_keys_precheck(None, g, "cfg", "test")
+
+
 def test_store_total_bytes_parsing():
     assert bm._store_total_bytes({}) is None
     assert bm._store_total_bytes({"store_total_size": ""}) is None

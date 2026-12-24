@@ -364,8 +364,10 @@ D 只处理本地已有产物。
     （默认 `/var/lib/mooncake-bench`）；namespace 删除后日志仍在节点盘上，CLEAN-UP 不自动删。
   - store 容量探测（`execution/capacity.py` + `remove_keys` 指标原语）：k8s 经 controller
     把 svc DNS 翻 ClusterIP 直连，失败用 `kubectl get endpoints` 定位后端 pod 后
-    `kubectl exec` 内网 curl；ssh 编排机直连、失败回退首节点 curl。label 多序列按 SUM 聚合、
-    `master_total_capacity_bytes` 优先。
+    `kubectl exec` 内网 curl；ssh 编排机直连、失败回退首节点 curl。label 多序列按 SUM 聚合；
+    指标解析统一走 `_store_metric_usage()`（按 `master_memory_tier_in_use` 选择
+    legacy / vsegment 指标族；vsegment 用 `mooncake_vsegment_total_capacity_bytes` +
+    `allocated_bytes`，缺失 allocated 视为未知、绝不读作干净）。
   - 失败处理：容器没起来（镜像/调度）打印一行 `[FAIL] scenario … failed at stage 'deploy …'`
     + pod 列表 + 可复制命令，跳过 fail-cleanup；执行阶段失败打印阶段与每 pod 原始日志目录。
     任何失败保留 pod/Deployment/namespace 并进入 hold，等 STOP / `--clean-up` 收场。

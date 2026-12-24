@@ -4885,7 +4885,11 @@
    "desc": "验证 store 用量快照按段解析",
    "req": "",
    "unit": [
-    "test_store_usage_snapshot_parses_per_segment"
+    "test_store_usage_snapshot_parses_per_segment",
+    "test_vsegment_usage_prefers_active_tier_and_current_names",
+    "test_vsegment_usage_legacy_names_and_pre_pr11_fallback",
+    "test_vsegment_usage_missing_allocated_is_unknown_not_clean",
+    "test_vsegment_usage_drives_cleanup_and_capacity_probe"
    ],
    "e2e": []
   },
@@ -8193,7 +8197,9 @@
     "test_wipe_rendezvous_tree_calls_delete",
     "test_wipe_rendezvous_tree_swallows_errors",
     "test_store_capacity_min_rule",
-    "test_store_capacity_single_sources"
+    "test_store_capacity_single_sources",
+    "test_store_metric_usage_shared_vsegment_tier",
+    "test_capacity_probe_vsegment_tier"
    ],
    "e2e": []
   },

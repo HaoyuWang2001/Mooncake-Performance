@@ -14,14 +14,7 @@ from utils import log, log_detail, parse_size_bytes
 
 from moonperf.execution import remove_keys as _probe
 
-_STORE_METRICS = (
-    "segment_total_capacity_bytes",
-    "segment_allocated_bytes",
-    "master_total_capacity_bytes",
-    "master_allocated_bytes",
-    "mooncake_vsegment_logical_capacity_bytes",
-    "mooncake_vsegment_logical_free_bytes",
-)
+_STORE_METRICS = _probe._STORE_METRICS
 
 
 def discover_store_capacity(cluster, globals_cfg):
@@ -55,20 +48,12 @@ def discover_store_capacity(cluster, globals_cfg):
             k, " ({} series summed)".format(n_series) if n_series > 1 else "",
             _probe._fmt_gib(t)))
     log_detail("store metrics ({}): {}".format(source, ", ".join(printed)))
-    total = _probe._metric_total(vals, "master_total_capacity_bytes")
-    if total is None:
-        total = _probe._metric_total(vals, "segment_total_capacity_bytes")
-    if not total:
-        total = _probe._metric_total(
-            vals, "mooncake_vsegment_logical_capacity_bytes")
+    total, allocated = _probe._store_metric_usage(vals)
     if not total:
         log("[WARN] store capacity probe: total capacity gauge missing in "
             "{}; set store_total_size manually".format(source))
         return None
     globals_cfg["_store_total_auto"] = int(total)
-    allocated = _probe._metric_total(vals, "segment_allocated_bytes")
-    if allocated is None:
-        allocated = _probe._metric_total(vals, "master_allocated_bytes")
     free = (total - allocated) if allocated is not None else None
     globals_cfg["_store_free_auto"] = int(free) if free is not None else None
     log_detail("store capacity (probed): total={}{}".format(

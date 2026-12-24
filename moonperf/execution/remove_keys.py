@@ -22,6 +22,17 @@ _REMOVE_SVC_PORT = 9401
 _REMOVE_RELEASE_POLL_S = 2.0
 _REMOVE_RELEASE_LOG_EVERY_S = 10.0
 
+_STORE_METRICS = (
+    "segment_total_capacity_bytes",
+    "segment_allocated_bytes",
+    "master_total_capacity_bytes",
+    "master_allocated_bytes",
+    "mooncake_vsegment_total_capacity_bytes",
+    "mooncake_vsegment_allocated_bytes",
+    "mooncake_vsegment_logical_capacity_bytes",
+    "mooncake_vsegment_logical_free_bytes",
+)
+
 
 def run(port, ctx, workload, scope, target):
     """执行一次清库阶段；返回是否真的执行（预检跳过 → False）。
@@ -246,26 +257,59 @@ def _verify_store_clean(cluster, globals_cfg, cfg_name, when):
 
 # ---- store 指标（探针链与 legacy 等价；DNS 收敛为 socket，失败落 exec 兜底）----
 
+def _store_metric_usage(vals):
+    """Select matching capacity/usage gauges for the active memory tier.
+
+    Returns (total, allocated); either may be None when its gauge is absent.
+    ``allocated is None`` must never be interpreted as an empty store.
+
+    - ``master_memory_tier_in_use`` (PR #11): 0 = vsegment carries memory
+      (legacy memory-tier series are omitted); 1 = traditional memory tier.
+    - Older masters without the tier gauge: prefer vsegment when it reports
+      capacity, otherwise fall back to the legacy memory gauges.
+    - vsegment current gauges: total_capacity_bytes + allocated_bytes;
+      retired names logical_capacity_bytes / logical_free_bytes remain as a
+      compatibility fallback (allocated = total - logical_free).
+    """
+    tier = _metric_total(vals, "master_memory_tier_in_use")
+    vseg_total = _metric_total(vals, "mooncake_vsegment_total_capacity_bytes")
+    if vseg_total is None:
+        vseg_total = _metric_total(
+            vals, "mooncake_vsegment_logical_capacity_bytes")
+    vseg_alloc = _metric_total(vals, "mooncake_vsegment_allocated_bytes")
+    if vseg_alloc is None:
+        vseg_free = _metric_total(vals, "mooncake_vsegment_logical_free_bytes")
+        if vseg_free is not None and vseg_total is not None:
+            vseg_alloc = vseg_total - vseg_free
+
+    def _legacy():
+        total = _metric_total(vals, "master_total_capacity_bytes")
+        if not total:
+            total = _metric_total(vals, "segment_total_capacity_bytes")
+        allocated = _metric_total(vals, "segment_allocated_bytes")
+        if allocated is None:
+            allocated = _metric_total(vals, "master_allocated_bytes")
+        return total, allocated
+
+    if tier is not None:
+        if tier == 0:
+            return vseg_total, vseg_alloc
+        return _legacy()
+    if vseg_total is not None and vseg_total > 0:
+        return vseg_total, vseg_alloc
+    return _legacy()
+
+
 def _store_usage_snapshot(cluster, globals_cfg):
     text, source = _fetch_master_metrics_text(cluster, globals_cfg)
     if text is None:
         return None
     vals = _parse_prometheus_metrics(text)
-    total = _metric_total(vals, "master_total_capacity_bytes")
-    if not total:
-        total = _metric_total(vals, "segment_total_capacity_bytes")
-    if not total:
-        total = _metric_total(vals, "moonvsegment_logical_capacity_bytes")
-        if not total:
-            total = _metric_total(
-                vals, "mooncake_vsegment_logical_capacity_bytes")
-    allocated = _metric_total(vals, "segment_allocated_bytes")
+    total, allocated = _store_metric_usage(vals)
+    # Unknown usage must not be interpreted as an empty store.
     if allocated is None:
-        allocated = _metric_total(vals, "master_allocated_bytes")
-    if total is None and allocated is None:
         return None
     total = total or 0.0
-    allocated = allocated or 0.0
     return {
         "allocated": allocated,
         "total": total,

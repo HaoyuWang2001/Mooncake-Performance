@@ -96,3 +96,34 @@ def test_store_capacity_single_sources():
         {"_store_total_auto": 500}) == (None, 500, 500, "probed")
     assert fixtures.capacity_module.store_capacity_resolution(
         {}) == (None, None, None, "none")
+
+
+def test_store_metric_usage_shared_vsegment_tier(monkeypatch):
+    rk = fixtures.remove_keys_module
+    monkeypatch.setattr(
+        rk, "_fetch_master_metrics_text",
+        lambda c, g: ("master_memory_tier_in_use 0\n"
+                      "mooncake_vsegment_total_capacity_bytes 1000\n"
+                      "mooncake_vsegment_allocated_bytes 400\n", "test"))
+    g = {"master_metrics_url": "http://m:1/metrics"}
+    snap = rk._store_usage_snapshot(None, g)
+    assert snap["allocated"] == 400 and snap["total"] == 1000
+    assert not rk._store_snapshot_is_clean(snap)
+    # Missing allocated gauge -> unknown snapshot, never read as clean.
+    monkeypatch.setattr(
+        rk, "_fetch_master_metrics_text",
+        lambda c, g: ("master_memory_tier_in_use 0\n"
+                      "mooncake_vsegment_total_capacity_bytes 1000\n", "test"))
+    assert rk._store_usage_snapshot(None, g) is None
+
+
+def test_capacity_probe_vsegment_tier(monkeypatch):
+    rk = fixtures.remove_keys_module
+    monkeypatch.setattr(
+        rk, "_fetch_master_metrics_text",
+        lambda c, g: ("master_memory_tier_in_use 0\n"
+                      "mooncake_vsegment_total_capacity_bytes 1000000\n"
+                      "mooncake_vsegment_allocated_bytes 500000\n", "test"))
+    g = {"master_metrics_url": "http://m:1/metrics"}
+    assert fixtures.capacity_module.discover_store_capacity(None, g) == 1000000
+    assert g["_store_free_auto"] == 500000

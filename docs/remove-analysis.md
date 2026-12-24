@@ -90,13 +90,22 @@ benchmark.py main()
 - **预检跳过** `_remove_keys_precheck()`（`benchmark.py`）：执行前探测 master Prometheus
   指标（`_store_usage_snapshot`），`allocated/total <= _STORE_CLEAN_TOLERANCE (1%)` 即判定
   store 已空 → 跳过整段（省去约 40s 客户端冷启动），并保留 `state_remove_cfg` 台账副作用。
-  开关 `pipeline.remove_skip_when_clean`（默认 `true`）。**探测不可用（None）或探测脏 → 照常执行**，
-  绝不以不可观测为由跳过真实清理。
+  开关 `pipeline.remove_skip_when_clean`（默认 `true`）。**探测不可用（None）、用量指标缺失
+  或探测脏 → 照常执行**，绝不以不可观测为由跳过真实清理。
+  指标解析统一收敛到 `_store_metric_usage()`（`moonperf/execution/remove_keys.py`，legacy
+  `benchmark.py` 复用同一函数）：先看 `master_memory_tier_in_use`（1=传统 memory tier；
+  0=vsegment 承载内存，legacy 序列整组省略）；无 tier 指标的老 master 回退为“vsegment
+  容量 >0 即 vsegment 模式”。vsegment 用 `mooncake_vsegment_total_capacity_bytes` +
+  `mooncake_vsegment_allocated_bytes`（旧名 `logical_capacity_bytes`/`logical_free_bytes`
+  仅作兼容回退），缺失 allocated 时返回未知（None）而不判干净。注意 vsegment gauge 只统计
+  本 master 拥有的 partition（多 SubMaster 时单个 URL 只见一份），且默认 1s 节流刷新；
+  多 master / 未合入 PR #11 的环境验证前建议显式设 `remove_skip_when_clean=false`。
 - **oplog 释放等待** `_wait_store_released()`：`remove_all` 仅入队，master 经 oplog 异步回放，
-  `segment_allocated_bytes` 滞后。执行后每 2s 轮询（循环内 `_check_stop()` 可打断），直到
-  ≤1% 容差或 `pipeline.remove_release_timeout_s`（默认 `120`，`0` 关闭）到时；终态仍由
-  `_verify_store_clean` 按 `require_clean_store` 决定 WARN/FAIL。**仅 `--scope full` 做释放等待**：
-  key-prefix 在共享 store 上等不到归零，只做预检。
+  `segment_allocated_bytes` / `mooncake_vsegment_allocated_bytes` 滞后。执行后每 2s 轮询
+  （循环内 `_check_stop()` 可打断），直到 ≤1% 容差或 `pipeline.remove_release_timeout_s`
+  （默认 `120`，`0` 关闭）到时；终态仍由 `_verify_store_clean` 按 `require_clean_store`
+  决定 WARN/FAIL。**仅 `--scope full` 做释放等待**：key-prefix 在共享 store 上等不到归零，
+  只做预检。
 
 两道闸与执行统一封装在 `_remove_keys_stage()`：它是编排侧**唯一**的 remove-keys 入口，
 所有站点（basic pre-run/combo/config-end、pipeline pre-run/config-end、kvtest
