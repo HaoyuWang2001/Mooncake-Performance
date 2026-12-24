@@ -8837,6 +8837,21 @@
     "test_batch_windows_prefill_per_size"
    ],
    "e2e": []
+  },
+  {
+   "id": "E-532",
+   "module": "benchmark",
+   "desc": "失败路径抢救收集：Runner 非停机异常在 cleanup_workers 之前对已登记 _log_entries 执行有界 map_and_pull，把已跑完窗口的 stats/csvstats/trace 拉回本地供早报表渲染（失败窗口日志同样尝试解析，失败仅 WARN 不重试 remove-all）；抢救自身失败只 WARN 绝不顶替原始异常；停机异常（stop_exception）原样穿透不做抢救；dry-run/无条目跳过；pull_raw_logs/png 时补拉原始日志。",
+   "req": "",
+   "unit": [
+    "test_failure_rescues_recorded_entries_before_cleanup",
+    "test_stop_skips_rescue",
+    "test_rescue_failure_is_warn_only",
+    "test_rescue_no_entries_or_dry_run_is_noop",
+    "test_rescue_pulls_raw_logs_when_flag_set",
+    "test_failure_rescue_delivers_completed_window_artifacts"
+   ],
+   "e2e": []
   }
  ]
 }

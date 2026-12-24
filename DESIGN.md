@@ -188,8 +188,11 @@ bug   → 其他异常穿透（不吞、不伪装成失败）
 收尾  config-end 清库 → 条件原始日志回拉 → workload 收尾钩子
 ```
 
-失败契约：任何非停机异常 → 进程级幂等 `destroy` 后包装为 `ScenarioFailed`
-（携带 `name` / `cause` / `stage` / `log_dir` / `plan`）；`stop_exception` 原样穿透。
+失败契约：任何非停机异常 → 先对已登记窗口日志做抢救收集（`map_and_pull`，单条目
+失败 WARN 降级、不重试 remove-all，抢救失败不顶替原始异常）→ 进程级幂等
+`destroy` 后包装为 `ScenarioFailed`（携带 `name` / `cause` / `stage` /
+`log_dir` / `plan`），已跑完窗口的产物随早报表渲染；`stop_exception` 原样穿透
+不做抢救。
 
 **三轴 + 8 格**
 
@@ -689,8 +692,9 @@ webui/tests/
 - **四路径固定**：成功/失败/停止/bug 各自的 destroy、后台提交、记账、收尾序列由
   `layers/b_orchestration/test_flow.py` 断言；停止落点（含 finalize 窗口）日志尾巴为
   「停止收尾」+ `[STOP] cleanup done` 终局行。
-- **失败契约**：`ScenarioFailed` 携带 `name/cause/stage/log_dir/plan`；B 记一行 `[FAIL]`
-  + 早报表 + 诊断 `[WARN]` 不顶替原始异常；编程 bug 穿透不吞。
+- **失败契约**：`ScenarioFailed` 携带 `name/cause/stage/log_dir/plan`；失败路径在
+  `cleanup_workers` 前抢救已登记窗口日志（`map_and_pull` → 本地产物 → 早报表），
+  停机路径不抢救，抢救/诊断 `[WARN]` 不顶替原始异常；编程 bug 穿透不吞。
 - **停止日志**：k8s namespace 不存在也有一行说明；`cleanup_k8s_namespace` 只删
   `managed-by=mcbench` 的 namespace。
 - **配置身份**：引擎/场景身份由路径与显式键双向校验；继承链顺序（local：框架链；
