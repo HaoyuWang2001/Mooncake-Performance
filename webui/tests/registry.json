@@ -8818,6 +8818,19 @@
     "test_build_report_params_basic_kvtest_uses_unit_combo"
    ],
    "e2e": []
+  },
+  {
+   "id": "E-531",
+   "module": "benchmark",
+   "desc": "python 引擎 basic 批处理子例按各自 data_size 运行（issue #57）：Python._launch_batch 的 benchmark 命令显式携带 --data-size <size>；mooncake_benchmark_client.py 新增 resolve_value：--data-size 显式给出时以它为准（value.bin 长度匹配则复用，否则按 data_seed 确定性重生成），未给出时回退 load_value；cmd_benchmark/cmd_prepare_store 统一走 resolve_value；get 族每个 data_size 窗口前由 Python.prefill 按该 size 重新 prepare-store（_execute_batch_windows 在 size 变化时触发），修复 value.bin 被最后一个 size 覆盖导致 4KB~8MB 矩阵全部按 8MB 跑的问题",
+   "req": "",
+   "unit": [
+    "test_python_batch_launch_passes_data_size",
+    "test_benchmark_uses_requested_data_size_not_value_bin",
+    "test_prepare_store_uses_requested_data_size",
+    "test_batch_windows_prefill_per_size"
+   ],
+   "e2e": []
   }
  ]
 }

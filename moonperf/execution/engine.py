@@ -129,10 +129,25 @@ class Python(Engine):
                     "bash {} generate-data {} --data-size {}".format(
                         runner, log_path, size))
         if plan.get("needs_prefill"):
-            log_path = "{}/{}.prepare-store.log".format(log_dir, name)
-            for worker in workers:
-                deploy.exec(ctx, worker,
-                            "bash {} prepare-store {}".format(runner, log_path))
+            self.prefill(ctx, plan, deploy, None)
+
+    def prefill(self, ctx, plan, deploy, size):
+        """get 族预填充：size 给定时按该 data_size 写（basic 多 size 矩阵
+        逐 size 窗口前重新预填充，避免复用被最后一个 size 覆盖的 value.bin）。"""
+        workers = plan.get("workers") or []
+        if not workers:
+            return
+        runner = plan.get("runner") or ""
+        log_dir = plan.get("remote_log_dir") or ""
+        name = plan.get("name") or ""
+        suffix = ".prepare-store.{}.log".format(size) if size \
+            else ".prepare-store.log"
+        log_path = "{}/{}{}".format(log_dir, name, suffix)
+        extra = " --data-size {}".format(size) if size else ""
+        for worker in workers:
+            deploy.exec(ctx, worker,
+                        "bash {} prepare-store {}{}".format(
+                            runner, log_path, extra))
 
     # ---- 拉起 -------------------------------------------------------------
     def launch(self, ctx, plan, deploy, *, role=None):
@@ -154,8 +169,9 @@ class Python(Engine):
         log_path = "{}/{}.benchmark_c{}_t{}_{}.log".format(
             log_dir, name, proc["clients"], proc["threads"], proc["size"])
         command = ("bash {} benchmark {} --num-clients {} --num-threads {} "
-                   "--warmup {}".format(runner, log_path, proc["clients"],
-                                        proc["threads"], warmup))
+                   "--warmup {} --data-size {}".format(
+                       runner, log_path, proc["clients"], proc["threads"],
+                       warmup, proc.get("size") or ""))
         qps = cfg.get("target_qps")
         if qps:
             try:

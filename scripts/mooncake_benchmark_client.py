@@ -55,6 +55,28 @@ def load_value(remote_data_dir, scenario):
         raise SystemExit("[ERROR] data not generated yet, run --mode generate-data first")
     with open(path, "rb") as f:
         return f.read()
+
+
+def resolve_value(args):
+    """benchmark / prepare-store 的 value 来源。
+
+    ``--data-size`` 显式给出时以它为准（value.bin 只按场景目录存放一份，
+    多 size 矩阵下会被最后一个 size 覆盖，不能当尺寸真值）：value.bin 长度
+    匹配则复用，否则按 data_seed 确定性重生成。未给出时回退加载
+    value.bin（兼容旧调用与外部预置数据）。
+    """
+    requested = getattr(args, "data_size", None)
+    if requested:
+        size = parse_size(requested)
+        if size > 0:
+            try:
+                value = load_value(args.remote_data_dir, args.scenario)
+            except SystemExit:
+                value = None
+            if value is not None and len(value) == size:
+                return value
+            return make_value(size, args.data_seed)
+    return load_value(args.remote_data_dir, args.scenario)
 def make_store(args):
     from mooncake.store import MooncakeDistributedStore
     local_hostname = args.fabric_ip
@@ -541,7 +563,7 @@ def cmd_prepare_store(args, store):
     _passes, _total = _remove_all_checked(store, args, "prepare-store remove-all")
     log("prepare-store remove-all done (cleared={}, passes={})".format(
         _total, _passes))
-    value = load_value(args.remote_data_dir, args.scenario)
+    value = resolve_value(args)
     keys = build_keys(args.key_prefix, args.scenario, args.key_count)
     existence = store.batch_is_exist(keys)
     if len(existence) != len(keys):
@@ -1020,7 +1042,7 @@ def _percentile(sorted_vals, p):
     idx = int(round(p * (len(sorted_vals) - 1)))
     return sorted_vals[idx]
 def cmd_benchmark(args, store):
-    value = load_value(args.remote_data_dir, args.scenario)
+    value = resolve_value(args)
     keys = build_keys(args.key_prefix, args.scenario, args.key_count)
     data_size = len(value)
     op = args.operation
