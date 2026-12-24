@@ -110,6 +110,7 @@ class Runner:
             stop_exc = ctx.get("stop_exception")
             if stop_exc is not None and isinstance(exc, stop_exc):
                 raise                                 # 停机：收资源归 destroy / B 收场
+            self._rescue_collect(ctx, plan)           # 已跑完窗口的产物先抢救回本地
             try:
                 self.deploy.cleanup_workers(ctx, plan)
             except Exception:                          # noqa: BLE001
@@ -119,6 +120,35 @@ class Runner:
                 log_dir=os.path.join(ctx["ts_dir"], "logs",
                                      workload["workload"]["name"]),
                 plan=plan) from exc
+
+    def _rescue_collect(self, ctx, plan):
+        """失败路径的抢救收集：已跑完窗口的 map 产物拉回本地供早报表渲染。
+
+        与成功路径同一 map_and_pull 原语（单条目失败 WARN 降级、不重试）；
+        抢救自身失败只 WARN，绝不顶替原始异常。停机路径不调用本函数。
+        """
+        entries = ctx.pop("_log_entries", [])
+        if ctx.get("dry_run") or not entries:
+            return
+        t0 = time.time()
+        try:
+            produced = map_and_pull(ctx, plan, self.deploy, entries)
+        except Exception as exc:                       # noqa: BLE001
+            log("[WARN] [rescue] post-failure collect failed: {}".format(exc))
+            produced = []
+        remote_log_dir = (plan or {}).get("remote_log_dir") or ""
+        if remote_log_dir and (ctx["flags"].get("pull_raw_logs")
+                               or ctx["flags"].get("png")):
+            try:
+                self.deploy.pull_files(
+                    ctx, plan,
+                    posixpath.join(remote_log_dir, "*.log"),
+                    os.path.join(ctx["ts_dir"], "logs",
+                                 (plan or {}).get("name") or ""))
+            except Exception as exc:                   # noqa: BLE001
+                log("[WARN] [rescue] raw log pull failed: {}".format(exc))
+        log("[rescue] post-failure collect: {} entries, {} products ({:.1f}s)"
+            .format(len(entries), len(produced or []), time.time() - t0))
 
     @staticmethod
     def _plan_workload(ctx, workload):
