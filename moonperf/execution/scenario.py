@@ -304,8 +304,17 @@ class Pipeline(Scenario):
 # ---- 执行辅助 --------------------------------------------------------------
 
 def _execute_batch_windows(ctx, plan, engine, deploy):
+    prefilled = None
+    prefill = getattr(engine, "prefill", None)
     for proc in plan.get("processes") or []:
-        window = {"size": proc.get("size"),
+        size = proc.get("size")
+        if plan.get("needs_prefill") and prefill is not None \
+                and size != prefilled:
+            # get 族每个 data_size 窗口前按该 size 重新预填充（value.bin 只按
+            # scenario 存一份，跨 size 不能复用）
+            prefill(ctx, plan, deploy, size)
+            prefilled = size
+        window = {"size": size,
                   "combo": (proc.get("clients"), proc.get("threads"))}
         _hook(ctx, "on_measure_start", window)
         engine.launch(ctx, dict(plan, processes=[proc]), deploy)
